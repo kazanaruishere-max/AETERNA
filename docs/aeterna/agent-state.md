@@ -1,5 +1,5 @@
 ---
-state_version: 72
+state_version: 73
 updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -7,14 +7,17 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: null
-task_packet: null
-branch: "main"
-authored_from_head: "f8ece27"
+active_task: "TASK-VJ-02"
+task_packet: ".handoff/tasks/TASK-VJ-02.md"
+branch: "feat/m7-vj-02-sample-gate"
+authored_from_head: "0a8a103"
 base_ref: "main"
-base_commit: "f8ece27"
-main_head: "f8ece27"
-allowed_paths: []
+base_commit: "0a8a103"
+main_head: "0a8a103"
+allowed_paths:
+  - ".handoff/tools/virtual_journal_gate.py"
+  - ".handoff/audits/VIRTUAL-JOURNAL-GATE-50.json"
+  - ".handoff/research/VIRTUAL-JOURNAL-GATE-50.md"
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -34,7 +37,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "BASELINE COMMITTED as f8ece27; reproducible-from-clean-checkout now available. TASK-VJ-01 PASS_WITH_FINDINGS/CLOSED: 20-sample dry run valid; GATE-VIRTUAL-JOURNAL remains QUEUED and must not be closed from synthetic dry-run rows. Next: author/activate TASK-VJ-02 for 50–100 sample gate evidence using base_commit=f8ece27. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
+next_action: "TASK-VJ-02 ACTIVE on branch feat/m7-vj-02-sample-gate. Builder creates handoff-only gate evidence: 50–100 MT5_READONLY XAUUSDm observations, zero synthetic rows, 512 H4 context, 100 M15 context, R:R>=2.0, deterministic 5-layer exits, bounded scan, no live/demo order. GATE-VIRTUAL-JOURNAL remains QUEUED until lead evidence review. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
 ---
 
 # AETERNA Agent State
