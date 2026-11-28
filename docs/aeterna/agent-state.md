@@ -1,5 +1,5 @@
 ---
-state_version: 73
+state_version: 74
 updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -7,17 +7,14 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: "TASK-VJ-02"
-task_packet: ".handoff/tasks/TASK-VJ-02.md"
+active_task: null
+task_packet: null
 branch: "feat/m7-vj-02-sample-gate"
-authored_from_head: "0a8a103"
+authored_from_head: "8b8c82f"
 base_ref: "main"
-base_commit: "0a8a103"
+base_commit: "8b8c82f"
 main_head: "0a8a103"
-allowed_paths:
-  - ".handoff/tools/virtual_journal_gate.py"
-  - ".handoff/audits/VIRTUAL-JOURNAL-GATE-50.json"
-  - ".handoff/research/VIRTUAL-JOURNAL-GATE-50.md"
+allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -37,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-VJ-02 ACTIVE on branch feat/m7-vj-02-sample-gate. Builder creates handoff-only gate evidence: 50–100 MT5_READONLY XAUUSDm observations, zero synthetic rows, 512 H4 context, 100 M15 context, R:R>=2.0, deterministic 5-layer exits, bounded scan, no live/demo order. GATE-VIRTUAL-JOURNAL remains QUEUED until lead evidence review. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
+next_action: "TASK-VJ-02 CLOSED_WITH_FINDINGS: 61 REPLAY samples, 0 synthetic, zero production changes; independent verifier NEEDS_DECISION. GATE-VIRTUAL-JOURNAL remains QUEUED and is NOT promoted because REPLAY evidence is inadmissible per restart-gap OD-02, exit geometry still drifts 1.5R vs ADR-026 1.0R, and gate tool violates clean-code/format. Next: resolve OD-02 contradiction, reconcile exit geometry to 1.0R, then regenerate LIVE-origin journal evidence. No forward test."
 ---
 
 # AETERNA Agent State
