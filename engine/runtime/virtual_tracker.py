@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from engine.ingestion.python.exness_client import ExnessClient
-from engine.models import SignalObservationRecord
+from engine.models import InstrumentContext, SignalObservationRecord
 from engine.risk_gate.liquidity import RolloverFilter
 from engine.shared.db.database import DatabaseManager
 
@@ -46,19 +46,30 @@ class VirtualSignalTracker:
         exness_client: ExnessClient,
         db_manager: DatabaseManager,
         regime_provider: Callable[[], str],
-        symbol: str = "XAUUSDm",
+        symbol: str | None = None,
         poll_interval_seconds: float = 2.0,
         tick_timeout_seconds: float = 1.5,
         max_time_invalidation_seconds: int = M15_BARS_TIME_INVALIDATION * M15_SECONDS,
+        instrument: InstrumentContext | None = None,
     ) -> None:
         if poll_interval_seconds <= 0.0 or tick_timeout_seconds <= 0.0:
             raise ValueError("poll interval and tick timeout must be positive")
         if max_time_invalidation_seconds <= 0:
             raise ValueError("max_time_invalidation_seconds must be positive")
+        if instrument is not None:
+            resolved_symbol = instrument.venue_symbol
+        elif symbol is not None and symbol.strip():
+            resolved_symbol = symbol.strip()
+        else:
+            client_symbol = getattr(exness_client, "symbol", None)
+            if not isinstance(client_symbol, str) or not client_symbol.strip():
+                raise ValueError("instrument, symbol, or client symbol is required")
+            resolved_symbol = client_symbol.strip()
         self.exness_client = exness_client
         self.db_manager = db_manager
         self.regime_provider = regime_provider
-        self.symbol = symbol
+        self.instrument: InstrumentContext | None = instrument
+        self.symbol: str = resolved_symbol
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.tick_timeout_seconds = float(tick_timeout_seconds)
         self.max_time_invalidation_seconds = int(max_time_invalidation_seconds)

@@ -57,7 +57,7 @@ Dokumen ini memuat kontrak kerja mutlak (*hard constraints*) bagi seluruh agen A
 
 1. Setiap item pekerjaan wajib memiliki ID penelusuran:
    - `REQ-<DOMAIN>-<NUM>`: Requirement acuan dari PRD/Architecture/Security.
-   - `TASK-<MILESTONE>-<NUM>`: Unit task yang diberikan ke builder (OMP).
+   - `TASK-<MILESTONE>-<NUM>`: Unit task yang diberikan ke builder harness mana pun.
    - `TEST-<MODULE>-<NUM>`: Skenario pengujian deterministik.
    - `GATE-<MILESTONE>`: Verification gate milestone.
    - `ADR-<NUM>`: Architecture Decision Record.
@@ -135,6 +135,18 @@ findings:
     evidence: "file:line atau dokumen rujukan"
     impact: "Dampak terhadap risiko/keuangan/sistem"
 
+aeterna_relevance:
+  source: "URL/file:line + tanggal akses"
+  evidence_label: "EVIDENCE | HYPOTHESIS | ASSUMPTION | UNVERIFIED"
+  aeterna_impact: "modul/gate/keputusan yang berubah, atau CONTEXT_ONLY"
+  instrument_id: "XAUUSD | <adapter lain>"
+  venue: "Exness | <venue lain>"
+  session: "UTC + timezone broker"
+  contract_spec: "contract_size/tick_size/tick_value atau BLANK"
+  cost_model: "spread/komisi/slippage/rollover"
+  transferability: "retail M15-H1 + biaya broker atau kriteria gagal"
+  cheapest_falsification: "uji termurah dengan angka"
+
 decisions:
   - id: ADR-00X
     decision: "Keputusan teknis yang diambil"
@@ -166,6 +178,8 @@ side_effects:
 
 next_action: "Langkah terarah berikutnya"
 ```
+
+Blok `aeterna_relevance` wajib ada pada setiap respons. Jika tidak ada klaim eksternal, isi `aeterna_impact: "CONTEXT_ONLY"` dan `source: "N/A"`.
 
 ---
 
@@ -224,6 +238,6 @@ Sebelum mengirimkan output, agen wajib memverifikasi secara internal:
 5. [ ] Apakah tidak ada asumsi yang disembunyikan tanpa label?
 6. [ ] Apakah modul yang dirancang mematuhi batas tanggung jawab tunggal (*SRP*)?
 7. [ ] Apakah ada potensi efek samping yang belum dideklarasikan?
-8. [ ] Apakah task packet OMP mandiri dan tidak memerlukan riwayat chat OpenCode?
+8. [ ] Apakah task packet builder mandiri dan tidak memerlukan riwayat chat harness apa pun?
 9. [ ] Apakah perintah verifikasi dan acceptance criteria dapat diuji secara mekanis?
 10. [ ] Apakah proses ini menjamin kelangsungan hidup 9router (port 20128)?

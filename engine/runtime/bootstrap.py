@@ -35,6 +35,7 @@ from engine.analysis_engine.python.types import CandleDict
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.position_manager import PositionManager
 from engine.ingestion.python.exness_client import ExnessClient
+from engine.models import InstrumentContext
 from engine.models.kronos.inference import KronosH4RegimeEngine
 from engine.runtime.dashboard import SignalOnlyDashboard
 from engine.runtime.loop_a import FastTickLoopA
@@ -299,6 +300,7 @@ class RuntimeBundle:
     db_manager: DatabaseManager
     state_machine: NewsStateMachine
     news_filter: NewsCalendarFilter
+    instrument: InstrumentContext | None = None
     position_manager: PositionManager | None = None
     execution_enabled: bool = False
     replay_engine: RestartReplayEngine | None = None
@@ -318,6 +320,7 @@ def _build_loops_and_tracker(
     effective_evaluator: StrategyEvaluator,
     symbol: str,
     poll_interval_seconds: float,
+    instrument: InstrumentContext | None = None,
     replay_engine: RestartReplayEngine | None = None,
     replay_gate: asyncio.Event | None = None,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
@@ -333,6 +336,7 @@ def _build_loops_and_tracker(
         m15_event=m15_event,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
+        instrument=instrument,
         replay_gate=replay_gate,
     )
     loop_b = ReplayGatedLoopB(
@@ -342,6 +346,7 @@ def _build_loops_and_tracker(
         state_machine=state_machine,
         db_manager=db_manager,
         symbol=symbol,
+        instrument=instrument,
         replay_engine=replay_engine,
         replay_gate=replay_gate,
     )
@@ -351,6 +356,7 @@ def _build_loops_and_tracker(
         regime_provider=kronos_memo.get_regime,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
+        instrument=instrument,
     )
     return loop_a, loop_b, tracker
 
@@ -364,7 +370,7 @@ def build_runtime_bundle(
     control_bot: TelegramControlBot,
     admin_chat_id: int,
     db_path: str = "data/trading.db",
-    symbol: str = "XAUUSDm",
+    symbol: str | None = None,
     model_path: str = "data/models/kronos_h4.onnx",
     poll_interval_seconds: float = 2.0,
     publish_interval_seconds: float = 5.0,
@@ -378,12 +384,23 @@ def build_runtime_bundle(
     execution_enabled: bool = False,
     replay_config: RestartReplayConfig | None = None,
     replay_engine: RestartReplayEngine | None = None,
+    instrument: InstrumentContext | None = None,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
     All dependencies are injected; tests can pass mocks for every component.
     No real order is ever sent; mode is strictly SIGNAL_ONLY.
     """
+    if instrument is not None:
+        symbol = instrument.venue_symbol
+    elif symbol is not None and symbol.strip():
+        symbol = symbol.strip()
+    else:
+        client_symbol = getattr(exness_client, "symbol", None)
+        if not isinstance(client_symbol, str) or not client_symbol.strip():
+            raise ValueError("instrument, symbol, or client symbol is required")
+        symbol = client_symbol.strip()
+
     logger.info(
         "POSITION_MANAGER_WIRING=%s",
         "ENABLED" if execution_enabled else "DISABLED",
@@ -433,6 +450,7 @@ def build_runtime_bundle(
         effective_evaluator=effective_evaluator,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
+        instrument=instrument,
         replay_engine=effective_replay_engine,
         replay_gate=replay_gate,
     )
@@ -469,6 +487,7 @@ def build_runtime_bundle(
         chart_candle_provider=effective_candle_provider,
         position_manager=effective_position_manager,
         execution_enabled=execution_enabled,
+        instrument=instrument,
     )
 
     return RuntimeBundle(
@@ -480,6 +499,7 @@ def build_runtime_bundle(
         db_manager=db_manager,
         state_machine=state_machine,
         news_filter=news_filter,
+        instrument=instrument,
         position_manager=effective_position_manager,
         execution_enabled=execution_enabled,
         replay_engine=effective_replay_engine,

@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS blocked_signals (
         'risk_gate_daily_loss', 'risk_gate_max_dd', 
         'state_machine_paused', 'state_machine_pre_news', 
         'low_liquidity_extreme', 'max_concurrent_exceeded',
-        'stale_signal_expired'
+        'stale_signal_expired', 'arbitration_lost'
     )),
     confidence_at_time REAL NOT NULL,
     would_be_entry_price REAL NOT NULL,
@@ -118,6 +118,22 @@ CREATE TABLE IF NOT EXISTS system_state (
     last_news_event TEXT,
     last_updated_utc TEXT NOT NULL
 );
+
+-- --------------------------------------------------------------------
+-- 5b. Instrument State (Per-Instrument Spread/Session State)
+-- Global risk ledger remains system_state; spread state is keyed per
+-- (instrument_id, venue_id) so multi-asset loops cannot overwrite each other.
+-- --------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS instrument_state (
+    instrument_id TEXT NOT NULL,
+    venue_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('NORMAL', 'PRE_NEWS_WATCH', 'PAUSED', 'RECOVERY_CHECK', 'MANUAL_OVERRIDE')),
+    current_spread REAL NOT NULL,
+    spread_baseline REAL NOT NULL,
+    spread_z_score REAL NOT NULL,
+    last_updated_utc TEXT NOT NULL,
+    PRIMARY KEY (instrument_id, venue_id)
+) STRICT;
 
 -- --------------------------------------------------------------------
 -- 6. Bar Cursors (Tracking Penutupan Bar & Anti-Duplikasi Evaluasi)

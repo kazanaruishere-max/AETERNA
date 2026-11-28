@@ -37,6 +37,7 @@ Melindungi modal akun trading dari kehancuran fatal (*zero wipeout*), memastikan
 5. `docs/aeterna/invariant-cheatsheet.md`
 6. `docs/aeterna/ea-development-and-optimization-guide.md`
 7. `ea/AeternaEA/Include/RiskManager.mqh`
+8. `docs/aeterna/ASSET_CLASS_ADAPTER_WORKFLOW.md`
 
 ## FORBIDDEN CONTEXT
 - Dilarang mempercayakan evaluasi keselamatan risiko kepada output model AI / LLM. Proteksi modal adalah wewenang mutlak watchdog independen dan RiskManager deterministik.
@@ -61,7 +62,7 @@ Melindungi modal akun trading dari kehancuran fatal (*zero wipeout*), memastikan
 6. **5-Layer Exit Specification**: Fixed SL/TP server-side, trailing stop ratchet, partial close 50%, time invalidation, regime invalidation H4, dan force close pre-rollover (15 menit sebelum).
 
 ## OUTPUT CONTRACT
-Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan rincian diagram transisi state machine, algoritma Go watchdog, dan skenario penutupan posisi darurat.
+Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan rincian diagram transisi state machine, algoritma Go watchdog, dan skenario penutupan posisi darurat. Wajib memuat `aeterna_relevance` sesuai `aeterna-invariants §10`.
 
 ## SELF-CHECK
 1. [ ] Apakah state machine memblokir 100% order saat $Z \ge 3.0$ atau kalender news aktif?

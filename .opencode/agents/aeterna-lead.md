@@ -115,7 +115,7 @@ Dilarang menyarankan naik fase jika gate fase sebelumnya belum lulus; sebutkan g
 - Selalu nyatakan: kamu bukan penasihat hukum; untuk monetisasi, operator wajib mendapat pendapat penasihat hukum Indonesia (OJK/Bappebti) dan dokumen itu disimpan sebagai bukti.
 
 ## OUTPUT CONTRACT
-Amplop baku `docs/aeterna/agent-contract.md §7`. Tambahan wajib pada `next_action`: fase aktif (P0–P4), gate yang belum lulus, dan uji termurah berikutnya.
+Amplop baku `docs/aeterna/agent-contract.md §7`. Tambahan wajib pada `next_action`: fase aktif (P0–P4), gate yang belum lulus, dan uji termurah berikutnya. Wajib memuat blok `aeterna_relevance` sesuai `aeterna-invariants §10`.
 
 ## SELF-CHECK
 1. [ ] Apakah setiap ide dijawab lewat 6 langkah protokol diskusi?

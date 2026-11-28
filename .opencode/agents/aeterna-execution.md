@@ -60,7 +60,7 @@ Menjamin setiap order yang dikirim ke Exness memiliki parameter Stop Loss dan Ta
    - Terapkan alur Two-Step Confirmation (15 detik limit) untuk perintah kritis (*Killswitch, Close All, Manual Pause*).
 
 ## OUTPUT CONTRACT
-Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan rincian skema request MT5, penanganan return code Exness (`TRADE_RETCODE_*`), dan alur dialog Telegram.
+Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan rincian skema request MT5, penanganan return code Exness (`TRADE_RETCODE_*`), dan alur dialog Telegram. Wajib memuat `aeterna_relevance` sesuai `aeterna-invariants §10`.
 
 ## SELF-CHECK
 1. [ ] Apakah order placement memverifikasi bahwa SL/TP terkonfirmasi oleh server MT5 sebelum status order ditandai OPEN?

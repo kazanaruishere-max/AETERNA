@@ -25,6 +25,7 @@ from engine.models import (
     BlockedReason,
     BlockedSignalRecord,
     CandleRecord,
+    InstrumentContext,
     SignalObservationRecord,
     TradeDirection,
 )
@@ -58,11 +59,12 @@ class AnalysisLoopB:
         strategy_evaluator: StrategyEvaluator,
         state_machine: NewsStateMachine,
         db_manager: DatabaseManager,
-        symbol: str = "XAUUSDm",
+        symbol: str | None = None,
         bar_lookback_m15: int = 100,
         bar_lookback_h4: int = 512,
         min_rr_ratio: float = 2.0,
         virtual_lot: float = 0.01,
+        instrument: InstrumentContext | None = None,
     ) -> None:
         if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0:
             raise ValueError("bar lookbacks must be positive")
@@ -71,12 +73,20 @@ class AnalysisLoopB:
         if virtual_lot <= 0.0:
             raise ValueError(f"virtual_lot must be positive, got {virtual_lot}")
 
+        if instrument is not None:
+            resolved_symbol = instrument.venue_symbol
+        elif symbol is not None and symbol.strip():
+            resolved_symbol = symbol
+        else:
+            raise ValueError("Either instrument or symbol must be provided")
+
         self.exness_client = exness_client
         self.kronos_engine = kronos_engine
         self.strategy_evaluator = strategy_evaluator
         self.state_machine = state_machine
         self.db_manager = db_manager
-        self.symbol = symbol
+        self.instrument: InstrumentContext | None = instrument
+        self.symbol: str = resolved_symbol
         self.bar_lookback_m15 = int(bar_lookback_m15)
         self.bar_lookback_h4 = int(bar_lookback_h4)
         self.min_rr_ratio = float(min_rr_ratio)
