@@ -1,5 +1,5 @@
 ---
-state_version: 71
+state_version: 72
 updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -10,10 +10,10 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "main"
-authored_from_head: "dfe0540"
+authored_from_head: "f8ece27"
 base_ref: "main"
-base_commit: "dfe0540"
-main_head: "dfe0540"
+base_commit: "f8ece27"
+main_head: "f8ece27"
 allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-VJ-01 PASS_WITH_FINDINGS/CLOSED. 20-sample dry run valid: 20 rows, 2 MT5_READONLY + 18 SYNTHETIC_FALLBACK, duplicate=0, min_rr=2.0, five exits covered, zero order APIs, probe bounded. Lead repaired computed safety flags and clarified dirty-tree scope. Finding: artifacts depend on uncommitted AETERNA baseline; reproducible-from-clean-checkout not proven. GATE-VIRTUAL-JOURNAL remains QUEUED. TASK-VJ-02 blocked until operator approves baseline commit or explicit waiver. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
+next_action: "BASELINE COMMITTED as f8ece27; reproducible-from-clean-checkout now available. TASK-VJ-01 PASS_WITH_FINDINGS/CLOSED: 20-sample dry run valid; GATE-VIRTUAL-JOURNAL remains QUEUED and must not be closed from synthetic dry-run rows. Next: author/activate TASK-VJ-02 for 50–100 sample gate evidence using base_commit=f8ece27. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
 ---
 
 # AETERNA Agent State
