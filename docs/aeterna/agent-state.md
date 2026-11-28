@@ -1,23 +1,20 @@
 ---
-state_version: 32
-updated_utc: "2026-11-23"
+state_version: 71
+updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
 mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: "TASK-M7-RESTART-GAP-REPLAY-DATA-A"
-task_packet: ".handoff/tasks/TASK-M7-RESTART-GAP-REPLAY-DATA-A.md"
+active_task: null
+task_packet: null
 branch: "main"
-authored_from_head: "4597586"
+authored_from_head: "dfe0540"
 base_ref: "main"
-base_commit: "4597586"
-main_head: "4597586"
-allowed_paths:
-  - "db/schema.sql"
-  - "engine/models/__init__.py"
-  - "tests/test_database.py"
+base_commit: "dfe0540"
+main_head: "dfe0540"
+allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -33,8 +30,11 @@ gate_status:
   GATE-P1-E2E-SPREAD_ZSCORE: "CODE_PASS_LIVE_BLOCKED"
   GATE-PUBLIC-RELEASE: "RELEASE_OPENAETERNA_BETA_DEV_AETERNA"
   GATE-RESTART-GAP-REPLAY-CONTRACT: "PASSED"
-  GATE-RESTART-GAP-REPLAY: "QUEUED"
-next_action: "Operator approved REQ-RUNTIME-011. Execute TASK-M7-RESTART-GAP-REPLAY-DATA-A only, with allowed_paths db/schema.sql, engine/models/__init__.py, tests/test_database.py. Base commit 4597586. No DATA-B/ENGINE/E2E, runtime adapter, PSAR EA, k8s, weekly-only news, or user telemetry before gates."
+  GATE-RESTART-GAP-REPLAY: "PASSED"
+  GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
+  GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
+  GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
+next_action: "TASK-VJ-01 PASS_WITH_FINDINGS/CLOSED. 20-sample dry run valid: 20 rows, 2 MT5_READONLY + 18 SYNTHETIC_FALLBACK, duplicate=0, min_rr=2.0, five exits covered, zero order APIs, probe bounded. Lead repaired computed safety flags and clarified dirty-tree scope. Finding: artifacts depend on uncommitted AETERNA baseline; reproducible-from-clean-checkout not proven. GATE-VIRTUAL-JOURNAL remains QUEUED. TASK-VJ-02 blocked until operator approves baseline commit or explicit waiver. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
 ---
 
 # AETERNA Agent State
@@ -86,5 +86,6 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 - PLAN-05 Floating/spike/leverage/margin: ACCEPTED_PHASED_DEFENSE | `.handoff/plans/PLAN-05-MARGIN-SPIKE-DEFENSE.md`
 - PLAN-06 User forward-test telemetry: CONDITIONAL_INTERNAL_ONLY | `.handoff/plans/PLAN-06-USER-FORWARD-TELEMETRY.md`
 - PLAN-07 Instrument adapter workflow: ACCEPTED_AS_WORKFLOW_ONLY | contract-first + XAUUSD focus | `.handoff/plans/PLAN-07-INSTRUMENT-ADAPTER-WORKFLOW.md`
-- PLAN-08 Restart gap replay: CONTRACT_MERGED | `c726cbf` | `docs/aeterna/restart-gap-replay-contract.md`
+- PLAN-08 Restart gap replay: GATE_PASSED | DATA-A..E2E merged through `dfe0540` | `.handoff/plans/PLAN-08-RESTART-GAP-REPLAY.md`
+- PLAN-09 Asset-class adapter workflow: DRAFT_HARDENING / NOT_ACCEPTED | red-team score 33/100 | `.handoff/plans/PLAN-09-ASSET-CLASS-ADAPTER-WORKFLOW.md`
 - Register: `.handoff/plans/PLAN-REGISTER-2026-11-22.md`; full ledger: `.handoff/2026-11-22.md` / `.handoff/latest.md`.

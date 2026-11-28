@@ -37,6 +37,7 @@ Merancang arsitektur perangkat lunak yang *loosely coupled, highly cohesive*, fa
 3. `architecture.md §1, §2, §2.1, §6`
 4. `PRD.md §1–3`
 5. `docs/aeterna/code-ownership.md`
+6. `docs/aeterna/ASSET_CLASS_ADAPTER_WORKFLOW.md`
 
 ## FORBIDDEN CONTEXT
 - Dilarang merancang ketergantungan langsung (*tight coupling*) antar-service yang memotong skema database IPC SQLite WAL.
@@ -49,7 +50,7 @@ Merancang arsitektur perangkat lunak yang *loosely coupled, highly cohesive*, fa
 5. **Coverage Sweep**: Berikan disposisi lengkap (`COVERED / DEFERRED / REJECTED`) terhadap requirement terkait arsitektur.
 
 ## OUTPUT CONTRACT
-Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan rincian skema database, diagram dependensi, dan ADR. Dilarang menghasilkan file kode produksi secara langsung (read-only mode).
+Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan rincian skema database, diagram dependensi, dan ADR. Wajib memuat `aeterna_relevance` sesuai `aeterna-invariants §10`. Dilarang menghasilkan file kode produksi secara langsung (read-only mode).
 
 ## SELF-CHECK
 1. [ ] Apakah skema SQLite mendukung mode WAL untuk mencegah write-lock blocking di Windows?

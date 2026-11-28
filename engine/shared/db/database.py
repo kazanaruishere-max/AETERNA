@@ -15,6 +15,7 @@ import sqlite3
 import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from engine.models import (
@@ -34,6 +35,19 @@ from engine.models import (
 )
 
 CANONICAL_SCHEMA_PATH = Path(__file__).resolve().parents[3] / "db" / "schema.sql"
+
+
+@dataclass(frozen=True)
+class InstrumentStateRecord:
+    """Per-instrument spread/session state; global risk stays in system_state."""
+
+    instrument_id: str
+    venue_id: str
+    state: str
+    current_spread: float
+    spread_baseline: float
+    spread_z_score: float
+    last_updated_utc: str
 
 BASELINE_MODEL_SEED = ModelRegistryRecord(
     model_version="v1.0.0-rulebased",
@@ -376,6 +390,59 @@ class DatabaseManager:
                 daily_pnl_usd=row["daily_pnl_usd"],
                 trades_today_count=row["trades_today_count"],
                 last_news_event=row["last_news_event"],
+                last_updated_utc=row["last_updated_utc"],
+            )
+
+    def set_instrument_state(self, state: InstrumentStateRecord) -> None:
+        """Upsert per-instrument spread/session state."""
+        query = """
+        INSERT INTO instrument_state (
+            instrument_id, venue_id, state, current_spread,
+            spread_baseline, spread_z_score, last_updated_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(instrument_id, venue_id) DO UPDATE SET
+            state = excluded.state,
+            current_spread = excluded.current_spread,
+            spread_baseline = excluded.spread_baseline,
+            spread_z_score = excluded.spread_z_score,
+            last_updated_utc = excluded.last_updated_utc
+        """
+        with self.get_connection() as conn:
+            conn.execute(
+                query,
+                (
+                    state.instrument_id,
+                    state.venue_id,
+                    state.state,
+                    state.current_spread,
+                    state.spread_baseline,
+                    state.spread_z_score,
+                    state.last_updated_utc,
+                ),
+            )
+
+    def get_instrument_state(
+        self, instrument_id: str, venue_id: str
+    ) -> InstrumentStateRecord | None:
+        """Retrieve per-instrument spread/session state."""
+        query = """
+        SELECT instrument_id, venue_id, state, current_spread,
+               spread_baseline, spread_z_score, last_updated_utc
+        FROM instrument_state
+        WHERE instrument_id = ? AND venue_id = ?
+        """
+        with self.get_connection() as conn:
+            cursor = conn.execute(query, (instrument_id, venue_id))
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            return InstrumentStateRecord(
+                instrument_id=row["instrument_id"],
+                venue_id=row["venue_id"],
+                state=row["state"],
+                current_spread=row["current_spread"],
+                spread_baseline=row["spread_baseline"],
+                spread_z_score=row["spread_z_score"],
                 last_updated_utc=row["last_updated_utc"],
             )
 

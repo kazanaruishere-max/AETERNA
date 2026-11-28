@@ -88,4 +88,12 @@ Matriks penelusuran persyaratan sistem dari dokumen acuan tingkat tinggi (`PRD.m
 | `REQ-RUNTIME-008` | invariant §4.4 / PR #76 | Exit Lapis 4: Time invalidation tepat 8 bar M15 aktif di jalur evaluasi nyata | M4 | COVERED | TASK-RUNTIME-18 | `tests/runtime/test_virtual_tracker.py` | VERIFIED |
 | `REQ-RUNTIME-009` | ops §8 / TASK-RUNTIME-19 | Automated one-command runtime readiness harness (acceptance suite, watchdog E2E, chart publish) | M4 | COVERED | TASK-RUNTIME-19, 20, 21 | `scripts/verify_runtime_readiness.py`, `tests/test_runtime_readiness_harness.py` | VERIFIED |
 | `REQ-RUNTIME-010` | milestone M5 / TASK-RUNTIME-22 | PositionManager bar_closed wiring untuk exit time-invalidation jalur eksekusi demo | M5 | COVERED | TASK-RUNTIME-22 | `tests/test_position_manager.py`, `tests/e2e/test_runtime_bootstrap_e2e.py` | VERIFIED (code; live E2E blocked) |
-| `REQ-RUNTIME-011` | PLAN-08 / TASK-M7-RESTART-GAP-REPLAY-CONTRACT | Deteksi celah restart M15 otomatis & STRATEGY_ONLY replay: audit trail origin='REPLAY', config_hash checkpointing, fail-closed guard, Telegram summary-only | M7 | IN_PROGRESS | TASK-M7-RESTART-GAP-REPLAY-DATA-A | `docs/aeterna/restart-gap-replay-contract.md` | APPROVED_FOR_IMPLEMENTATION |
+| `REQ-RUNTIME-011` | PLAN-08 / TASK-M7-RESTART-GAP-REPLAY-CONTRACT | Deteksi celah restart M15 otomatis & STRATEGY_ONLY replay: audit trail origin='REPLAY', config_hash checkpointing, fail-closed guard, Telegram summary-only | M7 | COVERED | TASK-M7-RESTART-GAP-REPLAY-DATA-A/B, ENGINE, E2E | `tests/runtime/test_restart_replay.py`, `tests/e2e/test_runtime_restart_replay_e2e.py` | VERIFIED |
+
+---
+
+## 7. Multi-Asset Runtime Context (ADR-033)
+
+| REQ ID | Sumber | Deskripsi Persyaratan | Target | Disposisi | Task ID | Test / Gate | Status |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `REQ-ASSET-001` | ADR-033 §2.1 | Immutable per-instrument identity contract for multi-asset runtime; core must not rely on a default XAUUSD symbol. | M7/P1 | COVERED | TASK-ASSET-01 | `tests/runtime/test_instrument_context.py` | VERIFIED |

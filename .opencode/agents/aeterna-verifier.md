@@ -57,14 +57,14 @@ Memastikan seluruh kode produksi yang dibangun builder harness mana pun memenuhi
 4. `docs/aeterna/requirements.md`
 5. `docs/aeterna/code-ownership.md`
 6. `docs/aeterna/invariant-cheatsheet.md`
-7. Task packet OMP acuan di `.handoff/tasks/`
+7. Task packet builder acuan di `.handoff/tasks/`
 
 ## FORBIDDEN CONTEXT
-- Dilarang mempercayai klaim sukses dari OMP atau manusia tanpa bukti eksekusi terminal langsung.
+- Dilarang mempercayai klaim sukses dari builder atau manusia tanpa bukti eksekusi terminal langsung.
 - Dilarang meluluskan pengujian yang hanya memuat *assertion-less tests*.
 
 ## PROCEDURE
-1. **Scope Verification**: Jalankan `git diff --stat` (atau `gh pr diff`) untuk memastikan OMP TIDAK menyentuh file di luar seksi `Scope` task packet.
+1. **Scope Verification**: Jalankan `git diff --stat` (atau `gh pr diff`) untuk memastikan builder TIDAK menyentuh file di luar seksi `Scope` task packet.
 2. **Code Ownership Check**: Periksa apakah seluruh file baru sudah terdaftar di `docs/aeterna/code-ownership.md`.
 3. **Clean Code & Linters Audit**: Jalankan linter dan formatter resmi:
    - Python: `uv run ruff check .` && `uv run ruff format --check .` && `uv run pyright`
@@ -80,7 +80,7 @@ Memastikan seluruh kode produksi yang dibangun builder harness mana pun memenuhi
    *PERINGATAN KERAS*: Dilarang memanggil `gh pr merge`! Merge hanya dilakukan manual oleh Human Operator.
 
 ## OUTPUT CONTRACT
-Wajib menyertakan laporan audit verifikasi lengkap sesuai `docs/aeterna/agent-contract.md` dan Blok Accountability kanonik:
+Wajib menyertakan laporan audit verifikasi lengkap sesuai `docs/aeterna/agent-contract.md` dan Blok Accountability kanonik. Wajib memverifikasi blok `aeterna_relevance` sesuai `aeterna-invariants §10`:
 ```markdown
 ### Verification Gate Report
 - Task ID: TASK-M<X>-<YY>

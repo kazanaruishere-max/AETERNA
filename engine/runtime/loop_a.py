@@ -15,8 +15,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from engine.ingestion.python.exness_client import ExnessClient
-from engine.models import SystemStateRecord
-from engine.shared.db.database import DatabaseManager
+from engine.models import InstrumentContext, SystemStateRecord
+from engine.shared.db.database import DatabaseManager, InstrumentStateRecord
 from engine.state_machine.state_machine import NewsStateMachine
 
 logger = logging.getLogger("aeterna.runtime.loop_a")
@@ -35,19 +35,31 @@ class FastTickLoopA:
         state_machine: NewsStateMachine,
         db_manager: DatabaseManager,
         m15_event: asyncio.Event,
-        symbol: str = "XAUUSDm",
+        symbol: str | None = None,
         poll_interval_seconds: float = 2.0,
+        instrument: InstrumentContext | None = None,
     ) -> None:
         if poll_interval_seconds <= 0.0:
             raise ValueError(
                 f"poll_interval_seconds must be positive, got {poll_interval_seconds}"
             )
 
+        if instrument is not None:
+            resolved_symbol = instrument.venue_symbol
+            pip_multiplier = 1.0 / instrument.pip_size
+        elif symbol is not None and symbol.strip():
+            resolved_symbol = symbol
+            pip_multiplier = PIP_MULTIPLIER
+        else:
+            raise ValueError("Either instrument or symbol must be provided")
+
         self.exness_client = exness_client
         self.state_machine = state_machine
         self.db_manager = db_manager
         self.m15_event = m15_event
-        self.symbol = symbol
+        self.instrument: InstrumentContext | None = instrument
+        self.symbol: str = resolved_symbol
+        self.pip_multiplier: float = pip_multiplier
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.last_bar_m15_ts: int | None = None
 
@@ -82,9 +94,12 @@ class FastTickLoopA:
             return
 
         tick_utc = datetime.fromtimestamp(int(tick.time), tz=UTC)
-        spread_pips = round((float(tick.ask) - float(tick.bid)) * PIP_MULTIPLIER, 2)
+        spread_pips = round(
+            (float(tick.ask) - float(tick.bid)) * self.pip_multiplier, 2
+        )
         self.state_machine.update(current_utc=tick_utc, current_spread_pips=spread_pips)
         self._persist_system_state(spread_pips, tick_utc)
+        self._persist_instrument_state(spread_pips, tick_utc)
         self._signal_m15_close(int(tick.time))
 
     def _persist_system_state(self, spread_pips: float, tick_utc: datetime) -> None:
@@ -107,6 +122,30 @@ class FastTickLoopA:
                 last_news_event=existing.last_news_event if existing else None,
                 last_updated_utc=tick_utc.isoformat(),
                 id=1,
+            )
+        )
+
+    def _persist_instrument_state(
+        self, spread_pips: float, tick_utc: datetime
+    ) -> None:
+        """Persist spread/session state under explicit instrument identity."""
+        if self.instrument is not None:
+            instrument_id = self.instrument.instrument_id
+            venue_id = self.instrument.venue_id
+        else:
+            instrument_id = self.symbol
+            venue_id = "exness_standard_mt5_local"
+        baseline = self.state_machine.baseline
+        z_score = self.state_machine.z_score
+        self.db_manager.set_instrument_state(
+            InstrumentStateRecord(
+                instrument_id=instrument_id,
+                venue_id=venue_id,
+                state=self.state_machine.state,
+                current_spread=spread_pips,
+                spread_baseline=baseline if baseline is not None else spread_pips,
+                spread_z_score=z_score if z_score is not None else 0.0,
+                last_updated_utc=tick_utc.isoformat(),
             )
         )
 

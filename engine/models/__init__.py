@@ -6,6 +6,7 @@ and data integrity across ingestion, risk gating, and storage.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -34,6 +35,7 @@ BlockedReason = Literal[
     "low_liquidity_extreme",
     "max_concurrent_exceeded",
     "stale_signal_expired",
+    "arbitration_lost",
 ]
 ModelStatus = Literal["candidate", "active", "archived", "rejected"]
 ReplayStatus = Literal["PENDING", "RUNNING", "COMPLETED", "BLOCKED", "INTERRUPTED"]
@@ -203,3 +205,51 @@ class ReplayRunRecord:
     observations_created: int = 0
     blocked_created: int = 0
     error_text: str | None = None
+
+
+@dataclass(frozen=True)
+class InstrumentContext:
+    """Immutable per-instrument identity and specification contract for multi-asset runtime."""
+
+    instrument_id: str
+    venue_id: str
+    venue_symbol: str
+    display_name: str
+    strategy_id: str
+    contract_size: float
+    tick_size: float
+    tick_value: float
+    min_lot: float
+    lot_step: float
+    pip_size: float
+    config_hash: str
+
+    def __post_init__(self) -> None:
+        """Validate non-empty string identities and positive finite numeric specs."""
+        str_fields = (
+            ("instrument_id", self.instrument_id),
+            ("venue_id", self.venue_id),
+            ("venue_symbol", self.venue_symbol),
+            ("display_name", self.display_name),
+            ("strategy_id", self.strategy_id),
+            ("config_hash", self.config_hash),
+        )
+        for field_name, str_value in str_fields:
+            if not str_value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        num_fields = (
+            ("contract_size", self.contract_size),
+            ("tick_size", self.tick_size),
+            ("tick_value", self.tick_value),
+            ("min_lot", self.min_lot),
+            ("lot_step", self.lot_step),
+            ("pip_size", self.pip_size),
+        )
+        for field_name, num_value in num_fields:
+            if (
+                isinstance(num_value, bool)
+                or not math.isfinite(num_value)
+                or num_value <= 0
+            ):
+                raise ValueError(f"{field_name} must be a finite number > 0")

@@ -11,15 +11,111 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
 from engine.analysis_engine.python.types import CandleDict
+from engine.models import BlockedReason, InstrumentContext
 from engine.runtime.chart_snapshot import render_ohlc_png
 from engine.runtime.dashboard import ObservationCard, SignalOnlyDashboard
 
 logger = logging.getLogger("aeterna.runtime.runtime_service")
+
+
+@dataclass(frozen=True)
+class RouterCandidate:
+    """Immutable candidate signal submitted to global multi-instrument arbitration."""
+
+    instrument_id: str
+    venue_symbol: str
+    projected_margin_utilization: float
+    spread_cost_to_atr: float
+    h4_regime_confidence: float
+    strategy_id: str
+
+    def __post_init__(self) -> None:
+        """Validate non-empty string identities and finite numeric metrics."""
+        for field_name, value in (
+            ("instrument_id", self.instrument_id),
+            ("venue_symbol", self.venue_symbol),
+            ("strategy_id", self.strategy_id),
+        ):
+            if not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        for field_name, num in (
+            ("projected_margin_utilization", self.projected_margin_utilization),
+            ("spread_cost_to_atr", self.spread_cost_to_atr),
+        ):
+            if isinstance(num, bool) or not math.isfinite(num) or num < 0.0:
+                raise ValueError(f"{field_name} must be a finite number >= 0")
+
+        if (
+            isinstance(self.h4_regime_confidence, bool)
+            or not math.isfinite(self.h4_regime_confidence)
+            or self.h4_regime_confidence < 0.0
+        ):
+            raise ValueError("h4_regime_confidence must be a finite number >= 0")
+
+
+@dataclass(frozen=True)
+class RouterBlocked:
+    """Immutable record of a candidate rejected during arbitration."""
+
+    candidate: RouterCandidate
+    reason: BlockedReason
+
+
+@dataclass(frozen=True)
+class RouterDecision:
+    """Immutable deterministic arbitration outcome for one evaluation cycle."""
+
+    winner: RouterCandidate | None
+    blocked: tuple[RouterBlocked, ...]
+
+
+def _candidate_rank_key(
+    candidate: RouterCandidate,
+) -> tuple[float, float, float, str, str, str]:
+    """Return ADR-027 deterministic sort key invariant to candidate input order."""
+    return (
+        candidate.projected_margin_utilization,
+        candidate.spread_cost_to_atr,
+        -candidate.h4_regime_confidence,
+        candidate.instrument_id,
+        candidate.strategy_id,
+        candidate.venue_symbol,
+    )
+
+
+def route_candidates(
+    candidates: Sequence[RouterCandidate],
+    active_positions: int,
+) -> RouterDecision:
+    """Select at most one winning candidate deterministically per ADR-027."""
+    if isinstance(active_positions, bool) or active_positions < 0:
+        raise ValueError("active_positions must be a non-negative integer")
+
+    if not candidates:
+        return RouterDecision(winner=None, blocked=())
+
+    ranked = tuple(sorted(candidates, key=_candidate_rank_key))
+    if active_positions >= 1:
+        blocked = tuple(
+            RouterBlocked(candidate=candidate, reason="max_concurrent_exceeded")
+            for candidate in ranked
+        )
+        return RouterDecision(winner=None, blocked=blocked)
+
+    winner = ranked[0]
+    losers = tuple(
+        RouterBlocked(candidate=candidate, reason="arbitration_lost")
+        for candidate in ranked[1:]
+    )
+    return RouterDecision(winner=winner, blocked=losers)
 
 
 class RuntimeService:
@@ -32,18 +128,26 @@ class RuntimeService:
         virtual_tracker: Any,
         dashboard: SignalOnlyDashboard,
         db_manager: Any,
-        symbol: str = "XAUUSDm",
+        symbol: str | None = None,
         publish_interval_seconds: float = 5.0,
         chart_candle_provider: Callable[[int], list[CandleDict]] | None = None,
         position_manager: Any | None = None,
         execution_enabled: bool = False,
+        instrument: InstrumentContext | None = None,
     ) -> None:
+        if instrument is not None:
+            resolved_symbol = instrument.venue_symbol
+        elif symbol is not None and symbol.strip():
+            resolved_symbol = symbol.strip()
+        else:
+            raise ValueError("instrument or symbol is required")
         self.loop_a = loop_a
         self.loop_b = loop_b
         self.virtual_tracker = virtual_tracker
         self.dashboard = dashboard
         self.db_manager = db_manager
-        self.symbol = symbol
+        self.instrument: InstrumentContext | None = instrument
+        self.symbol: str = resolved_symbol
         self.publish_interval_seconds = float(publish_interval_seconds)
         self.chart_candle_provider = chart_candle_provider
         self.position_manager = position_manager

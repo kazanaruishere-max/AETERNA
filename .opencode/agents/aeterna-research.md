@@ -91,13 +91,19 @@ Verdict adalah hal terpisah dan hanya muncul di akhir brief: `ADOPT` | `TEST_FIR
 7. Simpan ke `.handoff/research/BRIEF-<slug>.md` dan kembalikan ringkasan ke Lead.
 
 ## OUTPUT CONTRACT
-Ikuti amplop baku `docs/aeterna/agent-contract.md §7`, ditambah bagian wajib:
+Ikuti amplop baku `docs/aeterna/agent-contract.md §7`, ditambah bagian wajib. Sertakan blok `aeterna_relevance` sesuai `aeterna-invariants §10`:
 
 ```yaml
 research_brief:
   question: "..."
   core_premise: "..."
   microstructure_logic: "siapa yang rugi sehingga ada edge?"
+  aeterna_impact: "modul/gate/keputusan; CONTEXT_ONLY bila tidak ada"
+  instrument_id: "XAUUSD | <adapter lain>"
+  venue: "Exness | <venue lain>"
+  session: "UTC + timezone broker"
+  contract_spec: "contract_size/tick_size/tick_value atau BLANK"
+  cost_model: "spread/komisi/slippage/rollover"
   claims:
     - claim: "..."
       tag: EVIDENCE | HYPOTHESIS | CONTRADICTED | UNVERIFIED

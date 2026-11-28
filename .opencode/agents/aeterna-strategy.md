@@ -35,8 +35,9 @@ Merumuskan strategi yang dapat diuji dan difalsifikasi, memisahkan tegas **entry
 2. `docs/aeterna/agent-contract.md`
 3. `docs/aeterna/invariant-cheatsheet.md`
 4. `docs/aeterna/ea-development-and-optimization-guide.md`
-5. `instruments/xauusd/config/parameters.yaml`
+5. `instruments/<instrument_id>/config/parameters.yaml` (XAUUSD sebagai adapter pertama)
 6. `.handoff/research/BRIEF-*.md` (brief riset yang menjadi dasar desain)
+7. `docs/aeterna/ASSET_CLASS_ADAPTER_WORKFLOW.md`
 
 ## FORBIDDEN CONTEXT
 - Dilarang merancang strategi tanpa brief riset berlabel atau tanpa hipotesis eksplisit.
@@ -61,6 +62,7 @@ Amplop baku `docs/aeterna/agent-contract.md §7`, ditambah:
 - `hypotheses[]`: klaim + label + kriteria gagal
 - `failure_modes[]`: mode + deteksi
 - `test_spec`: data, periode, metrik per rezim
+- `aeterna_relevance`: wajib sesuai `aeterna-invariants §10`
 
 ## SELF-CHECK
 1. [ ] Apakah R:R minimum 2.0 dan ATR(14) x 1.5 tertulis eksplisit?
