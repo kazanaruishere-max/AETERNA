@@ -1,5 +1,5 @@
 ---
-state_version: 74
+state_version: 76
 updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -9,10 +9,10 @@ audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
-branch: "feat/m7-vj-02-sample-gate"
-authored_from_head: "8b8c82f"
+branch: "hotfix/exit-geometry-1r"
+authored_from_head: "51a092a"
 base_ref: "main"
-base_commit: "8b8c82f"
+base_commit: "51a092a"
 main_head: "0a8a103"
 allowed_paths: []
 gate_status:
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-VJ-02 CLOSED_WITH_FINDINGS: 61 REPLAY samples, 0 synthetic, zero production changes; independent verifier NEEDS_DECISION. GATE-VIRTUAL-JOURNAL remains QUEUED and is NOT promoted because REPLAY evidence is inadmissible per restart-gap OD-02, exit geometry still drifts 1.5R vs ADR-026 1.0R, and gate tool violates clean-code/format. Next: resolve OD-02 contradiction, reconcile exit geometry to 1.0R, then regenerate LIVE-origin journal evidence. No forward test."
+next_action: "TASK-RISK-01 PASS/CLOSED with independent verifier PASS. VirtualSignalTracker BE/trailing now arms at 1.0R; BE floor 0.10R and min-lot partial marker preserved. Next: resolve OD-02 evidence-origin contradiction, then regenerate LIVE-origin journal evidence. GATE-M5 and GATE-VIRTUAL-JOURNAL remain open. No forward test."
 ---
 
 # AETERNA Agent State
