@@ -23,7 +23,7 @@ from engine.shared.db.database import DatabaseManager
 logger = logging.getLogger("aeterna.runtime.virtual_tracker")
 
 MIN_LOT_VIRTUAL, SL_EXIT_NET_R, PARTIAL_NET_R = 0.01, -1.0, 1.0
-BE_ARMED_NET_R, BE_FLOOR_R, MIN_RR_RATIO = 1.5, 0.10, 2.0
+BE_ARMED_NET_R, BE_FLOOR_R, MIN_RR_RATIO = 1.0, 0.10, 2.0
 M15_SECONDS, M15_BARS_TIME_INVALIDATION = 900, 8
 OPPOSITE_REGIME: Final[dict[str, str]] = {
     "BUY": "TRENDING_BEARISH",
@@ -147,13 +147,18 @@ class VirtualSignalTracker:
             if net_r <= BE_FLOOR_R:
                 return ("CLOSED_TRAILING", BE_FLOOR_R, "trailing_hit")
             return ("BE_ARMED", max(BE_FLOOR_R, signal.r_realized_net), None)
-        if net_r >= BE_ARMED_NET_R:
-            return ("BE_ARMED", max(BE_FLOOR_R, signal.r_realized_net), None)
+
+        # Min-lot virtual signals cannot split 50%, so L3 emits an auditable
+        # marker before L2 arms on the next qualifying mark. Non-min virtual
+        # lots arm BE directly at +1.0R.
         if net_r >= PARTIAL_NET_R and signal.lot_virtual <= MIN_LOT_VIRTUAL:
             if signal.state == "PARTIAL_SKIPPED_MIN_LOT":
                 return ("RUNNING", signal.r_realized_net, None)
             if signal.state == "OPEN":
                 return ("PARTIAL_SKIPPED_MIN_LOT", signal.r_realized_net, None)
+
+        if net_r >= BE_ARMED_NET_R:
+            return ("BE_ARMED", max(BE_FLOOR_R, signal.r_realized_net), None)
         return None
 
     def _fetch_latest_tick(self) -> Any:
