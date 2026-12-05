@@ -72,3 +72,13 @@ sarif-results/
 *.ini
 !ea/Config/.gitkeep
 *.ex5
+
+# Private EA research artifacts and raw backtest reports.
+# Sanitized summaries may be tracked separately after review.
+ea/Reports/**
+!ea/Reports/.gitkeep
+ea/experiments/**/reports/
+ea/experiments/**/logs/
+ea/experiments/**/screenshots/
+ea/experiments/**/optimization/
+.handoff/ea/
