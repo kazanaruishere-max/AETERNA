@@ -81,4 +81,13 @@ ea/experiments/**/reports/
 ea/experiments/**/logs/
 ea/experiments/**/screenshots/
 ea/experiments/**/optimization/
+
+# Catch-all EA report/output artifacts wherever they are written under ea/.
+ea/**/*report*
+ea/**/*Report*
+ea/**/*REPORT*
+ea/**/*.html
+ea/**/*.htm
+ea/**/*.csv
+ea/**/*.png
 .handoff/ea/
