@@ -1,20 +1,23 @@
 ---
-state_version: 78
-updated_utc: "2026-11-28"
+state_version: 79
+updated_utc: "2026-12-05"
 project: "AETERNA Quant"
 phase: "P1 Journal"
 mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: null
-task_packet: null
+active_task: "TASK-VJ-03"
+task_packet: ".handoff/tasks/TASK-VJ-03.md"
 branch: "feat/m7-od02-vj-gate-evidence"
-authored_from_head: "b60ed14"
+authored_from_head: "4fe5c76"
 base_ref: "main"
-base_commit: "b60ed14"
+base_commit: "4fe5c76"
 main_head: "0a8a103"
-allowed_paths: []
+allowed_paths:
+  - ".handoff/tools/virtual_journal_live_canary.py"
+  - ".handoff/audits/VIRTUAL-JOURNAL-LIVE-CANARY.json"
+  - ".handoff/research/VIRTUAL-JOURNAL-LIVE-CANARY.md"
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -34,7 +37,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-OD02-01 PASS/CLOSED: ADR-034 records LIVE-only gate admissibility; REPLAY/DRYRUN/SYNTHETIC remain readiness-only. Geometry fix is committed. Next: author/activate TASK-VJ-03, beginning with LIVE-origin canary (3-5 observations), then 50-100 sample gate evidence. GATE-VIRTUAL-JOURNAL remains QUEUED; GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test yet."
+next_action: "TASK-VJ-03 ACTIVE: LIVE-origin virtual journal canary only (3-5 observations). No synthetic fallback, no REPLAY relabelling, no 50-100 scaling, no forward test. GATE-VIRTUAL-JOURNAL remains QUEUED pending lead evidence review; GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open."
 ---
 
 # AETERNA Agent State
