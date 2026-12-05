@@ -1,5 +1,5 @@
 ---
-state_version: 76
+state_version: 77
 updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -7,14 +7,15 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: null
-task_packet: null
-branch: "hotfix/exit-geometry-1r"
-authored_from_head: "51a092a"
+active_task: "TASK-OD02-01"
+task_packet: ".handoff/tasks/TASK-OD02-01.md"
+branch: "feat/m7-od02-vj-gate-evidence"
+authored_from_head: "676bbd4"
 base_ref: "main"
-base_commit: "51a092a"
+base_commit: "676bbd4"
 main_head: "0a8a103"
-allowed_paths: []
+allowed_paths:
+  - "docs/aeterna/ADR-034-VJ-GATE-EVIDENCE-ORIGIN.md"
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -34,7 +35,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-RISK-01 PASS/CLOSED with independent verifier PASS. VirtualSignalTracker BE/trailing now arms at 1.0R; BE floor 0.10R and min-lot partial marker preserved. Next: resolve OD-02 evidence-origin contradiction, then regenerate LIVE-origin journal evidence. GATE-M5 and GATE-VIRTUAL-JOURNAL remain open. No forward test."
+next_action: "TASK-OD02-01 ACTIVE: resolve OD-02 evidence-origin contradiction via ADR-034. LIVE origin only for GATE-VIRTUAL-JOURNAL; REPLAY/DRYRUN/SYNTHETIC remain readiness-only. Geometry fix 1.0R is already committed on hotfix branch. After PASS: VJ-03 LIVE-origin canary and 50-100 sample collection. GATE-M5 and GATE-VIRTUAL-JOURNAL remain open. No forward test."
 ---
 
 # AETERNA Agent State
