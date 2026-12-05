@@ -1,5 +1,5 @@
 ---
-state_version: 77
+state_version: 78
 updated_utc: "2026-11-28"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -7,15 +7,14 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: "TASK-OD02-01"
-task_packet: ".handoff/tasks/TASK-OD02-01.md"
+active_task: null
+task_packet: null
 branch: "feat/m7-od02-vj-gate-evidence"
-authored_from_head: "676bbd4"
+authored_from_head: "b60ed14"
 base_ref: "main"
-base_commit: "676bbd4"
+base_commit: "b60ed14"
 main_head: "0a8a103"
-allowed_paths:
-  - "docs/aeterna/ADR-034-VJ-GATE-EVIDENCE-ORIGIN.md"
+allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -35,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-OD02-01 ACTIVE: resolve OD-02 evidence-origin contradiction via ADR-034. LIVE origin only for GATE-VIRTUAL-JOURNAL; REPLAY/DRYRUN/SYNTHETIC remain readiness-only. Geometry fix 1.0R is already committed on hotfix branch. After PASS: VJ-03 LIVE-origin canary and 50-100 sample collection. GATE-M5 and GATE-VIRTUAL-JOURNAL remain open. No forward test."
+next_action: "TASK-OD02-01 PASS/CLOSED: ADR-034 records LIVE-only gate admissibility; REPLAY/DRYRUN/SYNTHETIC remain readiness-only. Geometry fix is committed. Next: author/activate TASK-VJ-03, beginning with LIVE-origin canary (3-5 observations), then 50-100 sample gate evidence. GATE-VIRTUAL-JOURNAL remains QUEUED; GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test yet."
 ---
 
 # AETERNA Agent State
