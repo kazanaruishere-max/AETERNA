@@ -4,10 +4,10 @@ metadata:
   instrument_id: EURUSD
   venue_id: exness_standard_mt5_local
   venue_symbol: EURUSDm
-  evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; session DST/commission/slippage/news remain UNKNOWN
+  evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; commission/slippage/ad-hoc holidays/full EUR calendar/2022-2026 walk-forward remain UNKNOWN
   status: DRAFT_NOT_RUNTIME_WIRED
   canary_blocked: true
-  source_task: TASK-EURUSD-02B
+  source_task: TASK-EURUSD-02D
   date_utc: "2026-12-07"
 
 binding:
@@ -62,13 +62,13 @@ risk_profile_ref:
 
 news_mapping_ref:
   currencies: [USD, EUR]                         # FACT
-  usd_events_in_snapshot: 14                     # FACT (data/calendar_snapshot.json has 14 HIGH USD events)
-  eur_events_in_snapshot: 0                      # FACT (0 EUR events in data/calendar_snapshot.json; scripts/export_calendar_snapshot.py filters USD_CURRENCY=1 & currency=='USD' only -> GAP / BLOCKED)
-  eur_calendar_coverage: UNKNOWN                 # UNKNOWN (BLOCKED: EUR high-impact events e.g. ECB/Eurozone CPI excluded by export_calendar_snapshot.py USD-only filter)
+  usd_events_in_snapshot: 11                     # FACT (data/calendar_snapshot.json after EURUSD-02C: TOTAL=12, USD=11, EUR=1)
+  eur_events_in_snapshot: 1                      # FACT (1 EUR event in data/calendar_snapshot.json; small coverage, not full EUR proof; runtime news_sources.py still USD-only)
+  eur_calendar_coverage: UNKNOWN                 # UNKNOWN (BLOCKED: EUR=1 is small coverage, not full EUR proof; runtime EUR news wiring not yet done)
 
 notes:
   - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no canary, no live order."
   - "FACT: EURUSDm exact symbol, contract size (100000), tick size (1e-05), tick value (1.0), swap (-5.8/0.0), US-ET DST session shift (21:00/22:00 UTC), Xmas/NY/Good Friday closures, and 1000-bar M15 spread (p50=0.8 pips) verified read-only via local MT5."
-  - "FACT: data/historical/ has 0 EURUSD files (xauusd_h4.parquet only), though MT5 terminal holds M15 (50k bars from 2024-12-02), H1 (27.1k bars from 2022-08-01), and H4 (7.0k bars from 2022-08-01)."
-  - "UNKNOWN / BLOCKED: Commission (0 EURUSDm deals), slippage (0 fills), ad-hoc holiday early-closes, EUR news calendar coverage (export_calendar_snapshot.py is USD-only), and 2022-2026 walk-forward backtest remain unresolved."
+  - "FACT: data/historical/ has shallow 5000-bar EURUSDm exports from EURUSD-02C (eurusdm_m15.parquet 2026-09-24..2026-12-07, eurusdm_h1.parquet 2026-02-18..2026-12-07, eurusdm_h4.parquet 2023-10-27..2026-12-07); MT5 terminal holds deeper history (M15 50k from 2024-12-02, H1/H4 from 2022-08-01)."
+  - "UNKNOWN / BLOCKED: Commission (0 EURUSD deals in 365d), slippage (0 fills), ad-hoc holiday early-closes, full EUR news calendar proof & runtime wiring, and 2022-2026 deep-range export + walk-forward backtest remain unresolved."
   - "canary_blocked: true — fail-closed (NO_ENTRY / PAUSED) until cost model (commission/slippage), EUR news mapping, ad-hoc holiday handling, and 2022-2026 walk-forward evidence are resolved."
