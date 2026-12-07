@@ -7,7 +7,7 @@ metadata:
   evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; session DST/commission/slippage/news remain UNKNOWN
   status: DRAFT_NOT_RUNTIME_WIRED
   canary_blocked: true
-  source_task: TASK-EURUSD-02
+  source_task: TASK-EURUSD-02B
   date_utc: "2026-12-07"
 
 binding:
@@ -36,11 +36,11 @@ contract_spec:
 
 session_rollover:
   timezone: UTC
-  trading_window: "Mon-Fri continuous; observed weekend close Fri 22:00 UTC -> Sun 22:00 UTC (winter)"  # FACT (1000 M15 bars 2026-11-23..2026-12-07)
-  daily_rollover_policy_ref: "No intraday >15m break observed in 2-week winter M15 sample; swap_rollover3days=3 (Wed)"  # FACT (MT5 M15 + symbol_info)
+  trading_window: "Mon-Fri continuous; US-ET aligned weekend close: Fri 21:00 UTC -> Sun 21:00 UTC (US DST/EDT), Fri 22:00 UTC -> Sun 22:00 UTC (US STD/EST)"  # FACT (MT5 M15 bars verified across 2026-03-06, 2026-07-10, 2026-10-23, 2026-10-30, 2026-11-27, 2026-12-04)
+  daily_rollover_policy_ref: "No intraday >15m break observed in 1000-bar winter or DST transition samples; swap_rollover3days=3 (Wed)"  # FACT (MT5 M15 + symbol_info)
   rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md)
-  weekend_close_policy: "Close before Fri 21:45 UTC (15m before observed 22:00 UTC close)"  # HYPOTHESIS (winter sample only; DST shift unverified)
-  dst_holiday_policy: UNKNOWN                    # UNKNOWN (only 2-week winter sample observed; summer/DST & Exness holiday schedule unverified)
+  weekend_close_policy: "Close before Fri 20:45 UTC (US DST/EDT) or Fri 21:45 UTC (US STD/EST) — 15m before observed weekend close"  # FACT (DST shift verified via MT5 M15; 15m buffer is project invariant)
+  dst_holiday_policy: "US-ET DST verified (21:00 UTC EDT / 22:00 UTC EST); full-day closures observed Xmas 2025 (Dec 24 21:45 UTC -> Dec 25 22:00 UTC) and New Year 2026 (Dec 31 21:45 UTC -> Jan 1 22:00 UTC); Good Friday 2026 normal Fri close. Ad-hoc early-close holidays remain UNKNOWN."  # FACT (DST + Xmas/NY/Good Friday) / UNKNOWN (ad-hoc early-close holidays)
   fail_closed_when_session_unverified: true
 
 cost_model_ref:
@@ -50,8 +50,8 @@ cost_model_ref:
   observed_spread_pips_m15_max: 6.3              # FACT (1000 M15 bars)
   swap_long_points: -5.8                         # FACT (MT5 swap_long=-5.8, triple swap Wednesday)
   swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
-  commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; not verified from deal history)
-  slippage_pips: UNKNOWN                         # UNKNOWN (not measured from live/demo EURUSDm fills)
+  commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; MT5 history_deals_get(*EURUSD*)=0 deals)
+  slippage_pips: UNKNOWN                         # UNKNOWN (0 EURUSDm deals in MT5 deal history; not measured from fills)
 
 risk_profile_ref:
   max_spread_pips: UNKNOWN                       # UNKNOWN (p90=0.8 pips observed, max=6.3; EWMA calibration not yet run)
@@ -63,11 +63,12 @@ risk_profile_ref:
 news_mapping_ref:
   currencies: [USD, EUR]                         # FACT
   usd_events_in_snapshot: 14                     # FACT (data/calendar_snapshot.json has 14 HIGH USD events)
-  eur_events_in_snapshot: 0                      # FACT (0 EUR events in data/calendar_snapshot.json -> GAP / BLOCKED)
-  eur_calendar_coverage: UNKNOWN                 # UNKNOWN (EUR high-impact events e.g. ECB/Eurozone CPI not yet in snapshot)
+  eur_events_in_snapshot: 0                      # FACT (0 EUR events in data/calendar_snapshot.json; scripts/export_calendar_snapshot.py filters USD_CURRENCY=1 & currency=='USD' only -> GAP / BLOCKED)
+  eur_calendar_coverage: UNKNOWN                 # UNKNOWN (BLOCKED: EUR high-impact events e.g. ECB/Eurozone CPI excluded by export_calendar_snapshot.py USD-only filter)
 
 notes:
   - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no canary, no live order."
-  - "FACT: EURUSDm exact symbol, contract size (100000), tick size (1e-05), tick value (1.0), swap (-5.8/0.0), and 1000-bar M15 spread (p50=0.8 pips) verified read-only via local MT5."
-  - "UNKNOWN: Commission, slippage, DST/summer session shift, holiday schedule, and EUR news calendar coverage remain unresolved."
-  - "canary_blocked: true — fail-closed until cost model (commission/slippage), EUR news mapping, DST/holiday policy, and 2022-2026 walk-forward evidence are resolved."
+  - "FACT: EURUSDm exact symbol, contract size (100000), tick size (1e-05), tick value (1.0), swap (-5.8/0.0), US-ET DST session shift (21:00/22:00 UTC), Xmas/NY/Good Friday closures, and 1000-bar M15 spread (p50=0.8 pips) verified read-only via local MT5."
+  - "FACT: data/historical/ has 0 EURUSD files (xauusd_h4.parquet only), though MT5 terminal holds M15 (50k bars from 2024-12-02), H1 (27.1k bars from 2022-08-01), and H4 (7.0k bars from 2022-08-01)."
+  - "UNKNOWN / BLOCKED: Commission (0 EURUSDm deals), slippage (0 fills), ad-hoc holiday early-closes, EUR news calendar coverage (export_calendar_snapshot.py is USD-only), and 2022-2026 walk-forward backtest remain unresolved."
+  - "canary_blocked: true — fail-closed (NO_ENTRY / PAUSED) until cost model (commission/slippage), EUR news mapping, ad-hoc holiday handling, and 2022-2026 walk-forward evidence are resolved."
