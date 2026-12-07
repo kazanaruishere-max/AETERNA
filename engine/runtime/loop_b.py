@@ -12,7 +12,7 @@ import asyncio
 import logging
 import time
 from datetime import UTC, datetime
-from typing import Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from engine.analysis_engine.python.interfaces import (
     KronosInferenceEngine,
@@ -31,7 +31,6 @@ from engine.models import (
 )
 from engine.shared.db.database import DatabaseManager
 from engine.state_machine.state_machine import NewsStateMachine
-from instruments.xauusd.strategies.volatility_breakout import SignalType
 
 logger = logging.getLogger("aeterna.runtime.loop_b")
 
@@ -43,7 +42,7 @@ FETCH_TIMEOUT_SECONDS = 1.5
 class SignalLike(Protocol):
     """Minimal shape of a strategy candidate consumed by Loop B."""
 
-    signal_type: SignalType
+    signal_type: Any
     entry_price: float
     stop_loss: float
     take_profit: float
@@ -283,7 +282,8 @@ class AnalysisLoopB:
             self.strategy_evaluator.evaluate_signals(m15_candles, h4_candles),
         )
         for signal in signals:
-            if signal.signal_type not in (SignalType.BUY, SignalType.SELL):
+            order_type = _extract_order_type(signal.signal_type)
+            if order_type is None:
                 continue
             if signal.stop_loss <= 0.0 or signal.take_profit <= 0.0:
                 continue
@@ -295,16 +295,19 @@ class AnalysisLoopB:
                     bar_ts,
                     # No dedicated schema reason exists for a sub-floor R:R.
                     "stale_signal_expired",
-                    _direction(signal.signal_type),
+                    _direction(order_type),
                     signal.entry_price,
                     f"gate=min_rr rr_ratio={rr_ratio:.2f} min_rr={self.min_rr_ratio:.2f}",
                 )
                 continue
-            return self._build_observation(bar_ts, signal)
+            return self._build_observation(bar_ts, signal, order_type)
         return None
 
     def _build_observation(
-        self, bar_ts: int, signal: SignalLike
+        self,
+        bar_ts: int,
+        signal: SignalLike,
+        order_type: Literal["BUY", "SELL"],
     ) -> SignalObservationRecord:
         """Freeze a candidate into the immutable virtual journal contract."""
         return SignalObservationRecord(
@@ -312,7 +315,7 @@ class AnalysisLoopB:
             symbol=self.symbol,
             bar_ts=bar_ts,
             strategy_id=self.strategy_id,
-            order_type=signal.signal_type.value,
+            order_type=order_type,
             state="OPEN",
             entry_px=signal.entry_price,
             sl_px=signal.stop_loss,
@@ -378,6 +381,18 @@ def _to_candle_dict(candle: CandleRecord) -> CandleDict:
     )
 
 
-def _direction(signal_type: SignalType) -> TradeDirection:
-    """Translate a directional signal into the ledger direction vocabulary."""
-    return "LONG" if signal_type is SignalType.BUY else "SHORT"
+def _extract_order_type(raw_signal_type: Any) -> Literal["BUY", "SELL"] | None:
+    """Normalize a string or enum-like signal_type to BUY/SELL; None otherwise."""
+    value = raw_signal_type.value if hasattr(raw_signal_type, "value") else raw_signal_type
+    if not isinstance(value, str):
+        return None
+    if value == "BUY":
+        return "BUY"
+    if value == "SELL":
+        return "SELL"
+    return None
+
+
+def _direction(order_type: Literal["BUY", "SELL"]) -> TradeDirection:
+    """Translate a directional order type into the ledger direction vocabulary."""
+    return "LONG" if order_type == "BUY" else "SHORT"
