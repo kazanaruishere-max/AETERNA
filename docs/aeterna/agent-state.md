@@ -1,5 +1,5 @@
 ---
-state_version: 85
+state_version: 87
 updated_utc: "2026-12-07"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -10,9 +10,9 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-od02-vj-gate-evidence"
-authored_from_head: "9600cab"
+authored_from_head: "18373b7"
 base_ref: "main"
-base_commit: "9600cab"
+base_commit: "18373b7"
 main_head: "0a8a103"
 allowed_paths: []
 gate_status:
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-VJ-03R2 CLOSED_WITH_FINDINGS/BLOCKED_NOT_RUN: clean-terminal rerun still failed at mt5.initialize within 30s; zero LIVE rows fabricated; zero production changes. GATE-VIRTUAL-JOURNAL remains QUEUED. Next: inspect MT5 terminal connectivity/login state manually before any further VJ rerun; do not scale to VJ-04 until 3–5 LIVE rows pass. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test."
+next_action: "TASK-VJ-03R3 CLOSED_WITH_FINDINGS/BLOCKED_NOT_RUN: MT5 healthy with fresh tick and 8 newly closed M15 bars, but zero LIVE observations completed; zero rows fabricated, zero production changes. GATE-VIRTUAL-JOURNAL remains QUEUED. Next: longer LIVE journal run during active sessions until 3–5 canary rows pass; do not scale to VJ-04 before that. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test."
 ---
 
 # AETERNA Agent State
