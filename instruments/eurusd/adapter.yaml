@@ -4,10 +4,10 @@ metadata:
   instrument_id: EURUSD
   venue_id: exness_standard_mt5_local
   venue_symbol: EURUSDm
-  evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; commission/slippage/ad-hoc holidays/full EUR calendar/2022-2026 walk-forward remain UNKNOWN
+  evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; H4/H1 deep export FACT (2022-08-01..); M15 deep export BLOCKED (Invalid params); commission/slippage/ad-hoc holidays/full EUR calendar/walk-forward remain UNKNOWN
   status: DRAFT_NOT_RUNTIME_WIRED
   canary_blocked: true
-  source_task: TASK-EURUSD-02D
+  source_task: TASK-EURUSD-02E
   date_utc: "2026-12-07"
 
 binding:
@@ -72,3 +72,4 @@ notes:
   - "FACT: data/historical/ has shallow 5000-bar EURUSDm exports from EURUSD-02C (eurusdm_m15.parquet 2026-09-24..2026-12-07, eurusdm_h1.parquet 2026-02-18..2026-12-07, eurusdm_h4.parquet 2023-10-27..2026-12-07); MT5 terminal holds deeper history (M15 50k from 2024-12-02, H1/H4 from 2022-08-01)."
   - "UNKNOWN / BLOCKED: Commission (0 EURUSD deals in 365d), slippage (0 fills), ad-hoc holiday early-closes, full EUR news calendar proof & runtime wiring, and 2022-2026 deep-range export + walk-forward backtest remain unresolved."
   - "canary_blocked: true — fail-closed (NO_ENTRY / PAUSED) until cost model (commission/slippage), EUR news mapping, ad-hoc holiday handling, and 2022-2026 walk-forward evidence are resolved."
+  - "FACT (EURUSD-02E): Deep-range H4/H1 exports succeeded (H4 7009 bars 2022-08-01..2026-12-07; H1 27109 bars 2022-08-01..2026-12-07); M15 deep-range export failed Invalid params and retains shallow 5000-bar file; commission/slippage remain UNKNOWN (0 EURUSD deals/365d)."
