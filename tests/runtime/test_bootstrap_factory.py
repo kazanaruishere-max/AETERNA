@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import engine.runtime.bootstrap as bootstrap_module
 from engine.analysis_engine.python.types import CandleDict
 from engine.models import InstrumentContext
 from engine.runtime.bootstrap import DataFrameStrategyAdapter, build_runtime_bundle
@@ -161,19 +162,30 @@ def test_build_runtime_bundle_fails_closed_without_evaluator_for_context(
         )
 
 
-def test_build_runtime_bundle_fails_closed_for_non_xauusd_symbol_without_evaluator(
-    tmp_path: Path,
+@pytest.mark.parametrize("symbol", ["EURUSDm", "XAUUSDm"])
+def test_build_runtime_bundle_fails_closed_without_evaluator_for_symbol(
+    tmp_path: Path, symbol: str
 ) -> None:
-    """Non-XAUUSD symbol without InstrumentContext or evaluator must fail closed."""
+    """Any symbol without InstrumentContext or explicit evaluator must fail closed."""
     with pytest.raises(ValueError, match="strategy_evaluator or strategy_factory"):
         build_runtime_bundle(
-            exness_client=_make_mock_exness("EURUSDm"),
+            exness_client=_make_mock_exness(symbol),
             control_bot=MagicMock(),
             admin_chat_id=123456,
-            db_path=str(tmp_path / "fail_symbol.db"),
-            symbol="EURUSDm",
+            db_path=str(tmp_path / f"fail_{symbol}.db"),
+            symbol=symbol,
             kronos_engine=_make_mock_kronos(),  # type: ignore[arg-type]
         )
+
+
+def test_bootstrap_has_no_xauusd_shim_or_importlib() -> None:
+    """Source guard: bootstrap core must remain free of XAUUSD shims and importlib."""
+    bootstrap_path = Path(bootstrap_module.__file__ or "").resolve()
+    source = bootstrap_path.read_text(encoding="utf-8")
+
+    assert "xauusd" not in source.lower()
+    assert "volatility_breakout" not in source
+    assert "importlib" not in source
 
 
 def test_dataframe_strategy_adapter_filters_no_signal() -> None:

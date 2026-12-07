@@ -38,11 +38,16 @@ from engine.execution.broker_bridge import ExnessBrokerBridge, PartialCloseResul
 from engine.execution.position_manager import PositionManager, PositionState
 from engine.models import CandleRecord, Timeframe
 from engine.runtime.bootstrap import (
+    DataFrameStrategyAdapter,
     RuntimeBundle,
     _candle_dicts_to_df,
     build_runtime_bundle,
 )
-from instruments.xauusd.strategies.volatility_breakout import SignalType, TradeSignal
+from instruments.xauusd.strategies.volatility_breakout import (
+    SignalType,
+    TradeSignal,
+    VolatilityBreakoutStrategy,
+)
 
 ADMIN_CHAT_ID = 999_000_001
 BAR_TS = 1_699_963_200  # 2023-11-14T12:00:00Z (M15-aligned, far outside rollover)
@@ -391,8 +396,6 @@ async def test_e2e_sell_regime_flip_to_trending_bullish_closes_regime(
 
 def test_e2e_strategy_adapter_converts_candle_dict_to_dataframe() -> None:
     """Verify _candle_dicts_to_df produces correct DataFrame without exception."""
-    from engine.runtime.bootstrap import _VolatilityBreakoutAdapter
-
     candles = [
         CandleDict(
             timestamp_utc=_iso_utc(BAR_TS + i * 900),
@@ -412,7 +415,7 @@ def test_e2e_strategy_adapter_converts_candle_dict_to_dataframe() -> None:
         assert col in df.columns, f"Missing column: {col}"
     assert len(df) == 10
 
-    adapter = _VolatilityBreakoutAdapter()
+    adapter = DataFrameStrategyAdapter(VolatilityBreakoutStrategy())
     result = adapter.evaluate_signals(candles, candles)
     assert isinstance(result, list)
 
@@ -465,6 +468,7 @@ def test_e2e_regime_source_is_explicit(
             admin_chat_id=ADMIN_CHAT_ID,
             db_path=str(tmp_path / "trading.db"),
             symbol="XAUUSDm",
+            strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
         )
     assert "REGIME_SOURCE=KRONOS_MEMO" in caplog.text
 
@@ -595,6 +599,7 @@ def test_e2e_calendar_snapshot_missing_fallback(
             admin_chat_id=ADMIN_CHAT_ID,
             db_path=str(tmp_path / "trading_missing.db"),
             symbol="XAUUSDm",
+            strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
             calendar_snapshot_path=missing_file,
         )
 
@@ -760,6 +765,7 @@ async def test_e2e_position_manager_default_disabled_no_bridge_call(
             admin_chat_id=ADMIN_CHAT_ID,
             db_path=db_path,
             symbol="XAUUSDm",
+            strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
             position_manager=custom_pm,
             # execution_enabled left at default False
         )
@@ -819,6 +825,7 @@ async def test_e2e_position_manager_enabled_wiring_m15_close_only(
             admin_chat_id=ADMIN_CHAT_ID,
             db_path=db_path,
             symbol="XAUUSDm",
+            strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
             position_manager=custom_pm,
             execution_enabled=True,
         )
@@ -897,6 +904,7 @@ async def test_e2e_position_manager_m15_event_loop_a_integration(
         admin_chat_id=ADMIN_CHAT_ID,
         db_path=db_path,
         symbol="XAUUSDm",
+        strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
         position_manager=custom_pm,
         execution_enabled=True,
     )
