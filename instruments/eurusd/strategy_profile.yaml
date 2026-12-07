@@ -7,7 +7,7 @@ metadata:
   canary_blocked: true
   canary_eligibility: BLOCKED
   evidence_label: HYPOTHESIS
-  source_task: TASK-EURUSD-02D
+  source_task: TASK-EURUSD-02E
   date_utc: "2026-12-07"
 
 selection_policy:
@@ -55,7 +55,7 @@ baseline_strategy:
     commission_and_slippage: UNKNOWN   # EURUSD deals in last 365d = 0; fill-based commission & slippage remain UNKNOWN/BLOCKED
     session_dst_holiday: FACT          # US-ET DST (21:00/22:00 UTC) + Xmas/NY/Good Friday verified on MT5 M15; ad-hoc early-close UNKNOWN
     eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has USD=11, EUR=1 (EURUSD-02C); small coverage, not full EUR proof; runtime news_sources.py still USD-only
-    historical_backtest_data: UNKNOWN  # data/historical/ has shallow 5000-bar eurusdm_m15/h1/h4.parquet (2026-09-24/2026-02-18/2023-10-27..2026-12-07); 2022-2026 deep export & walk-forward BLOCKED
+    historical_backtest_data: UNKNOWN  # EURUSD-02E: H4/H1 deep exports FACT (2022-08-01..); M15 deep export BLOCKED (Invalid params, shallow 5000-bar only); walk-forward BLOCKED
   blocked_conditions:
     - news_state_not_normal
     - spread_state_not_normal
