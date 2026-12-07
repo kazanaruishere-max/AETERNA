@@ -1,5 +1,5 @@
 ---
-state_version: 84
+state_version: 85
 updated_utc: "2026-12-07"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -7,17 +7,14 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: "TASK-VJ-03R2"
-task_packet: ".handoff/tasks/TASK-VJ-03R2.md"
+active_task: null
+task_packet: null
 branch: "feat/m7-od02-vj-gate-evidence"
-authored_from_head: "1ebc786"
+authored_from_head: "9600cab"
 base_ref: "main"
-base_commit: "d21b070"
+base_commit: "9600cab"
 main_head: "0a8a103"
-allowed_paths:
-  - ".handoff/tools/virtual_journal_live_canary.py"
-  - ".handoff/audits/VIRTUAL-JOURNAL-LIVE-CANARY.json"
-  - ".handoff/research/VIRTUAL-JOURNAL-LIVE-CANARY.md"
+allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -37,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-VJ-03R2 ACTIVE: LIVE-origin virtual journal canary rerun after EA terminal cleanup. Target 3–5 LIVE observations; zero REPLAY; zero synthetic; ADR-026 1.0R geometry. GATE-VIRTUAL-JOURNAL remains QUEUED pending lead evidence review; GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test."
+next_action: "TASK-VJ-03R2 CLOSED_WITH_FINDINGS/BLOCKED_NOT_RUN: clean-terminal rerun still failed at mt5.initialize within 30s; zero LIVE rows fabricated; zero production changes. GATE-VIRTUAL-JOURNAL remains QUEUED. Next: inspect MT5 terminal connectivity/login state manually before any further VJ rerun; do not scale to VJ-04 until 3–5 LIVE rows pass. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test."
 ---
 
 # AETERNA Agent State
