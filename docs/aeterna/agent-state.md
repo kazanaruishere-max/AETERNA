@@ -1,5 +1,5 @@
 ---
-state_version: 87
+state_version: 88
 updated_utc: "2026-12-07"
 project: "AETERNA Quant"
 phase: "P1 Journal"
@@ -7,14 +7,17 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: null
-task_packet: null
-branch: "feat/m7-od02-vj-gate-evidence"
-authored_from_head: "18373b7"
+active_task: "TASK-SEAM-01"
+task_packet: ".handoff/tasks/TASK-SEAM-01.md"
+branch: "feat/m7-seam-01-signal-session"
+authored_from_head: "690bab9"
 base_ref: "main"
-base_commit: "18373b7"
+base_commit: "690bab9"
 main_head: "0a8a103"
-allowed_paths: []
+allowed_paths:
+  - "engine/runtime/loop_b.py"
+  - "engine/runtime/virtual_tracker.py"
+  - "tests/runtime/test_seam_policy.py"
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -34,7 +37,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "TASK-VJ-03R3 CLOSED_WITH_FINDINGS/BLOCKED_NOT_RUN: MT5 healthy with fresh tick and 8 newly closed M15 bars, but zero LIVE observations completed; zero rows fabricated, zero production changes. GATE-VIRTUAL-JOURNAL remains QUEUED. Next: longer LIVE journal run during active sessions until 3–5 canary rows pass; do not scale to VJ-04 before that. GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test."
+next_action: "TASK-SEAM-01 ACTIVE: decouple Loop B from instruments.xauusd SignalType and inject SessionPolicy into VirtualSignalTracker. XAUUSD behavior must remain unchanged. GATE-VIRTUAL-JOURNAL remains QUEUED; GATE-M5 and GATE-ASSET-ADAPTER-SPEC remain open. No forward test."
 ---
 
 # AETERNA Agent State
