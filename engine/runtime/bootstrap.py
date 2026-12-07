@@ -17,6 +17,7 @@ Tier: Tier A
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -53,10 +54,6 @@ from engine.state_machine.news_filter import NewsCalendarFilter
 from engine.state_machine.spread_filter import SpreadFilter
 from engine.state_machine.state_machine import NewsStateMachine
 from engine.telegram_bot.client import TelegramControlBot
-from instruments.xauusd.strategies.volatility_breakout import (
-    SignalType,
-    VolatilityBreakoutStrategy,
-)
 
 logger = logging.getLogger("aeterna.runtime.bootstrap")
 
@@ -73,11 +70,11 @@ _REGIME_NORMALIZATION: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-class _VolatilityBreakoutAdapter:
-    """Adapts CandleDict lists to VolatilityBreakoutStrategy.evaluate_signal(DataFrame)."""
+class DataFrameStrategyAdapter:
+    """Adapts CandleDict lists to a DataFrame-based strategy.evaluate_signal()."""
 
-    def __init__(self) -> None:
-        self._strategy = VolatilityBreakoutStrategy()
+    def __init__(self, strategy: Any) -> None:
+        self._strategy = strategy
 
     def evaluate_signals(
         self,
@@ -86,17 +83,29 @@ class _VolatilityBreakoutAdapter:
         macro: Any = None,
         sentiment: Any = None,
     ) -> list[Any]:
-        """Convert CandleDict → DataFrame, call evaluate_signal, filter NO_SIGNAL."""
+        """Convert CandleDict -> DataFrame, call evaluate_signal, filter NO_SIGNAL."""
         try:
             m15_df = _candle_dicts_to_df(m15_candles)
             h4_df = _candle_dicts_to_df(h4_candles)
             signal = self._strategy.evaluate_signal(m15_df, h4_df)
-            if signal.signal_type is SignalType.NO_SIGNAL:
+            signal_type = getattr(signal, "signal_type", None)
+            signal_value = getattr(signal_type, "value", signal_type)
+            if signal_value == "NO_SIGNAL":
                 return []
             return [signal]
         except Exception:
             logger.exception("strategy_adapter: evaluate_signal failed; returning []")
             return []
+
+
+class _VolatilityBreakoutAdapter(DataFrameStrategyAdapter):
+    """Legacy compatibility shim binding XAUUSD VolatilityBreakoutStrategy."""
+
+    def __init__(self) -> None:
+        module = importlib.import_module(
+            "instruments.xauusd.strategies.volatility_breakout"
+        )
+        super().__init__(module.VolatilityBreakoutStrategy())
 
 
 def _candle_dicts_to_df(candles: list[CandleDict]) -> pd.DataFrame:
@@ -378,6 +387,7 @@ def build_runtime_bundle(
     calendar_snapshot_path: str | None = None,
     reasoning_enabled: bool = True,
     strategy_evaluator: StrategyEvaluator | None = None,
+    strategy_factory: Callable[[], StrategyEvaluator] | None = None,
     kronos_engine: KronosInferenceEngine | None = None,
     chart_candle_provider: Callable[[int], list[CandleDict]] | None = _DEFAULT_PROVIDER,
     position_manager: PositionManager | None = None,
@@ -419,10 +429,11 @@ def build_runtime_bundle(
         db_manager=db_manager,
     )
     effective_kronos = _build_kronos(kronos_engine, model_path)
-    effective_evaluator: StrategyEvaluator = (
-        strategy_evaluator
-        if strategy_evaluator is not None
-        else _VolatilityBreakoutAdapter()  # type: ignore[assignment]
+    effective_evaluator = _resolve_strategy_evaluator(
+        strategy_evaluator=strategy_evaluator,
+        strategy_factory=strategy_factory,
+        instrument=instrument,
+        symbol=symbol,
     )
 
     effective_replay_engine = replay_engine
@@ -518,6 +529,29 @@ def run_restart_recovery(
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+
+def _resolve_strategy_evaluator(
+    *,
+    strategy_evaluator: StrategyEvaluator | None,
+    strategy_factory: Callable[[], StrategyEvaluator] | None,
+    instrument: InstrumentContext | None,
+    symbol: str,
+) -> StrategyEvaluator:
+    """Resolve explicit evaluator/factory, failing closed when InstrumentContext lacks binding."""
+    if strategy_evaluator is not None:
+        return strategy_evaluator
+    if strategy_factory is not None:
+        return strategy_factory()
+    if instrument is not None:
+        raise ValueError(
+            "strategy_evaluator or strategy_factory is required when instrument is provided"
+        )
+    if symbol == "XAUUSDm":
+        return _VolatilityBreakoutAdapter()  # type: ignore[return-value]
+    raise ValueError(
+        f"strategy_evaluator or strategy_factory is required for symbol={symbol!r}"
+    )
 
 
 def _build_news_filter(
