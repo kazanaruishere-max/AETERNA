@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from engine.ingestion.python.exness_client import ExnessClient
 from engine.models import InstrumentContext, SignalObservationRecord
@@ -31,6 +31,22 @@ OPPOSITE_REGIME: Final[dict[str, str]] = {
 }
 
 ExitPlan = tuple[str, float, str | None]
+
+
+class SessionPolicy(Protocol):
+    """Session boundary policy used by VirtualSignalTracker."""
+
+    def is_rollover_buffer(self, current_utc: datetime) -> bool:
+        """Return True when current_utc falls inside a forced-close rollover buffer."""
+        ...
+
+
+class XauusdSessionPolicy:
+    """Default XAUUSD session policy delegating to RolloverFilter."""
+
+    def is_rollover_buffer(self, current_utc: datetime) -> bool:
+        """Delegate rollover buffer detection to RolloverFilter."""
+        return RolloverFilter.is_in_rollover_buffer(current_utc)
 
 
 class VirtualSignalTracker:
@@ -51,6 +67,7 @@ class VirtualSignalTracker:
         tick_timeout_seconds: float = 1.5,
         max_time_invalidation_seconds: int = M15_BARS_TIME_INVALIDATION * M15_SECONDS,
         instrument: InstrumentContext | None = None,
+        session_policy: SessionPolicy | None = None,
     ) -> None:
         if poll_interval_seconds <= 0.0 or tick_timeout_seconds <= 0.0:
             raise ValueError("poll interval and tick timeout must be positive")
@@ -73,6 +90,9 @@ class VirtualSignalTracker:
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.tick_timeout_seconds = float(tick_timeout_seconds)
         self.max_time_invalidation_seconds = int(max_time_invalidation_seconds)
+        self.session_policy: SessionPolicy = (
+            session_policy if session_policy is not None else XauusdSessionPolicy()
+        )
 
     def mark_to_market(self, signal: SignalObservationRecord, tick: Any) -> bool:
         """Re-price one observation; True only when the row truly changed."""
@@ -135,7 +155,7 @@ class VirtualSignalTracker:
             >= self.max_time_invalidation_seconds
         ):
             return ("CLOSED_TIME", net_r, "time_invalidation")
-        if RolloverFilter.is_in_rollover_buffer(now_utc):
+        if self.session_policy.is_rollover_buffer(now_utc):
             return ("CLOSED_ROLLOVER", net_r, "pre_rollover_force")
         if self.regime_provider() == OPPOSITE_REGIME[signal.order_type]:
             return ("CLOSED_REGIME", net_r, "regime_invalidation")
