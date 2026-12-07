@@ -22,13 +22,12 @@ import sys
 import time
 from pathlib import Path
 
-from engine.analysis_engine.python.interfaces import StrategyEvaluator
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.emergency_handler import EmergencyHandler
 from engine.ingestion.python.exness_client import ExnessClient
-from engine.models import InstrumentContext
 from engine.monitoring.types import DailyMetrics
-from engine.runtime.bootstrap import DataFrameStrategyAdapter, build_runtime_bundle
+from engine.runtime.bootstrap import build_runtime_bundle
+from engine.runtime.instrument_registry import resolve_instrument_binding
 from engine.security.dpapi import (
     DEFAULT_SECRETS_PATH,
     load_trading_secrets_with_source,
@@ -41,7 +40,6 @@ from engine.telegram_bot.auth import (
     TelegramTwoStepController,
 )
 from engine.telegram_bot.client import TelegramControlBot
-from instruments.xauusd.strategies.volatility_breakout import VolatilityBreakoutStrategy
 
 # Configure structured, sanitized logging
 logger = logging.getLogger("aeterna")
@@ -145,11 +143,6 @@ async def run_trading_loop(
             await asyncio.sleep(5.0)
 
 
-def _build_xauusd_evaluator() -> StrategyEvaluator:
-    """Construct the explicit XAUUSD strategy evaluator for generic bootstrap."""
-    return DataFrameStrategyAdapter(VolatilityBreakoutStrategy())  # type: ignore[return-value]
-
-
 async def main_async() -> int:
     """Async orchestrator setup."""
     setup_runtime_logging()
@@ -172,20 +165,20 @@ async def main_async() -> int:
         logger.error("Failed to load credentials: %s", exc)
         return 1
 
-    # 2. Bind explicit XAUUSD instrument contract, then initialize MT5 Client
-    xauusd_context = InstrumentContext(
-        instrument_id="XAUUSD",
-        venue_id="exness_standard_mt5_local",
-        venue_symbol="XAUUSDm",
-        display_name="Gold vs US Dollar",
-        strategy_id="volatility_breakout_v1",
-        contract_size=100.0,
-        tick_size=0.01,
-        tick_value=1.0,
-        min_lot=0.01,
-        lot_step=0.01,
-        pip_size=0.1,
-        config_hash="sha256:xauusd_v1_contract",
+    # 2. Resolve instrument binding from config/env, then initialize MT5 Client
+    try:
+        instrument_binding = resolve_instrument_binding()
+    except ValueError as exc:
+        logger.error("Instrument resolution failed (NO_ENTRY): %s", exc)
+        return 1
+
+    instrument_context = instrument_binding.context
+    logger.info(
+        "INSTRUMENT_BINDING instrument_id=%s venue_symbol=%s strategy_id=%s runtime_ready=%s",
+        instrument_context.instrument_id,
+        instrument_context.venue_symbol,
+        instrument_context.strategy_id,
+        instrument_binding.runtime_ready,
     )
     mt5_login = int(secrets.get("mt5_login") or 0)
     mt5_pass = secrets.get("mt5_password")
@@ -195,7 +188,7 @@ async def main_async() -> int:
         login=mt5_login if mt5_login else None,
         password=mt5_pass if mt5_pass else None,
         server=mt5_server if mt5_server else None,
-        symbol=xauusd_context.venue_symbol,
+        symbol=instrument_context.venue_symbol,
     )
 
     logger.info("Attempting connection to MetaTrader 5 terminal...")
@@ -274,12 +267,12 @@ async def main_async() -> int:
                 control_bot=control_bot,
                 admin_chat_id=tg_admin_id,
                 calendar_snapshot_path=calendar_snapshot_path,
-                strategy_evaluator=_build_xauusd_evaluator(),
-                instrument=xauusd_context,
+                strategy_evaluator=instrument_binding.evaluator_factory(),
+                instrument=instrument_context,
             )
             logger.info(
                 "RuntimeBundle built for symbol=%s",
-                xauusd_context.venue_symbol,
+                instrument_context.venue_symbol,
             )
         else:
             logger.warning(

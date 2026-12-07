@@ -1,0 +1,160 @@
+"""Tests for config- and spec-driven instrument registry (TASK-SEAM-02B3).
+
+Module: tests.runtime.test_instrument_registry
+Responsibility: Verify XAUUSD default parity resolution, EURUSD-shaped spec
+    resolution through the same factory path, fail-closed behavior on unknown
+    instruments, and engine.main entrypoint binding without hardcoded XAUUSD.
+Owner: aeterna-verifier
+Tier: Tier A
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from engine.runtime.bootstrap import DataFrameStrategyAdapter, build_runtime_bundle
+from engine.runtime.instrument_registry import (
+    DEFAULT_INSTRUMENT_ID,
+    INSTRUMENT_ENV_VAR,
+    resolve_instrument_binding,
+    resolve_instrument_id,
+)
+
+
+def _make_mock_exness(symbol: str) -> MagicMock:
+    client = MagicMock()
+    client.symbol = symbol
+    client.connected = True
+    client.connect.return_value = True
+    return client
+
+
+def _make_mock_kronos() -> MagicMock:
+    kronos = MagicMock()
+    kronos.infer_regime.return_value = MagicMock(regime="RANGING")
+    kronos.validate_context_window.return_value = True
+    return kronos
+
+
+def test_default_instrument_selection_is_xauusd_parity() -> None:
+    """Unset or blank env var defaults to XAUUSD parity."""
+    assert resolve_instrument_id(env_vars={}) == DEFAULT_INSTRUMENT_ID
+    assert resolve_instrument_id(env_vars={INSTRUMENT_ENV_VAR: "   "}) == "XAUUSD"
+
+    binding = resolve_instrument_binding(env_vars={})
+    assert binding.context.instrument_id == "XAUUSD"
+    assert binding.context.venue_symbol == "XAUUSDm"
+    assert binding.context.strategy_id == "volatility_breakout_v1"
+    assert binding.context.contract_size == 100.0
+    assert binding.context.pip_size == 0.1
+    assert binding.runtime_ready is True
+
+
+def test_xauusd_resolves_and_builds_runtime_bundle(tmp_path: Path) -> None:
+    """XAUUSD binding constructs a DataFrameStrategyAdapter and builds RuntimeBundle."""
+    binding = resolve_instrument_binding("XAUUSD")
+    evaluator = binding.evaluator_factory()
+    assert isinstance(evaluator, DataFrameStrategyAdapter)
+
+    bundle = build_runtime_bundle(
+        exness_client=_make_mock_exness(binding.context.venue_symbol),
+        control_bot=MagicMock(),
+        admin_chat_id=123456,
+        db_path=str(tmp_path / "xauusd.db"),
+        strategy_evaluator=evaluator,  # type: ignore[arg-type]
+        kronos_engine=_make_mock_kronos(),  # type: ignore[arg-type]
+        instrument=binding.context,
+    )
+
+    assert bundle.instrument == binding.context
+    assert bundle.execution_enabled is False
+    assert bundle.runtime.symbol == "XAUUSDm"
+    assert bundle.loop_a.symbol == "XAUUSDm"
+    assert bundle.loop_b.symbol == "XAUUSDm"
+    assert bundle.tracker.symbol == "XAUUSDm"
+
+
+def test_eurusd_shaped_spec_resolves_through_same_factory_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EURUSD-shaped spec resolves without importing XAUUSD strategy and fails closed."""
+    monkeypatch.delitem(
+        sys.modules, "instruments.xauusd.strategies.volatility_breakout", raising=False
+    )
+
+    binding = resolve_instrument_binding(env_vars={INSTRUMENT_ENV_VAR: "EURUSD"})
+    assert binding.context.instrument_id == "EURUSD"
+    assert binding.context.venue_symbol == "EURUSDm"
+    assert binding.context.contract_size == 100000.0
+    assert binding.context.pip_size == 0.0001
+    assert binding.runtime_ready is False
+
+    evaluator = binding.evaluator_factory()
+    assert "instruments.xauusd.strategies.volatility_breakout" not in sys.modules
+    assert evaluator.evaluate_signals([], []) == []
+
+    bundle = build_runtime_bundle(
+        exness_client=_make_mock_exness(binding.context.venue_symbol),
+        control_bot=MagicMock(),
+        admin_chat_id=123456,
+        db_path=str(tmp_path / "eurusd.db"),
+        strategy_evaluator=evaluator,
+        kronos_engine=_make_mock_kronos(),  # type: ignore[arg-type]
+        instrument=binding.context,
+    )
+
+    assert bundle.instrument == binding.context
+    assert bundle.execution_enabled is False
+    assert bundle.runtime.symbol == "EURUSDm"
+    assert bundle.loop_a.symbol == "EURUSDm"
+    assert bundle.loop_b.symbol == "EURUSDm"
+    assert bundle.tracker.symbol == "EURUSDm"
+
+
+@pytest.mark.parametrize("bad_id", ["UNKNOWN", "xauusd", "XAU", "BTCUSD", "", "   "])
+def test_unknown_or_empty_instrument_fails_closed(bad_id: str) -> None:
+    """Registry fails closed on unknown, alias, or blank instrument_id."""
+    with pytest.raises(ValueError, match="NO_ENTRY"):
+        resolve_instrument_binding(bad_id)
+
+
+def test_unknown_instrument_in_env_fails_closed() -> None:
+    """Unknown instrument in environment fails closed without silent fallback."""
+    with pytest.raises(ValueError, match="NO_ENTRY"):
+        resolve_instrument_binding(env_vars={INSTRUMENT_ENV_VAR: "NOSUCHSYMBOL"})
+
+
+@pytest.mark.asyncio
+async def test_main_async_fails_closed_on_unknown_instrument_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """main_async returns exit code 1 when AETERNA_INSTRUMENT_ID is unsupported."""
+    from engine.main import main_async
+
+    monkeypatch.setenv(INSTRUMENT_ENV_VAR, "UNKNOWN_ASSET")
+    dummy_creds = {
+        "mt5_login": "12345",
+        "mt5_password": "secret",
+        "mt5_server": "Mock-Server",
+        "telegram_bot_token": "tok",
+        "telegram_admin_id": "999",
+    }
+
+    with (
+        patch(
+            "engine.main.load_trading_secrets_with_source",
+            return_value=(dummy_creds, "ENV"),
+        ),
+        patch("engine.main.ExnessClient") as mock_exness_cls,
+        patch("engine.main.build_runtime_bundle") as mock_bld,
+        patch("engine.main.run_trading_loop", new_callable=AsyncMock),
+    ):
+        exit_code = await main_async()
+
+    assert exit_code == 1
+    mock_exness_cls.assert_not_called()
+    mock_bld.assert_not_called()
