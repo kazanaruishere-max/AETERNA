@@ -1,6 +1,6 @@
 """Module: engine.runtime.loop_a
 Responsibility: Fast-tick (2s) MT5 bid/ask polling, real-time spread guard,
-system_state IPC persistence, and M15 bar-close signalling for Loop B.
+instrument_state IPC persistence, and M15 bar-close signalling for Loop B.
 Owner: aeterna-runtime
 Tier: A
 """
@@ -98,36 +98,31 @@ class FastTickLoopA:
             (float(tick.ask) - float(tick.bid)) * self.pip_multiplier, 2
         )
         self.state_machine.update(current_utc=tick_utc, current_spread_pips=spread_pips)
-        self._persist_system_state(spread_pips, tick_utc)
+        self._ensure_neutral_system_state(tick_utc)
         self._persist_instrument_state(spread_pips, tick_utc)
         self._signal_m15_close(int(tick.time))
 
-    def _persist_system_state(self, spread_pips: float, tick_utc: datetime) -> None:
-        """Idempotently upsert the system_state singleton (id=1)."""
-        existing = self.db_manager.get_system_state()
-        baseline = self.state_machine.baseline
-        z_score = self.state_machine.z_score
+    def _ensure_neutral_system_state(self, tick_utc: datetime) -> None:
+        """Seed neutral singleton system_state (id=1) only when absent."""
+        if self.db_manager.get_system_state() is not None:
+            return
         self.db_manager.set_system_state(
             SystemStateRecord(
-                state=self.state_machine.state,
-                current_spread=spread_pips,
-                spread_baseline=baseline if baseline is not None else spread_pips,
-                spread_z_score=z_score if z_score is not None else 0.0,
-                active_positions_count=existing.active_positions_count
-                if existing
-                else 0,
-                equity_usd=existing.equity_usd if existing else 0.0,
-                daily_pnl_usd=existing.daily_pnl_usd if existing else 0.0,
-                trades_today_count=existing.trades_today_count if existing else 0,
-                last_news_event=existing.last_news_event if existing else None,
+                state="NORMAL",
+                current_spread=0.0,
+                spread_baseline=0.0,
+                spread_z_score=0.0,
+                active_positions_count=0,
+                equity_usd=0.0,
+                daily_pnl_usd=0.0,
+                trades_today_count=0,
+                last_news_event=None,
                 last_updated_utc=tick_utc.isoformat(),
                 id=1,
             )
         )
 
-    def _persist_instrument_state(
-        self, spread_pips: float, tick_utc: datetime
-    ) -> None:
+    def _persist_instrument_state(self, spread_pips: float, tick_utc: datetime) -> None:
         """Persist spread/session state under explicit instrument identity."""
         if self.instrument is not None:
             instrument_id = self.instrument.instrument_id
