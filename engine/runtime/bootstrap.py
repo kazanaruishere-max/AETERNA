@@ -17,7 +17,6 @@ Tier: Tier A
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -96,16 +95,6 @@ class DataFrameStrategyAdapter:
         except Exception:
             logger.exception("strategy_adapter: evaluate_signal failed; returning []")
             return []
-
-
-class _VolatilityBreakoutAdapter(DataFrameStrategyAdapter):
-    """Legacy compatibility shim binding XAUUSD VolatilityBreakoutStrategy."""
-
-    def __init__(self) -> None:
-        module = importlib.import_module(
-            "instruments.xauusd.strategies.volatility_breakout"
-        )
-        super().__init__(module.VolatilityBreakoutStrategy())
 
 
 def _candle_dicts_to_df(candles: list[CandleDict]) -> pd.DataFrame:
@@ -538,7 +527,7 @@ def _resolve_strategy_evaluator(
     instrument: InstrumentContext | None,
     symbol: str,
 ) -> StrategyEvaluator:
-    """Resolve explicit evaluator/factory, failing closed when InstrumentContext lacks binding."""
+    """Resolve explicit evaluator/factory, failing closed when binding is missing."""
     if strategy_evaluator is not None:
         return strategy_evaluator
     if strategy_factory is not None:
@@ -547,8 +536,6 @@ def _resolve_strategy_evaluator(
         raise ValueError(
             "strategy_evaluator or strategy_factory is required when instrument is provided"
         )
-    if symbol == "XAUUSDm":
-        return _VolatilityBreakoutAdapter()  # type: ignore[return-value]
     raise ValueError(
         f"strategy_evaluator or strategy_factory is required for symbol={symbol!r}"
     )
