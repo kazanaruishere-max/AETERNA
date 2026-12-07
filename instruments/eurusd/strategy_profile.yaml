@@ -1,0 +1,67 @@
+# EURUSD Strategy Profile (DRAFT - no runtime wiring, no performance claim)
+
+metadata:
+  instrument_id: EURUSD
+  profile_version: "eurusd-v0-draft"
+  status: DRAFT_NOT_RUNTIME_WIRED
+  evidence_label: HYPOTHESIS
+  source_task: TASK-EURUSD-01
+  date_utc: "2026-12-07"
+
+selection_policy:
+  mode: single_baseline_first
+  max_active_strategy: 1
+  baseline_strategy_id: eurusd_london_momentum_v0
+  promotion_rule: "Promote only if expectancy improves after costs in walk-forward evidence; never by backtest-only."
+  fail_closed_when_evidence_missing: true
+
+baseline_strategy:
+  strategy_id: eurusd_london_momentum_v0
+  family: momentum_breakout_session
+  evidence_label: HYPOTHESIS
+  rationale: "HYPOTHESIS: EURUSD has high liquidity around London/NY overlap; session momentum breakout is a falsifiable baseline. No edge claimed."
+  timeframe:
+    regime_filter_tf: H4
+    setup_tf: H1
+    execution_tf: M15
+  entry:
+    direction_mode: long_or_short
+    trigger: "H1 range breakout aligned with H4 bias; M15 confirmation candle close"
+    requires_news_state: NORMAL
+    requires_spread_state: NORMAL
+  risk:
+    risk_per_trade_pct: 0.5      # FACT (project invariant)
+    max_daily_loss_pct: 2.0      # FACT
+    max_drawdown_pct: 10.0       # FACT
+    max_positions: 1             # FACT
+    max_trades_per_day: 5        # FACT
+    min_rr: 2.0                  # FACT
+    stop_method: atr             # HYPOTHESIS pending calibration
+    atr_period: 14               # HYPOTHESIS
+    sl_atr_mult: 1.5             # HYPOTHESIS
+    tp_rr: 2.0                   # FACT minimum
+  exits:
+    server_side_sl_tp_required: true   # FACT
+    trailing_after_r: 1.0              # FACT
+    partial_at_r: 1.0                  # FACT
+    time_invalidation_m15_bars: 8      # FACT
+    regime_invalidation: true          # FACT
+  blocked_conditions:
+    - news_state_not_normal
+    - spread_state_not_normal
+    - session_unverified
+    - cost_model_unverified
+    - symbol_binding_unverified
+
+research_backlog_hypotheses:
+  - id: eurusd_mean_reversion_v0
+    status: HYPOTHESIS
+    note: "Only evaluate after baseline evidence pack exists."
+  - id: eurusd_ny_reversal_v0
+    status: HYPOTHESIS
+    note: "Only evaluate after baseline evidence pack exists."
+
+claims:
+  performance_claim: NONE
+  live_readiness_claim: NONE
+  note: "No Sharpe/win-rate/PF claimed. Strategy is a testable hypothesis pending costed walk-forward evidence 2022-2026."

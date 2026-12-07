@@ -1,0 +1,54 @@
+# EURUSD Adapter Contract (DRAFT - no runtime wiring)
+
+metadata:
+  instrument_id: EURUSD
+  venue_id: exness_standard_mt5_local
+  venue_symbol: EURUSDm
+  evidence_label: HYPOTHESIS  # symbol/contract fields require field proof before runtime canary
+  status: DRAFT_NOT_RUNTIME_WIRED
+  source_task: TASK-EURUSD-01
+  date_utc: "2026-12-07"
+
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+  validation_rule: "Runtime must resolve only exact venue_symbol. If absent/mismatch -> NO_ENTRY and instrument state PAUSED. No silent substitution."
+
+contract_spec:
+  venue_symbol_expected: EURUSDm
+  venue_symbol_verified: UNKNOWN
+  contract_size_units_per_lot: 100000          # HYPOTHESIS (standard FX lot); verify Exness contract
+  tick_size: 0.00001                            # HYPOTHESIS
+  tick_value_usd_per_lot_per_tick: 1.0         # HYPOTHESIS (quote USD; verify)
+  min_lot: 0.01                                 # HYPOTHESIS
+  lot_step: 0.01                                # HYPOTHESIS
+  pip_size: 0.0001                              # FACT (EURUSD convention)
+  quote_currency: USD                            # FACT
+  base_currency: EUR                             # FACT
+  pricing_decimals: 5                            # HYPOTHESIS
+
+session_rollover:
+  timezone: UTC
+  trading_window: UNKNOWN                        # HYPOTHESIS: FX 5-day market; Exness-specific hours unverified
+  daily_rollover_policy_ref: "Exness venue rules (UNVERIFIED for EURUSD contract)"
+  rollover_buffer_minutes: 15                    # FACT (project invariant from XAUUSD policy; confirm applicability)
+  weekend_close_policy: UNKNOWN
+  holiday_policy: UNKNOWN
+  fail_closed_when_session_unverified: true
+
+risk_profile_ref:
+  max_spread_pips: UNKNOWN
+  spread_baseline_method: ewma_alpha_0.08        # FACT (project method) - calibration UNKNOWN
+  pause_zscore: 3.0                              # FACT (project invariant)
+  recovery_zscore: 1.5                           # FACT (project invariant)
+  min_rr: 2.0                                    # FACT (project invariant)
+
+notes:
+  - "FACT: This file is a contract/evidence artifact only; no runtime wiring."
+  - "HYPOTHESIS: EURUSDm is Exness MT5 symbol for EURUSD; requires field proof (SymbolSelect/contract query) before canary."
+  - "UNKNOWN: Actual Exness contract specs, spread stats, swap/commission, session hours not field-verified in this task."
+  - "fail-closed: any unresolved UNKNOWN in runtime-critical fields blocks canary/runtime activation."
