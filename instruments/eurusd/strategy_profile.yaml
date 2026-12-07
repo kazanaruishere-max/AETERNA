@@ -7,7 +7,7 @@ metadata:
   canary_blocked: true
   canary_eligibility: BLOCKED
   evidence_label: HYPOTHESIS
-  source_task: TASK-EURUSD-02
+  source_task: TASK-EURUSD-02B
   date_utc: "2026-12-07"
 
 selection_policy:
@@ -52,16 +52,17 @@ baseline_strategy:
     symbol_contract_spec: FACT         # MT5 read-only verified (EURUSDm)
     spread_sample_winter: FACT         # 1000 M15 bars (p50=0.8 pips, max=6.3 pips)
     swap_rates: FACT                   # MT5 symbol_info (-5.8 long / 0.0 short)
-    commission_and_slippage: UNKNOWN   # Commission unverified from deal history; slippage unmeasured
-    session_dst_holiday: UNKNOWN       # Only 2-week winter M15 sample observed
-    eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has 14 USD events, 0 EUR events
-    historical_backtest_data: UNKNOWN  # data/historical/ has xauusd_h4.parquet only; no EURUSD parquet
+    commission_and_slippage: UNKNOWN   # MT5 history_deals_get(*EURUSD*) = 0 deals; commission & slippage unverified
+    session_dst_holiday: FACT          # US-ET DST (21:00/22:00 UTC) + Xmas/NY/Good Friday verified on MT5 M15; ad-hoc early-close UNKNOWN
+    eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has 14 USD events, 0 EUR events (scripts/export_calendar_snapshot.py filters USD-only)
+    historical_backtest_data: UNKNOWN  # data/historical/ has xauusd_h4.parquet only (0 EURUSD files); MT5 has M15(50k)/H1(27.1k)/H4(7.0k) unexported
   blocked_conditions:
     - news_state_not_normal
     - spread_state_not_normal
-    - session_dst_holiday_unverified
+    - ad_hoc_holiday_early_close_unknown
     - cost_model_incomplete_commission_slippage_unknown
     - eur_news_calendar_missing
+    - historical_parquet_missing_for_walk_forward
     - walk_forward_backtest_unexecuted
     - canary_blocked_fail_closed
 
