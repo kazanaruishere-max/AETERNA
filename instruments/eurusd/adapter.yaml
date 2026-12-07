@@ -1,12 +1,13 @@
-# EURUSD Adapter Contract (DRAFT - no runtime wiring)
+# EURUSD Adapter Contract (Field-Evidence Updated - no runtime wiring)
 
 metadata:
   instrument_id: EURUSD
   venue_id: exness_standard_mt5_local
   venue_symbol: EURUSDm
-  evidence_label: HYPOTHESIS  # symbol/contract fields require field proof before runtime canary
+  evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; session DST/commission/slippage/news remain UNKNOWN
   status: DRAFT_NOT_RUNTIME_WIRED
-  source_task: TASK-EURUSD-01
+  canary_blocked: true
+  source_task: TASK-EURUSD-02
   date_utc: "2026-12-07"
 
 binding:
@@ -19,36 +20,54 @@ binding:
   validation_rule: "Runtime must resolve only exact venue_symbol. If absent/mismatch -> NO_ENTRY and instrument state PAUSED. No silent substitution."
 
 contract_spec:
-  venue_symbol_expected: EURUSDm
-  venue_symbol_verified: UNKNOWN
-  contract_size_units_per_lot: 100000          # HYPOTHESIS (standard FX lot); verify Exness contract
-  tick_size: 0.00001                            # HYPOTHESIS
-  tick_value_usd_per_lot_per_tick: 1.0         # HYPOTHESIS (quote USD; verify)
-  min_lot: 0.01                                 # HYPOTHESIS
-  lot_step: 0.01                                # HYPOTHESIS
-  pip_size: 0.0001                              # FACT (EURUSD convention)
-  quote_currency: USD                            # FACT
-  base_currency: EUR                             # FACT
-  pricing_decimals: 5                            # HYPOTHESIS
+  venue_symbol_expected: EURUSDm                 # FACT (exact match verified via MT5 symbol_info)
+  venue_symbol_verified: true                    # FACT (MT5 read-only symbol_info('EURUSDm'): visible=True, trade_mode=4)
+  contract_size_units_per_lot: 100000.0          # FACT (MT5 trade_contract_size=100000.0)
+  tick_size: 0.00001                             # FACT (MT5 trade_tick_size=1e-05)
+  tick_value_usd_per_lot_per_tick: 1.0           # FACT (MT5 trade_tick_value=1.0)
+  min_lot: 0.01                                  # FACT (MT5 volume_min=0.01)
+  lot_step: 0.01                                 # FACT (MT5 volume_step=0.01)
+  max_lot: 200.0                                 # FACT (MT5 volume_max=200.0)
+  pip_size: 0.0001                               # FACT (EURUSD convention; 10 * point)
+  quote_currency: USD                            # FACT (MT5 currency_profit=USD)
+  base_currency: EUR                             # FACT (MT5 currency_base=EUR)
+  margin_currency: EUR                           # FACT (MT5 currency_margin=EUR)
+  pricing_decimals: 5                            # FACT (MT5 digits=5)
 
 session_rollover:
   timezone: UTC
-  trading_window: UNKNOWN                        # HYPOTHESIS: FX 5-day market; Exness-specific hours unverified
-  daily_rollover_policy_ref: "Exness venue rules (UNVERIFIED for EURUSD contract)"
-  rollover_buffer_minutes: 15                    # FACT (project invariant from XAUUSD policy; confirm applicability)
-  weekend_close_policy: UNKNOWN
-  holiday_policy: UNKNOWN
+  trading_window: "Mon-Fri continuous; observed weekend close Fri 22:00 UTC -> Sun 22:00 UTC (winter)"  # FACT (1000 M15 bars 2026-11-23..2026-12-07)
+  daily_rollover_policy_ref: "No intraday >15m break observed in 2-week winter M15 sample; swap_rollover3days=3 (Wed)"  # FACT (MT5 M15 + symbol_info)
+  rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md)
+  weekend_close_policy: "Close before Fri 21:45 UTC (15m before observed 22:00 UTC close)"  # HYPOTHESIS (winter sample only; DST shift unverified)
+  dst_holiday_policy: UNKNOWN                    # UNKNOWN (only 2-week winter sample observed; summer/DST & Exness holiday schedule unverified)
   fail_closed_when_session_unverified: true
 
+cost_model_ref:
+  spread_float: true                             # FACT (MT5 spread_float=True)
+  observed_spread_pips_tick: 0.6                 # FACT (MT5 tick snapshot 2026-12-07T12:32:17+00:00)
+  observed_spread_pips_m15_p50: 0.8              # FACT (1000 M15 bars: min=0.5, p50=0.8, p90=0.8, max=6.3 pips)
+  observed_spread_pips_m15_max: 6.3              # FACT (1000 M15 bars)
+  swap_long_points: -5.8                         # FACT (MT5 swap_long=-5.8, triple swap Wednesday)
+  swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
+  commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; not verified from deal history)
+  slippage_pips: UNKNOWN                         # UNKNOWN (not measured from live/demo EURUSDm fills)
+
 risk_profile_ref:
-  max_spread_pips: UNKNOWN
-  spread_baseline_method: ewma_alpha_0.08        # FACT (project method) - calibration UNKNOWN
+  max_spread_pips: UNKNOWN                       # UNKNOWN (p90=0.8 pips observed, max=6.3; EWMA calibration not yet run)
+  spread_baseline_method: ewma_alpha_0.08        # FACT (project method) - EURUSD calibration UNKNOWN
   pause_zscore: 3.0                              # FACT (project invariant)
   recovery_zscore: 1.5                           # FACT (project invariant)
   min_rr: 2.0                                    # FACT (project invariant)
 
+news_mapping_ref:
+  currencies: [USD, EUR]                         # FACT
+  usd_events_in_snapshot: 14                     # FACT (data/calendar_snapshot.json has 14 HIGH USD events)
+  eur_events_in_snapshot: 0                      # FACT (0 EUR events in data/calendar_snapshot.json -> GAP / BLOCKED)
+  eur_calendar_coverage: UNKNOWN                 # UNKNOWN (EUR high-impact events e.g. ECB/Eurozone CPI not yet in snapshot)
+
 notes:
-  - "FACT: This file is a contract/evidence artifact only; no runtime wiring."
-  - "HYPOTHESIS: EURUSDm is Exness MT5 symbol for EURUSD; requires field proof (SymbolSelect/contract query) before canary."
-  - "UNKNOWN: Actual Exness contract specs, spread stats, swap/commission, session hours not field-verified in this task."
-  - "fail-closed: any unresolved UNKNOWN in runtime-critical fields blocks canary/runtime activation."
+  - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no canary, no live order."
+  - "FACT: EURUSDm exact symbol, contract size (100000), tick size (1e-05), tick value (1.0), swap (-5.8/0.0), and 1000-bar M15 spread (p50=0.8 pips) verified read-only via local MT5."
+  - "UNKNOWN: Commission, slippage, DST/summer session shift, holiday schedule, and EUR news calendar coverage remain unresolved."
+  - "canary_blocked: true — fail-closed until cost model (commission/slippage), EUR news mapping, DST/holiday policy, and 2022-2026 walk-forward evidence are resolved."
