@@ -22,12 +22,13 @@ import sys
 import time
 from pathlib import Path
 
+from engine.analysis_engine.python.interfaces import StrategyEvaluator
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.emergency_handler import EmergencyHandler
 from engine.ingestion.python.exness_client import ExnessClient
 from engine.models import InstrumentContext
 from engine.monitoring.types import DailyMetrics
-from engine.runtime.bootstrap import build_runtime_bundle
+from engine.runtime.bootstrap import DataFrameStrategyAdapter, build_runtime_bundle
 from engine.security.dpapi import (
     DEFAULT_SECRETS_PATH,
     load_trading_secrets_with_source,
@@ -40,6 +41,7 @@ from engine.telegram_bot.auth import (
     TelegramTwoStepController,
 )
 from engine.telegram_bot.client import TelegramControlBot
+from instruments.xauusd.strategies.volatility_breakout import VolatilityBreakoutStrategy
 
 # Configure structured, sanitized logging
 logger = logging.getLogger("aeterna")
@@ -141,6 +143,11 @@ async def run_trading_loop(
         except (RuntimeError, ValueError, OSError) as exc:
             logger.error("Error in trading loop: %s", exc)
             await asyncio.sleep(5.0)
+
+
+def _build_xauusd_evaluator() -> StrategyEvaluator:
+    """Construct the explicit XAUUSD strategy evaluator for generic bootstrap."""
+    return DataFrameStrategyAdapter(VolatilityBreakoutStrategy())  # type: ignore[return-value]
 
 
 async def main_async() -> int:
@@ -267,6 +274,7 @@ async def main_async() -> int:
                 control_bot=control_bot,
                 admin_chat_id=tg_admin_id,
                 calendar_snapshot_path=calendar_snapshot_path,
+                strategy_evaluator=_build_xauusd_evaluator(),
                 instrument=xauusd_context,
             )
             logger.info(
