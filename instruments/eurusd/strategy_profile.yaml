@@ -1,11 +1,13 @@
-# EURUSD Strategy Profile (DRAFT - no runtime wiring, no performance claim)
+# EURUSD Strategy Profile (Field-Evidence Updated - no runtime wiring, no performance claim)
 
 metadata:
   instrument_id: EURUSD
   profile_version: "eurusd-v0-draft"
   status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  canary_eligibility: BLOCKED
   evidence_label: HYPOTHESIS
-  source_task: TASK-EURUSD-01
+  source_task: TASK-EURUSD-02
   date_utc: "2026-12-07"
 
 selection_policy:
@@ -46,12 +48,22 @@ baseline_strategy:
     partial_at_r: 1.0                  # FACT
     time_invalidation_m15_bars: 8      # FACT
     regime_invalidation: true          # FACT
+  evidence_status:
+    symbol_contract_spec: FACT         # MT5 read-only verified (EURUSDm)
+    spread_sample_winter: FACT         # 1000 M15 bars (p50=0.8 pips, max=6.3 pips)
+    swap_rates: FACT                   # MT5 symbol_info (-5.8 long / 0.0 short)
+    commission_and_slippage: UNKNOWN   # Commission unverified from deal history; slippage unmeasured
+    session_dst_holiday: UNKNOWN       # Only 2-week winter M15 sample observed
+    eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has 14 USD events, 0 EUR events
+    historical_backtest_data: UNKNOWN  # data/historical/ has xauusd_h4.parquet only; no EURUSD parquet
   blocked_conditions:
     - news_state_not_normal
     - spread_state_not_normal
-    - session_unverified
-    - cost_model_unverified
-    - symbol_binding_unverified
+    - session_dst_holiday_unverified
+    - cost_model_incomplete_commission_slippage_unknown
+    - eur_news_calendar_missing
+    - walk_forward_backtest_unexecuted
+    - canary_blocked_fail_closed
 
 research_backlog_hypotheses:
   - id: eurusd_mean_reversion_v0
@@ -64,4 +76,5 @@ research_backlog_hypotheses:
 claims:
   performance_claim: NONE
   live_readiness_claim: NONE
-  note: "No Sharpe/win-rate/PF claimed. Strategy is a testable hypothesis pending costed walk-forward evidence 2022-2026."
+  canary_eligibility: BLOCKED
+  note: "No Sharpe/win-rate/PF claimed. Strategy is a testable hypothesis pending costed walk-forward evidence 2022-2026 and resolution of UNKNOWN items."
