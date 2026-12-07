@@ -8,7 +8,7 @@ Tests financial and operational invariants REQ-RSK-001 and REQ-RSK-002:
 5. Volatility spike transition: Z >= 3.0 triggers PAUSED without news.
 6. Recovery stability: K=12 reads trigger RECOVERY_CHECK, anomaly Z >= 1.5 resets to PAUSED,
    M=300 seconds stability returns to NORMAL.
-7. SQLite system_state singleton persistence synchronization.
+7. Non-persistence of singleton system_state by NewsStateMachine (owned by Loop A).
 """
 
 from __future__ import annotations
@@ -252,7 +252,7 @@ def test_recovery_check_k12_and_m300_stability() -> None:
 
 
 def test_system_state_sqlite_persistence(tmp_path: Path) -> None:
-    """Verify SQLite system_state singleton is synchronously updated on state transitions."""
+    """Verify NewsStateMachine transitions without writing singleton system_state."""
     db_path = tmp_path / "aeterna_state.db"
     db_mgr = DatabaseManager(db_path=db_path)
     db_mgr.init_db()
@@ -271,16 +271,14 @@ def test_system_state_sqlite_persistence(tmp_path: Path) -> None:
     t_eval = datetime(2024, 7, 15, 12, 0, tzinfo=UTC)
 
     # Trigger transition to PAUSED via spike
-    sm.update(t_eval, 5.0)
+    state = sm.update(t_eval, 5.0)
+    assert state == "PAUSED"
+    assert sm.state == "PAUSED"
 
-    # Verify SQLite row
-    record = db_mgr.get_system_state()
-    assert record is not None
-    assert record.state == "PAUSED"
-    assert record.current_spread == 5.0
-    assert record.last_updated_utc == t_eval.isoformat()
+    # NewsStateMachine must not write singleton system_state
+    assert db_mgr.get_system_state() is None
 
-    # Also test duck-typed update_system_state callback adapter
+    # Also verify duck-typed db_manager adapter methods are not called
     mock_mgr = MagicMock()
     mock_sm = NewsStateMachine(
         spread_filter=SpreadFilter(warmup_reads=5),
@@ -290,12 +288,16 @@ def test_system_state_sqlite_persistence(tmp_path: Path) -> None:
     for _ in range(10):
         mock_sm.spread_filter.update(1.2)
 
-    mock_sm.update(t_eval, 5.0)
-    mock_mgr.update_system_state.assert_called_once()
+    mock_state = mock_sm.update(t_eval, 5.0)
+    assert mock_state == "PAUSED"
+    assert mock_sm.state == "PAUSED"
+    mock_mgr.update_system_state.assert_not_called()
+    mock_mgr.set_system_state.assert_not_called()
 
 
 def test_spread_provider_protocol() -> None:
     """Verify SpreadProvider protocol dispatch via update method."""
+
     class MockSpreadProvider:
         def get_current_spread_pips(self) -> float:
             return 1.45
