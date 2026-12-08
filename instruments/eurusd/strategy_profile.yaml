@@ -92,7 +92,7 @@ baseline_strategy:
     - cost_model_incomplete_commission_slippage_unknown
     - eur_news_calendar_missing
     - walk_forward_baseline_rejected_negative_expectancy
-    - candidate_05a_walkforward_unexecuted_unknown
+    - candidate_05a_walkforward_rejected_baseline
     - canary_blocked_fail_closed
 
 research_backlog_hypotheses:
