@@ -71,10 +71,20 @@ baseline_strategy:
       stage_b_m15_primary_net_expectancy_r: -0.1207
     candidate_hypothesis_05a:
       strategy_id: eurusd_mean_reversion_v0
-      status: HYPOTHESIS
-      walk_forward_status: UNKNOWN     # Pre-registered for TASK-EURUSD-05B; not yet executed
+      status: CONTRADICTED
+      walk_forward_status: REJECT_BASELINE # FACT (EURUSD-05B): 285 trades; S0=-0.0460R, S1=-0.1281R (PF 0.75, MaxDD 19.08%), S2=-0.1944R (PF 0.64, MaxDD 28.01%). Permanently retired; zero tuning.
+      report_path: .handoff/research/EURUSD-05B-WALKFORWARD.md
       brief_path: .handoff/research/EURUSD-05A-HYPOTHESIS-BRIEF.md
       walkforward_plan_path: .handoff/research/EURUSD-05A-WALKFORWARD-PLAN.md
+      trades: 285
+      s0_gross_expectancy_r: -0.0460
+      s0_gross_pf: 0.90
+      s1_net_expectancy_r: -0.1281
+      s1_net_pf: 0.75
+      s1_max_dd_pct_risk_units: 19.08
+      s2_net_expectancy_r: -0.1944
+      s2_net_pf: 0.64
+      s2_max_dd_pct_risk_units: 28.01
   blocked_conditions:
     - news_state_not_normal
     - spread_state_not_normal
@@ -87,8 +97,8 @@ baseline_strategy:
 
 research_backlog_hypotheses:
   - id: eurusd_mean_reversion_v0
-    status: HYPOTHESIS
-    note: "Active 05A challenger hypothesis defined in EURUSD-05A-HYPOTHESIS-BRIEF.md; walk-forward UNKNOWN (pending TASK-EURUSD-05B). Fail-closed NO_ENTRY/PAUSED."
+    status: REJECT_BASELINE
+    note: "FACT (EURUSD-05B): Rejected across S0..S4 (285 trades, S0=-0.0460R, S1=-0.1281R, S2=-0.1944R, 0/8 positive OOS windows). Retired without tuning; canary_blocked=true retained."
   - id: eurusd_ny_reversal_v0
     status: DEFERRED
     note: "Not selected in TASK-EURUSD-05A (strict single-hypothesis scope)."
