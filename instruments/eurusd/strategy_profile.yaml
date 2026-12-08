@@ -7,8 +7,8 @@ metadata:
   canary_blocked: true
   canary_eligibility: BLOCKED
   evidence_label: HYPOTHESIS
-  source_task: TASK-EURUSD-02E
-  date_utc: "2026-12-07"
+  source_task: TASK-EURUSD-03B
+  date_utc: "2026-12-08"
 
 selection_policy:
   mode: single_baseline_first
@@ -55,15 +55,22 @@ baseline_strategy:
     commission_and_slippage: UNKNOWN   # EURUSD deals in last 365d = 0; fill-based commission & slippage remain UNKNOWN/BLOCKED
     session_dst_holiday: FACT          # US-ET DST (21:00/22:00 UTC) + Xmas/NY/Good Friday verified on MT5 M15; ad-hoc early-close UNKNOWN
     eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has USD=11, EUR=1 (EURUSD-02C); small coverage, not full EUR proof; runtime news_sources.py still USD-only
-    historical_backtest_data: UNKNOWN  # EURUSD-03A: H4/H1 deep FACT (2022-08-01..); M15 chunked FACT (100000 bars 2022-11-30..); walk-forward still BLOCKED (cost/news gaps)
+    historical_backtest_data: FACT     # EURUSD-03A/03B: H4/H1 FACT (2022-08-01..2026-12-07); M15 chunked FACT (100000 bars 2022-11-30..2026-12-07)
+    walk_forward_evidence:
+      status: FACT_REJECTED_BASELINE
+      report_path: .handoff/research/EURUSD-03B-WALKFORWARD.md
+      conclusion: REJECT_BASELINE
+      stage_a_h1h4_trades: 807
+      stage_a_h1h4_primary_net_expectancy_r: -0.0653
+      stage_b_m15_trades: 964
+      stage_b_m15_primary_net_expectancy_r: -0.1207
   blocked_conditions:
     - news_state_not_normal
     - spread_state_not_normal
     - ad_hoc_holiday_early_close_unknown
     - cost_model_incomplete_commission_slippage_unknown
     - eur_news_calendar_missing
-    - historical_parquet_missing_for_walk_forward
-    - walk_forward_backtest_unexecuted
+    - walk_forward_baseline_rejected_negative_expectancy
     - canary_blocked_fail_closed
 
 research_backlog_hypotheses:
