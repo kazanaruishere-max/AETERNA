@@ -7,21 +7,24 @@ metadata:
   canary_blocked: true
   canary_eligibility: BLOCKED
   evidence_label: HYPOTHESIS
-  source_task: TASK-EURUSD-03B
+  source_task: TASK-EURUSD-05A
   date_utc: "2026-12-08"
 
 selection_policy:
   mode: single_baseline_first
   max_active_strategy: 1
   baseline_strategy_id: eurusd_london_momentum_v0
+  baseline_status: REJECT_BASELINE
+  active_research_candidate_id: eurusd_mean_reversion_v0
   promotion_rule: "Promote only if expectancy improves after costs in walk-forward evidence; never by backtest-only."
   fail_closed_when_evidence_missing: true
 
 baseline_strategy:
   strategy_id: eurusd_london_momentum_v0
   family: momentum_breakout_session
-  evidence_label: HYPOTHESIS
-  rationale: "HYPOTHESIS: EURUSD has high liquidity around London/NY overlap; session momentum breakout is a falsifiable baseline. No edge claimed."
+  evidence_label: CONTRADICTED
+  status: REJECT_BASELINE
+  rationale: "FACT (EURUSD-03B): Rejected baseline across all cost scenarios (H1/H4 -0.0653R, M15 -0.1207R net S1; negative even gross). Do not tune or rescue."
   timeframe:
     regime_filter_tf: H4
     setup_tf: H1
@@ -55,6 +58,8 @@ baseline_strategy:
     commission_and_slippage: UNKNOWN   # EURUSD deals in last 365d = 0; fill-based commission & slippage remain UNKNOWN/BLOCKED
     session_dst_holiday: FACT          # US-ET DST (21:00/22:00 UTC) + Xmas/NY/Good Friday verified on MT5 M15; ad-hoc early-close UNKNOWN
     eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has USD=11, EUR=1 (EURUSD-02C); small coverage, not full EUR proof; runtime news_sources.py still USD-only
+    macro_schema_decision: FACT        # EURUSD-04B: NEW_VERSIONED_CONTRACT, operational KEEP_UNKNOWN_PROVIDER (UnknownMacroFeatureProvider)
+    macro_source_pack: FACT            # EURUSD-04D: Fed/ECB CSV verified (41 rows, 2019-09-18..2026-09-17); broad USD OMITTED_UNVERIFIED
     historical_backtest_data: FACT     # EURUSD-03A/03B: H4/H1 FACT (2022-08-01..2026-12-07); M15 chunked FACT (100000 bars 2022-11-30..2026-12-07)
     walk_forward_evidence:
       status: FACT_REJECTED_BASELINE
@@ -64,6 +69,12 @@ baseline_strategy:
       stage_a_h1h4_primary_net_expectancy_r: -0.0653
       stage_b_m15_trades: 964
       stage_b_m15_primary_net_expectancy_r: -0.1207
+    candidate_hypothesis_05a:
+      strategy_id: eurusd_mean_reversion_v0
+      status: HYPOTHESIS
+      walk_forward_status: UNKNOWN     # Pre-registered for TASK-EURUSD-05B; not yet executed
+      brief_path: .handoff/research/EURUSD-05A-HYPOTHESIS-BRIEF.md
+      walkforward_plan_path: .handoff/research/EURUSD-05A-WALKFORWARD-PLAN.md
   blocked_conditions:
     - news_state_not_normal
     - spread_state_not_normal
@@ -71,18 +82,19 @@ baseline_strategy:
     - cost_model_incomplete_commission_slippage_unknown
     - eur_news_calendar_missing
     - walk_forward_baseline_rejected_negative_expectancy
+    - candidate_05a_walkforward_unexecuted_unknown
     - canary_blocked_fail_closed
 
 research_backlog_hypotheses:
   - id: eurusd_mean_reversion_v0
     status: HYPOTHESIS
-    note: "Only evaluate after baseline evidence pack exists."
+    note: "Active 05A challenger hypothesis defined in EURUSD-05A-HYPOTHESIS-BRIEF.md; walk-forward UNKNOWN (pending TASK-EURUSD-05B). Fail-closed NO_ENTRY/PAUSED."
   - id: eurusd_ny_reversal_v0
-    status: HYPOTHESIS
-    note: "Only evaluate after baseline evidence pack exists."
+    status: DEFERRED
+    note: "Not selected in TASK-EURUSD-05A (strict single-hypothesis scope)."
 
 claims:
   performance_claim: NONE
   live_readiness_claim: NONE
   canary_eligibility: BLOCKED
-  note: "No Sharpe/win-rate/PF claimed. Strategy is a testable hypothesis pending costed walk-forward evidence 2022-2026 and resolution of UNKNOWN items."
+  note: "No Sharpe/win-rate/PF claimed. Rejected baseline eurusd_london_momentum_v0 is retired; eurusd_mean_reversion_v0 is a testable HYPOTHESIS pending costed walk-forward evidence (TASK-EURUSD-05B) and resolution of UNKNOWN items."
