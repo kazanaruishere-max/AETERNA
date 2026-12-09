@@ -53,17 +53,15 @@ baseline_slot:
     swap_rates: FACT                             # MT5 symbol_info (-583.2 long / 0.0 short, triple swap Fri)
     commission_and_slippage: UNKNOWN             # 0 USTEC deals in last 365d; fill-based commission & slippage UNKNOWN
     session_mon_wed: FACT                        # Sun 23:00-24:00, Mon-Wed 00:00-22:00 & 23:00-24:00 UTC (2026-11-27 MQL5 probe)
-    session_thu_fri_standard: UNKNOWN            # Thanksgiving week early closes only; standard Thu/Fri unverified
-    session_summer_edt: UNKNOWN                  # Deferred per TASK-PLAN09-05C
+    session_thu_fri_standard: FACT              # NASDAQ-02: Thu same as Mon-Thu; Fri close 22:00 winter, 21:00 summer
+    session_summer_edt: FACT                    # NASDAQ-02: summer daily break 21:00-22:00, Fri close 21:00 UTC
     us_equity_holiday_calendar: UNKNOWN          # Ad-hoc US index early closes unverified
-    historical_backtest_data: UNKNOWN            # Deep 2022-2026 USTECm export not yet run
+    historical_backtest_data: FACT              # NASDAQ-02: H4/H1/M15 deep exports (2022-08-01..2026-12-09)
     walk_forward_evidence: BLOCKED               # Not started; blocked on session/cost/data gaps
   blocked_conditions:
     - no_approved_strategy_implemented
     - news_state_not_normal
     - spread_state_not_normal
-    - session_thu_fri_standard_unknown
-    - session_summer_edt_unknown
     - us_holiday_early_close_unknown
     - cost_model_incomplete_commission_slippage_unknown
     - historical_data_and_walk_forward_missing
