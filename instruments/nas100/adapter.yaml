@@ -1,0 +1,84 @@
+# NAS100 Adapter Contract (Field-Evidence Package - no runtime wiring)
+
+metadata:
+  instrument_id: NAS100
+  venue_id: exness_standard_mt5_local
+  venue_symbol: USTECm
+  binding_status: OPERATOR_APPROVED              # FACT (docs/aeterna/ADR-032-NAS100-ADAPTER-BINDING.md, 2026-11-27)
+  runtime_status: BLOCKED                        # BLOCKED (ADR-032 + TASK-NASDAQ-01; no runtime wiring)
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  evidence_label: FACT                           # FACT for symbol/contract/swap/snapshot-spread; UNKNOWN/BLOCKED for non-holiday Thu/Fri, EDT summer, commission, slippage, deep history, walk-forward
+  source_task: TASK-NASDAQ-01
+  date_utc: "2026-12-09"
+
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  rejected_symbols:
+    - USTEC_x100m                                # FACT (separate 100x amplified contract; NEVER fallback/alias)
+  rejected_match_patterns:
+    - "prefix:USTEC*"
+    - "description:US Tech 100 Index"
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+  validation_rule: "Runtime must resolve only exact venue_symbol=USTECm. If absent or spec mismatches -> NO_ENTRY and instrument state PAUSED. No silent substitution or fallback to USTEC_x100m."
+
+contract_spec:
+  venue_symbol_expected: USTECm                  # FACT (ADR-032 + MT5 symbol_info('USTECm'))
+  venue_symbol_verified: true                    # FACT (MT5 read-only symbol_info('USTECm'): visible=true, select=true, trade_mode=4)
+  venue_path: "Standard\\Indices\\USTECm"        # FACT (MT5 symbol_info.path)
+  trade_mode: 4                                  # FACT (MT5 trade_mode=4 Full)
+  trade_calc_mode: 4                             # FACT (MT5 trade_calc_mode=4 CFD Index)
+  contract_size_units_per_lot: 1.0               # FACT (MT5 trade_contract_size=1.0; vs USTEC_x100m=100.0)
+  tick_size: 0.01                                # FACT (MT5 trade_tick_size=0.01, point=0.01)
+  tick_value_usd_per_lot_per_tick: 0.01          # FACT (MT5 trade_tick_value=0.01; vs USTEC_x100m=1.0)
+  min_lot: 0.05                                  # FACT (MT5 volume_min=0.05)
+  lot_step: 0.01                                 # FACT (MT5 volume_step=0.01)
+  max_lot: 500.0                                 # FACT (MT5 volume_max=500.0; nighttime cap 200 in external brief remains UNKNOWN)
+  quote_currency: USD                            # FACT (MT5 currency_profit=USD)
+  base_currency: USD                             # FACT (MT5 currency_base=USD)
+  margin_currency: USD                           # FACT (MT5 currency_margin=USD)
+  pricing_decimals: 2                            # FACT (MT5 digits=2)
+
+session_rollover:
+  timezone: UTC
+  trading_window_mon_wed: "Sun 23:00-24:00 UTC; Mon-Wed 00:00-22:00 & 23:00-24:00 UTC (60m daily break 22:00-23:00 UTC)"  # FACT (VENUE-USTEC-REPROBE-2026-11-26.json via SymbolInfoSessionTrade)
+  trading_window_thu_fri_standard: UNKNOWN       # UNKNOWN (2026-11-26/27 probe captured US Thanksgiving early closes 18:00/18:15 UTC; standard non-holiday Thu/Fri unverified)
+  daily_rollover_break_utc: "22:00-23:00"        # FACT (Mon-Wed break 22:00-23:00 UTC; distinct from XAUUSD 21:59-23:01 UTC)
+  rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md -> 21:45 UTC Mon-Wed)
+  weekend_close_policy: UNKNOWN                  # UNKNOWN / BLOCKED (standard non-holiday Fri close not field-verified; fail-closed)
+  dst_holiday_policy: UNKNOWN                    # UNKNOWN / BLOCKED (winter capture only; summer EDT shift deferred per TASK-PLAN09-05C; US market holidays unverified)
+  fail_closed_when_session_unverified: true
+
+cost_model_ref:
+  spread_float: true                             # FACT (MT5 spread_float=True)
+  observed_spread_points_tick: 90                # FACT (MT5 live snapshot 2026-12-09: bid=26468.75, ask=26469.65, spread=90 points = 0.90)
+  observed_spread_points_m15_min: 90             # FACT (1000 M15 bars 2026-11-24..2026-12-09)
+  observed_spread_points_m15_p50: 112            # FACT (1000 M15 bars)
+  observed_spread_points_m15_p90: 112            # FACT (1000 M15 bars)
+  observed_spread_points_m15_max: 112            # FACT (1000 M15 bars)
+  swap_long_points: -583.2                       # FACT (MT5 swap_long=-583.2, swap_rollover3days=5 Friday)
+  swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
+  commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; MT5 history_deals_get(*USTEC*)=0 deals in 365d)
+  slippage_points: UNKNOWN                       # UNKNOWN (0 USTECm deals in MT5 deal history; not measured from fills)
+
+risk_profile_ref:
+  max_spread_points: UNKNOWN                     # UNKNOWN (EWMA baseline calibration not yet run on NAS100)
+  spread_baseline_method: ewma_alpha_0.08        # FACT (project invariant)
+  pause_zscore: 3.0                              # FACT (project invariant)
+  recovery_zscore: 1.5                           # FACT (project invariant)
+  min_rr: 2.0                                    # FACT (project invariant)
+
+news_mapping_ref:
+  currencies: [USD]                              # FACT (USTECm is USD-denominated US Tech 100 Index)
+  usd_events_in_snapshot: 11                     # FACT (data/calendar_snapshot.json: TOTAL=12, USD=11, EUR=1)
+  nas100_specific_calendar_coverage: UNKNOWN     # UNKNOWN / BLOCKED (US equity market holiday/early-close calendar and earnings/index-specific blackout rules not verified)
+
+notes:
+  - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no strategy code, no canary, no live/demo order."
+  - "FACT: Exact binding NAS100 -> USTECm is locked by ADR-032. USTEC_x100m (contract_size=100, tick_value=1.0) is a separate amplified contract and MUST NOT be used as fallback or alias."
+  - "UNKNOWN / BLOCKED: Standard non-holiday Thu/Fri sessions, summer EDT session schedule, US market holiday early-closes, commission/slippage from fills, EWMA spread calibration, and 2022-2026 historical/walk-forward evidence remain unresolved."
+  - "canary_blocked: true — fail-closed (NO_ENTRY / PAUSED) until session/DST/holiday, cost model, and walk-forward evidence are resolved."
