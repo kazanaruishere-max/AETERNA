@@ -8,7 +8,7 @@ metadata:
   runtime_status: BLOCKED                        # BLOCKED (ADR-032 + TASK-NASDAQ-01; no runtime wiring)
   status: DRAFT_NOT_RUNTIME_WIRED
   canary_blocked: true
-  evidence_label: FACT                           # FACT for symbol/contract/swap/snapshot-spread; UNKNOWN/BLOCKED for non-holiday Thu/Fri, EDT summer, commission, slippage, deep history, walk-forward
+  evidence_label: FACT                           # FACT for symbol/contract/session/spread/swap/deep export; UNKNOWN/BLOCKED for ad-hoc holidays, commission, slippage, calendar blackout, walk-forward
   source_task: TASK-NASDAQ-01
   date_utc: "2026-12-09"
 
@@ -45,21 +45,23 @@ contract_spec:
 
 session_rollover:
   timezone: UTC
-  trading_window_mon_wed: "Sun 23:00-24:00 UTC; Mon-Wed 00:00-22:00 & 23:00-24:00 UTC (60m daily break 22:00-23:00 UTC)"  # FACT (VENUE-USTEC-REPROBE-2026-11-26.json via SymbolInfoSessionTrade)
-  trading_window_thu_fri_standard: UNKNOWN       # UNKNOWN (2026-11-26/27 probe captured US Thanksgiving early closes 18:00/18:15 UTC; standard non-holiday Thu/Fri unverified)
-  daily_rollover_break_utc: "22:00-23:00"        # FACT (Mon-Wed break 22:00-23:00 UTC; distinct from XAUUSD 21:59-23:01 UTC)
+  trading_window_mon_thu: "Winter: Mon-Thu 00:00-22:00 & 23:00-24:00 UTC (break 22:00-23:00); Summer: Mon-Thu 00:00-21:00 & 22:00-24:00 UTC (break 21:00-22:00)"  # FACT (NASDAQ-02 M15 gap audit 2025-12..2026-12)
+  trading_window_thu_fri_standard: "Thu: same as Mon-Thu; Fri winter close 22:00 UTC; Fri summer close 21:00 UTC"  # FACT (NASDAQ-02 M15 gap audit; observed non-holiday samples)
+  daily_rollover_break_utc: "Winter 22:00-23:00; Summer 21:00-22:00"  # FACT (NASDAQ-02 M15 gap audit; DST shift verified on USTECm)
   rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md -> 21:45 UTC Mon-Wed)
-  weekend_close_policy: UNKNOWN                  # UNKNOWN / BLOCKED (standard non-holiday Fri close not field-verified; fail-closed)
-  dst_holiday_policy: UNKNOWN                    # UNKNOWN / BLOCKED (winter capture only; summer EDT shift deferred per TASK-PLAN09-05C; US market holidays unverified)
+  weekend_close_policy: "Fri close 22:00 UTC winter / 21:00 UTC summer; 15m force-close before close"  # FACT (NASDAQ-02 M15 gap audit)
+  dst_holiday_policy: "DST shift FACT (winter 22:00-23:00 / summer 21:00-22:00 UTC break). Observed early closes: 2025-12-24 18:15, 2026-01-19 18:00, 2026-07-03 17:00, 2026-11-27 18:15 UTC; attribution/calendars UNKNOWN."  # FACT observation / UNKNOWN attribution
+  force_close_winter_utc: "21:45"             # FACT (15m before 22:00 winter daily break)
+  force_close_summer_utc: "20:45"             # FACT (15m before 21:00 summer daily break)
   fail_closed_when_session_unverified: true
 
 cost_model_ref:
   spread_float: true                             # FACT (MT5 spread_float=True)
   observed_spread_points_tick: 90                # FACT (MT5 live snapshot 2026-12-09: bid=26468.75, ask=26469.65, spread=90 points = 0.90)
-  observed_spread_points_m15_min: 90             # FACT (1000 M15 bars 2026-11-24..2026-12-09)
-  observed_spread_points_m15_p50: 112            # FACT (1000 M15 bars)
-  observed_spread_points_m15_p90: 112            # FACT (1000 M15 bars)
-  observed_spread_points_m15_max: 112            # FACT (1000 M15 bars)
+  observed_spread_points_m15_min: 90             # FACT (recent 1000 M15 bars 2026-11-24..2026-12-09; full export min includes 0-valued source rows)
+  observed_spread_points_m15_p50: 112            # FACT (recent 1000 M15 bars; full export p50=325 points, calibration not run)
+  observed_spread_points_m15_p90: 112            # FACT (recent 1000 M15 bars; full export p90=528 points)
+  observed_spread_points_m15_max: 112            # FACT (recent 1000 M15 bars; full export max=1638 points)
   swap_long_points: -583.2                       # FACT (MT5 swap_long=-583.2, swap_rollover3days=5 Friday)
   swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
   commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; MT5 history_deals_get(*USTEC*)=0 deals in 365d)
