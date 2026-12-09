@@ -64,8 +64,8 @@ cost_model_ref:
   observed_spread_points_m15_max: 112            # FACT (recent 1000 M15 bars; full export max=1638 points)
   swap_long_points: -583.2                       # FACT (MT5 swap_long=-583.2, swap_rollover3days=5 Friday)
   swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
-  commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; MT5 history_deals_get(*USTEC*)=0 deals in 365d)
-  slippage_points: UNKNOWN                       # UNKNOWN (0 USTECm deals in MT5 deal history; not measured from fills)
+  commission_usd_per_lot: UNKNOWN                # BLOCKED (NASDAQ-03: 0 USTECm fills in 365d; no fill-based measurement)
+  slippage_points: UNKNOWN                       # BLOCKED (NASDAQ-03: 0 USTECm fills in 365d)
 
 risk_profile_ref:
   max_spread_points: UNKNOWN                     # UNKNOWN (EWMA baseline calibration not yet run on NAS100)
@@ -76,8 +76,8 @@ risk_profile_ref:
 
 news_mapping_ref:
   currencies: [USD]                              # FACT (USTECm is USD-denominated US Tech 100 Index)
-  usd_events_in_snapshot: 11                     # FACT (data/calendar_snapshot.json: TOTAL=12, USD=11, EUR=1)
-  nas100_specific_calendar_coverage: UNKNOWN     # UNKNOWN / BLOCKED (US equity market holiday/early-close calendar and earnings/index-specific blackout rules not verified)
+  usd_events_in_snapshot: 15                     # FACT (NASDAQ-03 USD-only refresh: TOTAL=15, USD=15)
+  nas100_specific_calendar_coverage: UNKNOWN     # BLOCKED (current USD snapshot is FACT; historical 2022-2026 news mask + earnings/index blackout taxonomy still UNKNOWN)
 
 notes:
   - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no strategy code, no canary, no live/demo order."
