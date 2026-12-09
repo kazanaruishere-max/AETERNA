@@ -1,0 +1,84 @@
+# NAS100 Strategy Profile (Evidence-First Draft - no runtime wiring, no strategy implementation, no performance claim)
+
+metadata:
+  instrument_id: NAS100
+  profile_version: "nas100-v0-draft"
+  status: DRAFT_NOT_RUNTIME_WIRED
+  runtime_status: BLOCKED
+  canary_blocked: true
+  canary_eligibility: BLOCKED
+  evidence_label: HYPOTHESIS
+  source_task: TASK-NASDAQ-01
+  date_utc: "2026-12-09"
+
+selection_policy:
+  mode: single_baseline_first
+  max_active_strategy: 1
+  active_strategy_count: 0
+  baseline_strategy_id: NONE                     # BLOCKED: no active or approved strategy in TASK-NASDAQ-01
+  baseline_status: BLOCKED_NO_STRATEGY_IMPLEMENTED
+  promotion_rule: "Promote only after session/cost/data gaps are resolved and costed walk-forward evidence passes; never by backtest-only or gross PnL."
+  fail_closed_when_evidence_missing: true
+
+baseline_slot:
+  strategy_id: NONE
+  status: BLOCKED
+  evidence_label: UNKNOWN
+  rationale: "TASK-NASDAQ-01 is evidence/package only. No strategy code or runtime wiring is authorized."
+  timeframe:
+    regime_filter_tf: H4                         # FACT (project multi-timeframe hierarchy)
+    setup_tf: H1                                 # FACT (project multi-timeframe hierarchy)
+    execution_tf: M15                            # FACT (project multi-timeframe hierarchy)
+  risk:
+    risk_per_trade_pct: 0.5                      # FACT (project invariant: invariant-cheatsheet.md)
+    max_daily_loss_pct: 2.0                      # FACT (project invariant: invariant-cheatsheet.md)
+    max_drawdown_pct: 10.0                       # FACT (project invariant: invariant-cheatsheet.md)
+    max_positions: 1                             # FACT (project invariant: invariant-cheatsheet.md)
+    max_trades_per_day: 5                        # FACT (project invariant: invariant-cheatsheet.md)
+    min_rr: 2.0                                  # FACT (project invariant: invariant-cheatsheet.md)
+    stop_method: atr                             # HYPOTHESIS (pending NAS100 calibration)
+    atr_period: 14                               # HYPOTHESIS (pending NAS100 calibration)
+    sl_atr_mult: 1.5                             # HYPOTHESIS (pending NAS100 calibration)
+    tp_rr: 2.0                                   # FACT minimum
+  exits:
+    server_side_sl_tp_required: true             # FACT (5-layer exit Layer 1)
+    trailing_after_r: 1.0                        # FACT (5-layer exit Layer 2)
+    partial_at_r: 1.0                            # FACT (5-layer exit Layer 3: 50% partial close at +1.0R)
+    time_invalidation_m15_bars: 8                # FACT (5-layer exit Layer 4: 8 M15 bars = 2h)
+    regime_invalidation: true                    # FACT (5-layer exit Layer 5: H4 regime flip)
+    rollover_buffer_minutes: 15                  # FACT (force close 15m before daily break)
+  evidence_status:
+    symbol_contract_spec: FACT                   # MT5 read-only verified (USTECm: size=1.0, tick=0.01, val=0.01, min_lot=0.05)
+    spread_sample_winter: FACT                   # 1000 M15 bars 2026-11-24..2026-12-09 (min=90, p50=112, p90=112, max=112 pts)
+    swap_rates: FACT                             # MT5 symbol_info (-583.2 long / 0.0 short, triple swap Fri)
+    commission_and_slippage: UNKNOWN             # 0 USTEC deals in last 365d; fill-based commission & slippage UNKNOWN
+    session_mon_wed: FACT                        # Sun 23:00-24:00, Mon-Wed 00:00-22:00 & 23:00-24:00 UTC (2026-11-27 MQL5 probe)
+    session_thu_fri_standard: UNKNOWN            # Thanksgiving week early closes only; standard Thu/Fri unverified
+    session_summer_edt: UNKNOWN                  # Deferred per TASK-PLAN09-05C
+    us_equity_holiday_calendar: UNKNOWN          # Ad-hoc US index early closes unverified
+    historical_backtest_data: UNKNOWN            # Deep 2022-2026 USTECm export not yet run
+    walk_forward_evidence: BLOCKED               # Not started; blocked on session/cost/data gaps
+  blocked_conditions:
+    - no_approved_strategy_implemented
+    - news_state_not_normal
+    - spread_state_not_normal
+    - session_thu_fri_standard_unknown
+    - session_summer_edt_unknown
+    - us_holiday_early_close_unknown
+    - cost_model_incomplete_commission_slippage_unknown
+    - historical_data_and_walk_forward_missing
+    - canary_blocked_fail_closed
+
+research_backlog_hypotheses:
+  - id: nas100_ny_open_breakout_v0
+    status: HYPOTHESIS
+    note: "Unimplemented HYPOTHESIS candidate (NY cash open session breakout); queued behind session/cost/data evidence."
+  - id: nas100_trend_pullback_v0
+    status: HYPOTHESIS
+    note: "Unimplemented HYPOTHESIS candidate (H4 regime aligned pullback); queued behind session/cost/data evidence."
+
+claims:
+  performance_claim: NONE
+  live_readiness_claim: NONE
+  canary_eligibility: BLOCKED
+  note: "No return, Sharpe, profit factor, or win-rate claimed. canary_blocked=true remains enforced until all UNKNOWN/BLOCKED gates are resolved."
