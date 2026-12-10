@@ -79,6 +79,9 @@ news_mapping_ref:
   usd_events_in_snapshot: 15                     # FACT (NASDAQ-03 USD-only refresh: TOTAL=15, USD=15)
   historical_archive_status: OFFICIAL_PARTIAL_ARCHIVE_ONLY  # FACT (TASK-NASDAQ-04A: 916 rows 2022-2026 from FOMC+BLS+BEA2026; impact=UNKNOWN / OFFICIAL_SCHEDULE_NO_IMPACT_LABEL; 20/20 falsifier PASS; BEA 2022-2025 & Census 2022-2026 gaps)
   historical_archive_path: data/calendar_archive/usd_official_schedule_2022_2026.csv
+  allowlist_report_path: .handoff/research/NASDAQ-04B-EVENT-ALLOWLIST.md
+  allowlist_status: INTERNAL_RESEARCH_ONLY       # HYPOTHESIS (TASK-NASDAQ-04B: 390/916 BLACKOUT_CANDIDATE_RESEARCH_ONLY, 526/916 NO_MATCH, FOMC 40/40)
+  impact_claim_status: BLOCKED                   # BLOCKED (TASK-NASDAQ-04B: impact-tier claim & production blackout BLOCKED; canary_blocked remains true)
   nas100_specific_calendar_coverage: UNKNOWN     # BLOCKED (current USD snapshot is FACT; official 2022-2026 schedule is OFFICIAL_PARTIAL_ARCHIVE_ONLY without impact labels; earnings/index blackout taxonomy still UNKNOWN)
 
 notes:
