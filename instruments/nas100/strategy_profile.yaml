@@ -10,6 +10,9 @@ metadata:
   evidence_label: HYPOTHESIS
   source_task: TASK-NASDAQ-01
   date_utc: "2026-12-09"
+  report_paths:
+    hypothesis_brief: ".handoff/research/NASDAQ-05-HYPOTHESIS-BRIEF.md"   # TASK-NASDAQ-05
+    walkforward_plan: ".handoff/research/NASDAQ-05-WALKFORWARD-PLAN.md"   # TASK-NASDAQ-05
 
 selection_policy:
   mode: single_baseline_first
@@ -74,6 +77,17 @@ research_backlog_hypotheses:
   - id: nas100_trend_pullback_v0
     status: HYPOTHESIS
     note: "Unimplemented HYPOTHESIS candidate (H4 regime aligned pullback); queued behind session/cost/data evidence."
+  - id: nas100_session_pullback_continuation_v0
+    status: HYPOTHESIS_PENDING_WALKFORWARD          # TASK-NASDAQ-05: pre-registered only
+    evidence_label: HYPOTHESIS                        # mechanism unverified after costs
+    runtime_status: BLOCKED                           # no strategy code/runtime wiring/canary
+    canary_blocked: true
+    performance_claim: NONE
+    execution_decision: NO_GO                         # demo/live NO_GO
+    scope: INTERNAL_RESEARCH_ONLY
+    hypothesis_brief: ".handoff/research/NASDAQ-05-HYPOTHESIS-BRIEF.md"
+    walkforward_plan: ".handoff/research/NASDAQ-05-WALKFORWARD-PLAN.md"
+    note: "Pre-registered pullback-continuation hypothesis (H4 regime, H1 structure, M15 trigger). NOT implemented, NOT wired, NOT canary-eligible, NOT performance-claimed. Walk-forward BLOCKED on DST calendar pin, observed commission/slippage, and news fail-closed handling."
 
 claims:
   performance_claim: NONE
