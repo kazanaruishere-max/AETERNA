@@ -9,9 +9,10 @@ metadata:
   status: DRAFT_NOT_RUNTIME_WIRED
   canary_blocked: true
   evidence_label: FACT                           # FACT for symbol/contract/session/spread/swap/deep export; UNKNOWN/BLOCKED for ad-hoc holidays, commission, slippage, calendar blackout, walk-forward
-  source_task: TASK-NASDAQ-06A
+  source_task: TASK-NASDAQ-06B
   date_utc: "2026-12-10"
   prerequisites_report_path: ".handoff/research/NASDAQ-06A-PREREQUISITES.md"
+  dst_pin_report_path: ".handoff/research/NASDAQ-06B-DST-SOURCE-PIN.md"
   prerequisites_status: BLOCKED                    # BLOCKED for walk-forward; NEEDS_OPERATOR_APPROVAL for demo fill-cost capture
 
 binding:
@@ -47,13 +48,25 @@ contract_spec:
 
 session_rollover:
   timezone: UTC
-  trading_window_mon_thu: "Winter: Mon-Thu 00:00-22:00 & 23:00-24:00 UTC (break 22:00-23:00); Summer: Mon-Thu 00:00-21:00 & 22:00-24:00 UTC (break 21:00-22:00)"  # HYPOTHESIS (NASDAQ-02 M15 gap audit 2025-12..2026-12; pending canonical DST/per-symbol pin)
+  trading_window_mon_thu: "Winter: Mon-Thu 00:00-22:00 & 23:00-24:00 UTC (break 22:00-23:00); Summer: Mon-Thu 00:00-21:00 & 22:00-24:00 UTC (break 21:00-22:00)"  # HYPOTHESIS (NASDAQ-02 M15 gap audit 2025-12..2026-12; per-symbol Exness schedule not machine-pinned)
   trading_window_thu_fri_standard: "Thu: same as Mon-Thu; Fri winter close 22:00 UTC; Fri summer close 21:00 UTC"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; observed non-holiday samples)
-  daily_rollover_break_utc: "Winter 22:00-23:00; Summer 21:00-22:00"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; Exness page states 'usually' 21:00/22:00 UTC; canonical DST/per-symbol pin BLOCKED)
+  daily_rollover_break_utc: "Winter 22:00-23:00; Summer 21:00-22:00"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; Exness policy states 'usually' 21:00/22:00 UTC summer/winter)
   rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md -> 21:45 UTC Mon-Wed)
   weekend_close_policy: "Fri close 22:00 UTC winter / 21:00 UTC summer; 15m force-close before close"  # HYPOTHESIS (NASDAQ-02 M15 gap audit)
-  dst_holiday_policy: "DST authority UNVERIFIED/BLOCKED (NIST 404; no IANA tzdb pin). Exness hours/holiday pages FACT-exist but partial/ad-hoc. Observed early closes: 2025-12-24 18:15, 2026-01-19 18:00, 2026-07-03 17:00, 2026-11-27 18:15 UTC; attribution/calendars UNKNOWN."  # BLOCKED / UNKNOWN attribution
-  dst_source_pin_status: BLOCKED                 # BLOCKED (TASK-NASDAQ-06A: canonical DST authority + Exness per-symbol/holiday 2022-2026 snapshot not pinned)
+  dst_authority: "IANA tzdb America/New_York"  # FACT (TASK-NASDAQ-06B)
+  dst_version: "2026f"                          # FACT (tzdata.IANA_VERSION + IANA tzdata2026f.tar.gz)
+  dst_release_sha256: "01B4A91CEC5167ED48C11E8AB78F2048CEAD78CE94B0CAFCAD0AE8C5A3044D3D"  # FACT (IANA tzdata2026f.tar.gz)
+  dst_source_accessed_utc: "2026-12-10"
+  dst_policy_source_url: "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+  dst_policy_snapshot_sha256: "9CA758D62F6239C74021B1699CB2C1AE8D5FB383FA90031B358B8E4D91736158"  # FACT (Exness article JSON snapshot 2026-12-10)
+  holiday_source_url: "https://get.exness.help/hc/en-us/articles/17923046759836-Holiday-trading-hours"
+  holiday_snapshot_sha256: "88FC014166A29529306B287E010E386CD3B901F2BFD402BE03415227F9DA3168"     # FACT (Exness holiday JSON snapshot 2026-12-10)
+  empirical_calendar_path: "data/calendar_archive/ustecm_empirical_session_calendar_2022_2026.json"  # gitignored artifact
+  empirical_calendar_sha256: "8f1562765a462cedcd50b1c1c91033027e8f520ad4ac7ea8be465c796cd691bc"       # FACT (M15-derived 2026-12-10)
+  empirical_calendar_report_path: ".handoff/research/NASDAQ-06B-EMPIRICAL-SESSION-CALENDAR.md"
+  empirical_calendar_summary: "1140 VERIFIED_SESSION, 231 VERIFIED_CLOSED, 455 UNKNOWN_SESSION (of 1826 requested dates 2022-01-01..2026-12-31; dataset 2022-08-01..2026-12-09)"  # FACT (empirical, conservative)
+  dst_holiday_policy: "DST authority PINNED (IANA tzdb 2026f, America/New_York). Exness policy snapshots pinned (UTC+0, US DST, rollover usually 21:00 summer/22:00 winter; ad-hoc holidays). Empirical USTECm session calendar pinned (M15 bars, conservative VERIFIED/UNKNOWN). Complete official per-symbol 2022-2026 holiday attribution remains BLOCKED (dynamic widget, symbol-name mismatch USTECH!=USTECm). Observed early closes: 2025-12-24 18:15, 2026-01-19 18:00, 2026-07-03 17:00, 2026-11-27 18:15 UTC; attribution UNKNOWN."  # FACT+BLOCKED
+  dst_source_pin_status: PARTIAL_PINNED_DST_AUTHORITY_AND_EMPIRICAL_CALENDAR  # FACT DST/policy + empirical calendar pinned; BLOCKED official per-symbol 2022-2026 attribution
   force_close_winter_utc: "21:45"             # FACT (15m before 22:00 winter daily break)
   force_close_summer_utc: "20:45"             # FACT (15m before 21:00 summer daily break)
   fail_closed_when_session_unverified: true
