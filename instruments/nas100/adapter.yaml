@@ -9,8 +9,10 @@ metadata:
   status: DRAFT_NOT_RUNTIME_WIRED
   canary_blocked: true
   evidence_label: FACT                           # FACT for symbol/contract/session/spread/swap/deep export; UNKNOWN/BLOCKED for ad-hoc holidays, commission, slippage, calendar blackout, walk-forward
-  source_task: TASK-NASDAQ-01
-  date_utc: "2026-12-09"
+  source_task: TASK-NASDAQ-06A
+  date_utc: "2026-12-10"
+  prerequisites_report_path: ".handoff/research/NASDAQ-06A-PREREQUISITES.md"
+  prerequisites_status: BLOCKED                    # BLOCKED for walk-forward; NEEDS_OPERATOR_APPROVAL for demo fill-cost capture
 
 binding:
   exact_symbol_match_required: true
@@ -45,12 +47,13 @@ contract_spec:
 
 session_rollover:
   timezone: UTC
-  trading_window_mon_thu: "Winter: Mon-Thu 00:00-22:00 & 23:00-24:00 UTC (break 22:00-23:00); Summer: Mon-Thu 00:00-21:00 & 22:00-24:00 UTC (break 21:00-22:00)"  # FACT (NASDAQ-02 M15 gap audit 2025-12..2026-12)
-  trading_window_thu_fri_standard: "Thu: same as Mon-Thu; Fri winter close 22:00 UTC; Fri summer close 21:00 UTC"  # FACT (NASDAQ-02 M15 gap audit; observed non-holiday samples)
-  daily_rollover_break_utc: "Winter 22:00-23:00; Summer 21:00-22:00"  # FACT (NASDAQ-02 M15 gap audit; DST shift verified on USTECm)
+  trading_window_mon_thu: "Winter: Mon-Thu 00:00-22:00 & 23:00-24:00 UTC (break 22:00-23:00); Summer: Mon-Thu 00:00-21:00 & 22:00-24:00 UTC (break 21:00-22:00)"  # HYPOTHESIS (NASDAQ-02 M15 gap audit 2025-12..2026-12; pending canonical DST/per-symbol pin)
+  trading_window_thu_fri_standard: "Thu: same as Mon-Thu; Fri winter close 22:00 UTC; Fri summer close 21:00 UTC"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; observed non-holiday samples)
+  daily_rollover_break_utc: "Winter 22:00-23:00; Summer 21:00-22:00"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; Exness page states 'usually' 21:00/22:00 UTC; canonical DST/per-symbol pin BLOCKED)
   rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md -> 21:45 UTC Mon-Wed)
-  weekend_close_policy: "Fri close 22:00 UTC winter / 21:00 UTC summer; 15m force-close before close"  # FACT (NASDAQ-02 M15 gap audit)
-  dst_holiday_policy: "DST shift FACT (winter 22:00-23:00 / summer 21:00-22:00 UTC break). Observed early closes: 2025-12-24 18:15, 2026-01-19 18:00, 2026-07-03 17:00, 2026-11-27 18:15 UTC; attribution/calendars UNKNOWN."  # FACT observation / UNKNOWN attribution
+  weekend_close_policy: "Fri close 22:00 UTC winter / 21:00 UTC summer; 15m force-close before close"  # HYPOTHESIS (NASDAQ-02 M15 gap audit)
+  dst_holiday_policy: "DST authority UNVERIFIED/BLOCKED (NIST 404; no IANA tzdb pin). Exness hours/holiday pages FACT-exist but partial/ad-hoc. Observed early closes: 2025-12-24 18:15, 2026-01-19 18:00, 2026-07-03 17:00, 2026-11-27 18:15 UTC; attribution/calendars UNKNOWN."  # BLOCKED / UNKNOWN attribution
+  dst_source_pin_status: BLOCKED                 # BLOCKED (TASK-NASDAQ-06A: canonical DST authority + Exness per-symbol/holiday 2022-2026 snapshot not pinned)
   force_close_winter_utc: "21:45"             # FACT (15m before 22:00 winter daily break)
   force_close_summer_utc: "20:45"             # FACT (15m before 21:00 summer daily break)
   fail_closed_when_session_unverified: true
@@ -64,8 +67,9 @@ cost_model_ref:
   observed_spread_points_m15_max: 112            # FACT (recent 1000 M15 bars; full export max=1638 points)
   swap_long_points: -583.2                       # FACT (MT5 swap_long=-583.2, swap_rollover3days=5 Friday)
   swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
-  commission_usd_per_lot: UNKNOWN                # BLOCKED (NASDAQ-03: 0 USTECm fills in 365d; no fill-based measurement)
-  slippage_points: UNKNOWN                       # BLOCKED (NASDAQ-03: 0 USTECm fills in 365d)
+  commission_usd_per_lot: UNKNOWN                # BLOCKED / NEEDS_OPERATOR_APPROVAL (NASDAQ-03: 0 USTECm fills in 365d; demo round-trip capture designed in NASDAQ-06A)
+  slippage_points: UNKNOWN                       # BLOCKED / NEEDS_OPERATOR_APPROVAL (NASDAQ-03: 0 USTECm fills in 365d; demo round-trip capture designed in NASDAQ-06A)
+  fill_cost_capture_status: NEEDS_OPERATOR_APPROVAL  # Requires explicit operator approval before any demo order (minimum 1 round-trip = 2+ deal rows on USTECm)
 
 risk_profile_ref:
   max_spread_points: UNKNOWN                     # UNKNOWN (EWMA baseline calibration not yet run on NAS100)
@@ -81,7 +85,7 @@ news_mapping_ref:
   historical_archive_path: data/calendar_archive/usd_official_schedule_2022_2026.csv
   allowlist_report_path: .handoff/research/NASDAQ-04B-EVENT-ALLOWLIST.md
   allowlist_status: INTERNAL_RESEARCH_ONLY       # HYPOTHESIS (TASK-NASDAQ-04B: 390/916 BLACKOUT_CANDIDATE_RESEARCH_ONLY, 526/916 NO_MATCH, FOMC 40/40)
-  impact_claim_status: BLOCKED                   # BLOCKED (TASK-NASDAQ-04B: impact-tier claim & production blackout BLOCKED; canary_blocked remains true)
+  impact_claim_status: BLOCKED                   # BLOCKED (TASK-NASDAQ-04B/06A: impact-tier claim & production blackout BLOCKED; UNKNOWN => NO_ENTRY / PAUSED; canary_blocked remains true)
   nas100_specific_calendar_coverage: UNKNOWN     # BLOCKED (current USD snapshot is FACT; official 2022-2026 schedule is OFFICIAL_PARTIAL_ARCHIVE_ONLY without impact labels; earnings/index blackout taxonomy still UNKNOWN)
 
 notes:

@@ -8,11 +8,12 @@ metadata:
   canary_blocked: true
   canary_eligibility: BLOCKED
   evidence_label: HYPOTHESIS
-  source_task: TASK-NASDAQ-01
-  date_utc: "2026-12-09"
+  source_task: TASK-NASDAQ-06A
+  date_utc: "2026-12-10"
   report_paths:
     hypothesis_brief: ".handoff/research/NASDAQ-05-HYPOTHESIS-BRIEF.md"   # TASK-NASDAQ-05
     walkforward_plan: ".handoff/research/NASDAQ-05-WALKFORWARD-PLAN.md"   # TASK-NASDAQ-05
+    prerequisites: ".handoff/research/NASDAQ-06A-PREREQUISITES.md"        # TASK-NASDAQ-06A
 
 selection_policy:
   mode: single_baseline_first
@@ -54,10 +55,13 @@ baseline_slot:
     symbol_contract_spec: FACT                   # MT5 read-only verified (USTECm: size=1.0, tick=0.01, val=0.01, min_lot=0.05)
     spread_sample_winter: FACT                   # 1000 M15 bars 2026-11-24..2026-12-09 (min=90, p50=112, p90=112, max=112 pts)
     swap_rates: FACT                             # MT5 symbol_info (-583.2 long / 0.0 short, triple swap Fri)
-    commission_and_slippage: UNKNOWN             # BLOCKED (NASDAQ-03: 0 USTECm fills in 365d)
-    session_mon_wed: FACT                        # Sun 23:00-24:00, Mon-Wed 00:00-22:00 & 23:00-24:00 UTC (2026-11-27 MQL5 probe)
-    session_thu_fri_standard: FACT              # NASDAQ-02: Thu same as Mon-Thu; Fri close 22:00 winter, 21:00 summer
-    session_summer_edt: FACT                    # NASDAQ-02: summer daily break 21:00-22:00, Fri close 21:00 UTC
+    commission_and_slippage: UNKNOWN             # BLOCKED / NEEDS_OPERATOR_APPROVAL (NASDAQ-03: 0 USTECm fills in 365d; demo capture designed in NASDAQ-06A)
+    session_mon_wed: HYPOTHESIS                  # Sun 23:00-24:00, Mon-Wed 00:00-22:00 & 23:00-24:00 UTC (2026-11-27 MQL5 probe; pending canonical pin)
+    session_thu_fri_standard: HYPOTHESIS         # NASDAQ-02 M15 observation: Thu same as Mon-Thu; Fri close 22:00 winter, 21:00 summer (pending canonical pin)
+    session_summer_edt: HYPOTHESIS               # NASDAQ-02 M15 observation: summer daily break 21:00-22:00, Fri close 21:00 UTC (pending canonical pin)
+    dst_source_pin: BLOCKED                      # TASK-NASDAQ-06A: NIST 404, Exness pages partial/ad-hoc; canonical tzdb/per-symbol schedule not pinned
+    fail_closed_news_design: INTERNAL_RESEARCH_ONLY  # TASK-NASDAQ-06A: verified FOMC allowlist only; UNKNOWN_IMPACT => NO_ENTRY / PAUSED
+    demo_fill_cost_capture: NEEDS_OPERATOR_APPROVAL  # TASK-NASDAQ-06A: design ready; requires explicit operator approval for 1 USTECm demo round-trip
     us_equity_holiday_calendar: UNKNOWN          # Ad-hoc US index early closes unverified
     historical_backtest_data: FACT              # NASDAQ-02: H4/H1/M15 deep exports (2022-08-01..2026-12-09)
     walk_forward_evidence: BLOCKED               # Not started; blocked on session/cost/data gaps
