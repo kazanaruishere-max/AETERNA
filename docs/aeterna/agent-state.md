@@ -1,5 +1,5 @@
 ---
-state_version: 138
+state_version: 140
 updated_utc: "2026-12-11"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "ebce298"
+authored_from_head: "5839282"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-02/03 done: session evidence pinned partial, hardened smoke passes; S1 still UNKNOWN (0 XAUUSDm deals/365d read-only) and official per-symbol session pin incomplete. Next cheapest: operator approves 0.01-lot XAUUSDm demo round-trip with redacted deal log, then lane-specific score bucket test incl. S1. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-04 prep closed PASS_PREP_ONLY_ORDER_BLOCKED: redacted S1 capture protocol is ready (.handoff/research/XAUUSD-S1-CAPTURE-PROTOCOL.md). Actual 0.01-lot XAUUSDm demo round-trip must be executed manually by operator; agent will not call order APIs. After S1 deal log is provided redacted, compute cost_R and rerun lane-specific score buckets. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
