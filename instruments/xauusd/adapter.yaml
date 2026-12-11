@@ -46,7 +46,16 @@ session_rollover:
   rollover_force_close_summer_utc: "20:44"  # FACT (project invariant / Exness policy)
   rollover_force_close_winter_utc: "21:44"  # FACT (project invariant / Exness policy)
   weekend_close_policy: "No weekend hold"  # FACT (project invariant)
-  session_pin_status: PARTIAL               # Exness policy known; per-symbol holiday/session artifact incomplete
+  dst_authority: "IANA tzdb America/New_York"  # FACT (Exness US DST policy for most instruments)
+  dst_version: "2026f"                      # FACT (IANA + local tzdata)
+  dst_release_sha256: "01B4A91CEC5167ED48C11E8AB78F2048CEAD78CE94B0CAFCAD0AE8C5A3044D3D"  # FACT
+  dst_policy_source_url: "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"  # FACT
+  dst_policy_snapshot_sha256: "9CA758D62F6239C74021B1699CB2C1AE8D5FB383FA90031B358B8E4D91736158"  # FACT (Exness article JSON 2026-12-11)
+  holiday_source_url: "https://get.exness.help/hc/en-us/articles/17923046759836-Holiday-trading-hours"  # FACT
+  holiday_snapshot_sha256: "88FC014166A29529306B287E010E386CD3B901F2BFD402BE03415227F9DA3168"  # FACT (Exness holiday JSON 2026-12-11)
+  widget_script_sha256: "0185774905194A587AAD064618D0A2BC5F96BA3D8BD3AA2B94B1EC0A748A56CE"  # FACT (dynamic schedule loader; no static XAUUSDm table pinned)
+  session_evidence_report_path: ".handoff/research/XAUUSD-SESSION-PIN.md"
+  session_pin_status: PARTIAL_PINNED_POLICY_AND_EMPIRICAL  # Exness policy/holiday/widget + local empirical pinned; official per-symbol holiday/session still incomplete
   fail_closed_when_session_unverified: true
 
 cost_model_ref:
@@ -67,9 +76,10 @@ data_evidence:
   m15_rows: 100036
   m15_range_utc: "2022-09-16T14:00:00Z..2026-12-11T00:00:00Z"
   m15_sha256: 54F17CA1C27966189A7275C9E6FD2F94227DAD5B3ACD891A3AB9E3381741588D
-  h4_path: data/historical/xauusd_h4.parquet
-  h4_rows: 10960
-  h4_range_utc: "2020-01-02T00:00:00Z..2026-11-06T20:00:00Z"
+  h4_path: data/historical/xauusdm_h4.parquet
+  h4_rows: 11109
+  h4_range_utc: "2020-01-02T00:00:00Z..2026-12-11T00:00:00Z"
+  h4_sha256: c5c47edd7b98054a41220e9db2905fcdfa7743b844dfc13485cf8430030f8481
 
 risk_profile_ref:
   risk_per_trade_pct_max: 0.5               # FACT invariant
