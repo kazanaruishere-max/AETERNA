@@ -1,6 +1,6 @@
 ---
-state_version: 132
-updated_utc: "2026-12-10"
+state_version: 133
+updated_utc: "2026-12-11"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
 mode: "SIGNAL_ONLY"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "7da7d01"
+authored_from_head: "bd31856"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-NASDAQ-06B PARTIAL: IANA tzdb 2026f + Exness policy/holiday snapshots + empirical USTECm 2022-2026 M15 session calendar pinned (1140 VERIFIED_SESSION, 231 VERIFIED_CLOSED, 455 UNKNOWN_SESSION). Official per-symbol holiday attribution remains BLOCKED (dynamic widget, USTECH!=USTECm). Walk-forward BLOCKED; demo fill-cost NEEDS_OPERATOR_APPROVAL. VJ QUEUED PARKED. Gates not passed: VJ,M5,ASSET-ADAPTER-SPEC. Cheapest next: operator exports official USTEC/USTECm schedule for one known holiday date OR approves 0.05-lot demo round-trip; restrict any future walk-forward to VERIFIED dates only. No walk-forward/canary/live/order."
+next_action: "Phase P1 (Multi-Class Foundation). Decision locked (2026-12-11): keep R_max 0.5% hard cap, keep max_trades_per_day=5, score multiplier only 0..1 conceptually; naive XAUUSD probability bucket score REJECTED (non-monotonic, net medians ~0/- after spread proxy; S1 commission/slippage UNKNOWN). Next cheapest: write one XAUUSD intraday/day strategy spec (not scalp) with session/trigger/invalidation/cost/S1 fields per strategy-spec-gate, then build lane-specific calibrated score and re-test buckets. No invariant change, no runtime wiring, no walk-forward, no canary/live/order."
 ---
 
 # AETERNA Agent State
