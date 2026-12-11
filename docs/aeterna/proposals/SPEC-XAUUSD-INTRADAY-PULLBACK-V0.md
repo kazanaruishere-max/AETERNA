@@ -10,6 +10,8 @@ metadata:
   venue: Exness MT5 (terminal-verified)
   trading_style: intraday
   canary_blocked: true
+  s1_capture_status: NEEDS_OPERATOR_APPROVAL
+  s1_capture_protocol_path: .handoff/research/XAUUSD-S1-CAPTURE-PROTOCOL.md
   performance_claim: NONE
   next_action_owner: operator (approve S1 capture) / aeterna-strategy (lane code+test)
 
@@ -42,10 +44,11 @@ strategy_spec:
   risk: "0.5% max risk per trade (multiplier m in {0,0.25,0.5,1.0} only after calibrated score); max 1 position; max 5 trades/day; min RR 2.0; daily loss 2.0%; max DD 10.0%."
   cost_model:
     S1_status: UNKNOWN
+    s1_capture_status: NEEDS_OPERATOR_APPROVAL
     spread: "OBSERVED proxy: XAUUSDm M15 spread median 200 points (point=0.001, = $0.20), p90 260, max observed 3352 in sampled hours (2022-09-16..2026-12-11 export)."
     commission: "UNKNOWN (no verified XAUUSDm S1 deal capture in repo)"
     slippage: "UNKNOWN (no verified XAUUSDm S1 deal capture in repo)"
-  data_window: "XAUUSDm M15 2022-09-16T14:00:00Z..2026-12-11T00:00:00Z (100036 bars, SHA256 54F17CA1C27966189A7275C9E6FD2F94227DAD5B3ACD891A3AB9E3381741588D); XAUUSD H4 2020-01-02T00:00:00Z..2026-11-06T20:00:00Z (10960 bars)."
+  data_window: "XAUUSDm M15 2022-09-16T14:00:00Z..2026-12-11T00:00:00Z (100036 bars, SHA256 54F17CA1C27966189A7275C9E6FD2F94227DAD5B3ACD891A3AB9E3381741588D); XAUUSDm H4 2020-01-02T00:00:00Z..2026-12-11T00:00:00Z (11109 bars)."
   cheapest_falsification: "Run deterministic session smoke on 1 VERIFIED/known-normal XAUUSD day: assert RR>=2.0, no entries outside 13:00-16:45 UTC, no entries when spread_z>2 or news unknown, deterministic count. Then S1 capture 1 round-trip 0.01 lot XAUUSDm demo with redacted deal log."
   kill_criteria: "S1 net expectancy <= 0; positive only in S0; monotonicity failure of calibrated score buckets; >20% trades infeasible after S1 costs; any invariant violation; DD >10%; daily loss >2%."
 ```
@@ -56,7 +59,7 @@ strategy_spec:
 |---|---|---|
 | XAUUSDm contract 100 oz, digits 3, point 0.001, min lot 0.01, step 0.01, spread_float true | FACT | MT5 symbol_info (2026-12-11 local terminal) |
 | XAUUSDm M15 export 100036 rows 2022-09-16..2026-12-11 | FACT | `data/historical/xauusdm_m15.parquet` SHA256 `54F17CA1...588D` |
-| XAUUSD H4 10960 rows 2020-01-02..2026-11-06 | FACT | `data/historical/xauusd_h4.parquet` |
+| XAUUSD H4 11109 rows 2020-01-02..2026-12-11 | FACT | `data/historical/xauusdm_h4.parquet` |
 | Median spread 200 points, p90 260 | FACT (observed sample) | M15 export spread column |
 | NY overlap has higher median M15 range than late Asia | FACT (observed sample) | hour median TR: 13:00=6.03,14:00=5.89,15:00=4.76 vs 00:00=2.44 |
 | Proxy session smoke NY_13_17 net_mean +0.077R net_med +0.047R after spread proxy (n=4250) | HYPOTHESIS/SMOKE | local script 2026-12-11; no S1, no walk-forward, no news filter, no slippage |
