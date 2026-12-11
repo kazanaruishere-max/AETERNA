@@ -1,5 +1,5 @@
 ---
-state_version: 133
+state_version: 134
 updated_utc: "2026-12-11"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "bd31856"
+authored_from_head: "56b9601"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). Decision locked (2026-12-11): keep R_max 0.5% hard cap, keep max_trades_per_day=5, score multiplier only 0..1 conceptually; naive XAUUSD probability bucket score REJECTED (non-monotonic, net medians ~0/- after spread proxy; S1 commission/slippage UNKNOWN). Next cheapest: write one XAUUSD intraday/day strategy spec (not scalp) with session/trigger/invalidation/cost/S1 fields per strategy-spec-gate, then build lane-specific calibrated score and re-test buckets. No invariant change, no runtime wiring, no walk-forward, no canary/live/order."
+next_action: "Phase P1 (Multi-Class Foundation). XAUUSD intraday/day candidate spec written at docs/aeterna/proposals/SPEC-XAUUSD-INTRADAY-PULLBACK-V0.md with strategy_spec_gate BLOCKED (S1 commission/slippage UNKNOWN, session pin partial, edge payer HYPOTHESIS). Cheapest next: add XAUUSD adapter evidence fields + deterministic smoke on one known-normal day; operator must approve 0.01-lot XAUUSDm demo round-trip before S1 cost. No calibrated score, no invariant change, no runtime wiring, no walk-forward, no canary/live/order."
 ---
 
 # AETERNA Agent State
