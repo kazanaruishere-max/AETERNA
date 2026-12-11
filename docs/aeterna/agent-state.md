@@ -1,5 +1,5 @@
 ---
-state_version: 135
+state_version: 136
 updated_utc: "2026-12-11"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -7,17 +7,14 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: TASK-XAUUSD-01
-task_packet: .handoff/tasks/TASK-XAUUSD-01.md
+active_task: null
+task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "7b0fc5d"
+authored_from_head: "dd643ec"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
-allowed_paths:
-  - instruments/xauusd/adapter.yaml
-  - instruments/xauusd/strategies/intraday_pullback_v0.py
-  - tests/strategies/test_xauusd_intraday_pullback_smoke.py
+allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -37,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). XAUUSD intraday/day candidate spec written at docs/aeterna/proposals/SPEC-XAUUSD-INTRADAY-PULLBACK-V0.md with strategy_spec_gate BLOCKED (S1 commission/slippage UNKNOWN, session pin partial, edge payer HYPOTHESIS). Cheapest next: add XAUUSD adapter evidence fields + deterministic smoke on one known-normal day; operator must approve 0.01-lot XAUUSDm demo round-trip before S1 cost. No calibrated score, no invariant change, no runtime wiring, no walk-forward, no canary/live/order."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-01 CLOSED PASS_WITH_BLOCKED_DECISION: XAUUSD adapter evidence + intraday smoke committed (dd643ec); S1 still UNKNOWN (0 XAUUSDm deals/365d read-only) and official session pin partial. Next cheapest: operator approves 0.01-lot XAUUSDm demo round-trip with redacted deal log, then S1 cost + lane-specific score bucket test. No calibrated score, no invariant change, no runtime wiring, no walk-forward, no canary/live/order."
 ---
 
 # AETERNA Agent State
