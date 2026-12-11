@@ -11,6 +11,8 @@
 """XAUUSD intraday pullback-continuation candidate (deterministic, research-only).
 
 Status: HYPOTHESIS / NO_GO for demo/live/canary. No runtime wiring.
+Hardened smoke gates: session_verified, NORMAL news, finite spread <= p90 band,
+one-position-at-a-time simulation, max 5 signals/day.
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ class TradeSignal:
     take_profit: float
     atr_m15: float
     invalidation_level: float
+    exit_time_utc: str
+    exit_reason: str
     reason: str
 
 
@@ -55,11 +59,90 @@ def _h4_direction(h4: pd.DataFrame, day_open: pd.Timestamp) -> str | None:
     return "LONG" if close > ema else "SHORT"
 
 
+def _spread_ok(w: pd.DataFrame, i: int, spread_points_max: int) -> bool:
+    if "spread" not in w.columns or i + 1 >= len(w):
+        return False
+    signal_spread = float(w.loc[i, "spread"])
+    entry_spread = float(w.loc[i + 1, "spread"])
+    if not pd.notna(signal_spread) or not pd.notna(entry_spread):
+        return False
+    return signal_spread <= spread_points_max and entry_spread <= spread_points_max
+
+
+def _simulate_exit(
+    w: pd.DataFrame,
+    i: int,
+    *,
+    direction: str,
+    entry: float,
+    sl: float,
+    tp: float,
+    invalidation: float,
+    max_hold_bars: int = 8,
+) -> tuple[int, str]:
+    end = min(len(w) - 1, i + 1 + max_hold_bars)
+    for j in range(i + 1, end + 1):
+        high = float(w.loc[j, "high"])
+        low = float(w.loc[j, "low"])
+        if direction == "LONG":
+            if low <= invalidation:
+                return j, "INVALIDATION"
+            if low <= sl:
+                return j, "SL"
+            if high >= tp:
+                return j, "TP"
+        else:
+            if high >= invalidation:
+                return j, "INVALIDATION"
+            if high >= sl:
+                return j, "SL"
+            if low <= tp:
+                return j, "TP"
+    return end, "TIME"
+
+
+def _make_signal(
+    w: pd.DataFrame,
+    i: int,
+    *,
+    direction: str,
+    entry: float,
+    sl: float,
+    tp: float,
+    atr: float,
+    invalidation: float,
+    exit_i: int,
+    exit_reason: str,
+) -> TradeSignal:
+    if direction == "LONG":
+        signal_type = SignalType.BUY
+        reason = "H4_EMA50_LONG__M15_BREAK_PREV2HIGH__XAUUSD_NY"
+    else:
+        signal_type = SignalType.SELL
+        reason = "H4_EMA50_SHORT__M15_BREAK_PREV2LOW__XAUUSD_NY"
+    return TradeSignal(
+        signal_type=signal_type,
+        trigger_time_utc=str(w.loc[i, "ts"]),
+        entry_time_utc=str(w.loc[i + 1, "ts"]),
+        entry_price=round(entry, 3),
+        stop_loss=round(sl, 3),
+        take_profit=round(tp, 3),
+        atr_m15=round(atr, 3),
+        invalidation_level=round(invalidation, 3),
+        exit_time_utc=str(w.loc[exit_i, "ts"]),
+        exit_reason=exit_reason,
+        reason=reason,
+    )
+
+
 def evaluate_day(
     m15: pd.DataFrame,
     h4: pd.DataFrame,
     day_utc: str,
     *,
+    session_verified: bool = False,
+    news_state: str = "UNKNOWN",
+    spread_points_max: int = 260,
     atr_period: int = 14,
     atr_sl_mult: float = 1.5,
     rr: float = 2.0,
@@ -69,7 +152,10 @@ def evaluate_day(
     entry_end_hour_utc: int = 16,
     entry_end_minute_utc: int = 45,
     max_signals_per_day: int = 5,
+    max_hold_bars: int = 8,
 ) -> list[TradeSignal]:
+    if not session_verified or news_state != "NORMAL":
+        return []
     day_start = datetime.strptime(day_utc, "%Y-%m-%d").replace(tzinfo=UTC)
     day_open = cast(pd.Timestamp, pd.Timestamp(day_start))
     day_end = day_open + pd.Timedelta(days=1)
@@ -99,10 +185,15 @@ def evaluate_day(
     w = pd.DataFrame(
         day[(day["ts"] >= win_start) & (day["ts"] <= win_end)]
     ).reset_index(drop=True)
+    if w.empty:
+        return []
     signals: list[TradeSignal] = []
+    blocked_until_i = -1
     for i in range(2, len(w) - 1):
         if len(signals) >= max_signals_per_day:
             break
+        if i <= blocked_until_i or not _spread_ok(w, i, spread_points_max):
+            continue
         atr = float(w.loc[i, "atr14"])
         if pd.isna(atr) or atr <= 0:
             continue
@@ -123,19 +214,7 @@ def evaluate_day(
             if risk <= 0 or not (prev2_low > sl):
                 continue
             tp = entry + rr * risk
-            signals.append(
-                TradeSignal(
-                    signal_type=SignalType.BUY,
-                    trigger_time_utc=str(w.loc[i, "ts"]),
-                    entry_time_utc=str(w.loc[i + 1, "ts"]),
-                    entry_price=round(entry, 3),
-                    stop_loss=round(sl, 3),
-                    take_profit=round(tp, 3),
-                    atr_m15=round(atr, 3),
-                    invalidation_level=round(prev2_low, 3),
-                    reason="H4_EMA50_LONG__M15_BREAK_PREV2HIGH__XAUUSD_NY",
-                )
-            )
+            invalidation = prev2_low
         else:
             triggered = float(w.loc[i, "close"]) < prev2_low and float(
                 w.loc[i, "close"]
@@ -148,17 +227,30 @@ def evaluate_day(
             if risk <= 0 or not (prev2_high < sl):
                 continue
             tp = entry - rr * risk
-            signals.append(
-                TradeSignal(
-                    signal_type=SignalType.SELL,
-                    trigger_time_utc=str(w.loc[i, "ts"]),
-                    entry_time_utc=str(w.loc[i + 1, "ts"]),
-                    entry_price=round(entry, 3),
-                    stop_loss=round(sl, 3),
-                    take_profit=round(tp, 3),
-                    atr_m15=round(atr, 3),
-                    invalidation_level=round(prev2_high, 3),
-                    reason="H4_EMA50_SHORT__M15_BREAK_PREV2LOW__XAUUSD_NY",
-                )
+            invalidation = prev2_high
+        exit_i, exit_reason = _simulate_exit(
+            w,
+            i,
+            direction=direction,
+            entry=entry,
+            sl=sl,
+            tp=tp,
+            invalidation=invalidation,
+            max_hold_bars=max_hold_bars,
+        )
+        signals.append(
+            _make_signal(
+                w,
+                i,
+                direction=direction,
+                entry=entry,
+                sl=sl,
+                tp=tp,
+                atr=atr,
+                invalidation=invalidation,
+                exit_i=exit_i,
+                exit_reason=exit_reason,
             )
+        )
+        blocked_until_i = exit_i
     return signals

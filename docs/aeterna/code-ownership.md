@@ -40,6 +40,7 @@ Matriks kepemilikan kode untuk memastikan setiap direktori dan file memiliki **t
 | `db/` | Canonical DDL SQLite WAL schema (SSoT untuk Python & Go) | `aeterna-architect` | Lead / OMP | A | `test_canonical_schema_file_on_disk` |
 | `instruments/xauusd/config/` | Starting parameters YAML XAUUSD v1.0 (read-only config) | `aeterna-strategy` | OMP | A | Schema validation test |
 | `instruments/xauusd/strategies/` | Logika 4 strategi spesifik XAUUSD (ATR Breakout, dll) | `aeterna-strategy` | OMP | B | Strategy unit tests |
+| `instruments/xauusd/adapter.yaml` | XAUUSD fail-closed adapter evidence (contract/session/cost) | `aeterna-strategy` | Lead | B | YAML schema / evidence review |
 | `instruments/nas100/strategies/` | Smoke-only deterministic NAS100 intraday candidate (no runtime wiring) | `aeterna-strategy` | Lead | B | Strategy smoke test |
 | `instruments/xauusd/macro_features/` | Kalkulasi variabel makro XAUUSD (US TIPS 10Y, DXY) | `aeterna-strategy` | OMP | B | Macro feature tests |
 | `tests/` | Golden tests deterministik & suite pengujian otomatis | `aeterna-verifier` | OMP | A | `uv run pytest tests/ -v` |
