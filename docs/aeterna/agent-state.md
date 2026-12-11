@@ -1,5 +1,5 @@
 ---
-state_version: 134
+state_version: 135
 updated_utc: "2026-12-11"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -7,14 +7,17 @@ mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: null
-task_packet: null
+active_task: TASK-XAUUSD-01
+task_packet: .handoff/tasks/TASK-XAUUSD-01.md
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "56b9601"
+authored_from_head: "7b0fc5d"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
-allowed_paths: []
+allowed_paths:
+  - instruments/xauusd/adapter.yaml
+  - instruments/xauusd/strategies/intraday_pullback_v0.py
+  - tests/strategies/test_xauusd_intraday_pullback_smoke.py
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
