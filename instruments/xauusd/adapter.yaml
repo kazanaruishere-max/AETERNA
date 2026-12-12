@@ -27,10 +27,15 @@ contract_spec:
   path: "Standard\\Forex\\XAUUSDm"           # FACT
   trade_mode: 4                             # FACT (full)
   trade_calc_mode: 0                        # FACT
+  contract_size: 100.0                      # FACT canonical alias (same value as contract_size_oz_per_lot)
   contract_size_oz_per_lot: 100.0            # FACT (MT5 + parameters.yaml)
   tick_size: 0.001                          # FACT
+  tick_value: 0.1                           # FACT canonical alias (same value as tick_value_usd_per_lot_per_tick)
   tick_value_usd_per_lot_per_tick: 0.1       # FACT (MT5 trade_tick_value)
   digits: 3                                 # FACT
+  min_lot: 0.01                             # FACT canonical alias (same value as volume_min)
+  lot_step: 0.01                            # FACT canonical alias (same value as volume_step)
+  max_lot: 200.0                            # FACT canonical alias (same value as volume_max)
   volume_min: 0.01                          # FACT
   volume_step: 0.01                         # FACT
   volume_max: 200.0                         # FACT
@@ -82,9 +87,12 @@ data_evidence:
   h4_sha256: c5c47edd7b98054a41220e9db2905fcdfa7743b844dfc13485cf8430030f8481
 
 risk_profile_ref:
+  risk_cap_pct: 0.005                        # FACT canonical alias (0.5%)
   risk_per_trade_pct_max: 0.5               # FACT invariant
   max_daily_loss_pct: 2.0                   # FACT invariant
+  max_drawdown_pct: 10.0                    # FACT canonical alias (same value as max_drawdown_killswitch_pct)
   max_drawdown_killswitch_pct: 10.0         # FACT invariant
+  max_positions: 1                          # FACT canonical alias (same value as max_concurrent_positions)
   max_concurrent_positions: 1               # FACT invariant
   max_trades_per_day: 5                     # FACT invariant
   min_rr: 2.0                               # FACT invariant
