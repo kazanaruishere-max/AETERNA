@@ -89,4 +89,3 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 - PLAN-08 Restart gap replay: GATE_PASSED | DATA-A..E2E merged through `dfe0540` | `.handoff/plans/PLAN-08-RESTART-GAP-REPLAY.md`
 - PLAN-09 Asset-class adapter workflow: DRAFT_HARDENING / NOT_ACCEPTED | red-team score 33/100 | `.handoff/plans/PLAN-09-ASSET-CLASS-ADAPTER-WORKFLOW.md`
 - Register: `.handoff/plans/PLAN-REGISTER-2026-11-22.md`; full ledger: `.handoff/2026-11-22.md` / `.handoff/latest.md`.
-
