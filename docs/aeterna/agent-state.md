@@ -1,5 +1,5 @@
 ---
-state_version: 158
+state_version: 160
 updated_utc: "2026-12-12"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "a269481"
+authored_from_head: "1f1b6c0"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-DAY-SPEC-01 CLOSED PASS_DAY_TRADE_SPEC_REWRITE: XAUUSD lane is now day_trade (same-day, no overnight); old intraday spec is superseded history. Next cheapest is deterministic day-smoke on one known-normal weekday, then operator S1 requested-price samples. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-DAY-SMOKE-01 CLOSED PASS_DAY_SMOKE_ONLY: deterministic day-trade smoke implemented (no walk-forward, no S1 claim). Next cheapest: operator S1 requested-price captures on open market, then lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
@@ -89,3 +89,4 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 - PLAN-08 Restart gap replay: GATE_PASSED | DATA-A..E2E merged through `dfe0540` | `.handoff/plans/PLAN-08-RESTART-GAP-REPLAY.md`
 - PLAN-09 Asset-class adapter workflow: DRAFT_HARDENING / NOT_ACCEPTED | red-team score 33/100 | `.handoff/plans/PLAN-09-ASSET-CLASS-ADAPTER-WORKFLOW.md`
 - Register: `.handoff/plans/PLAN-REGISTER-2026-11-22.md`; full ledger: `.handoff/2026-11-22.md` / `.handoff/latest.md`.
+
