@@ -1,5 +1,5 @@
 ---
-state_version: 143
+state_version: 145
 updated_utc: "2026-12-12"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "8c55af1"
+authored_from_head: "ef42329"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-RISK-SIZER-01 CLOSED PASS_GOLDEN_MATH_ONLY: universal fail-closed sizer core committed. Next cheapest is adapter schema normalization (separate packet) so XAUUSD/NAS100/EURUSD feed the same typed contract; then per-instrument S1/session evidence and lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-RISK-ADAPTER-01 CLOSED PASS_ADAPTER_CONTRACT_NORMALIZATION: typed adapter normalizer validates XAUUSD/NAS100/EURUSD without engine symbol branches; all real adapters remain session/cost fail-closed. Next cheapest is YAML field alignment task (optional) then per-instrument S1/session evidence and lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
