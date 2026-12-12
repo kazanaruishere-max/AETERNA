@@ -1,5 +1,5 @@
 ---
-state_version: 151
+state_version: 153
 updated_utc: "2026-12-12"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "c054d72"
+authored_from_head: "e5993e5"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-RISK-EVIDENCE-01 CLOSED PASS_EVIDENCE_MATRIX_BLOCKED_GATE: per-instrument S1/session matrix written (.handoff/research/RISK-EVIDENCE-MATRIX-2026-12-12.md). XAUUSD S1 partial (commission 0, spread 200 observed; slippage distribution still needs requested-price samples), NAS100 S1 UNKNOWN + session partial, EURUSD S1 UNKNOWN + no active gated strategy. Next cheapest: operator completes instrument-specific capture criteria in the matrix; then lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-RISK-EVIDENCE-02 CLOSED BLOCKED_BY_OPERATOR_MANUAL_CAPTURE: read-only MT5 scan found XAUUSD 0.01 samples but no requested-price samples; NAS100/EURUSD 0 deals. Operator must complete instrument-specific capture criteria in RISK-EVIDENCE-MATRIX-2026-12-12.md; then lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
