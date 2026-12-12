@@ -1,5 +1,5 @@
 ---
-state_version: 157
+state_version: 158
 updated_utc: "2026-12-12"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). Offline lot/probability package committed-ready: universal sizer + adapter normalizer + probability contract + S1 intake validator verified (49 passed). Next blocker is operator S1 capture on open market (XAUUSD requested-price samples; NAS100 demo/session), then lane-specific bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-DAY-SPEC-01 CLOSED PASS_DAY_TRADE_SPEC_REWRITE: XAUUSD lane is now day_trade (same-day, no overnight); old intraday spec is superseded history. Next cheapest is deterministic day-smoke on one known-normal weekday, then operator S1 requested-price samples. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
