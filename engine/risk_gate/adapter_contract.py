@@ -5,6 +5,7 @@ shared AdapterContract from engine.risk_gate.universal_sizer. It does not read
 files, call MT5, wire runtime, or place orders.
 
 Fail-closed rules:
+- canonical field names win; legacy aliases are fallback only
 - identity/contract fields must be present and valid
 - session/cost booleans are explicit; `PARTIAL` is not verified
 - `UNKNOWN` strings are never coerced to numeric values
@@ -34,8 +35,8 @@ _LOT_STEP_KEYS = ("lot_step", "volume_step")
 _MAX_LOT_KEYS = ("max_lot", "volume_max")
 _RISK_CAP_KEYS = ("risk_per_trade_pct_max", "risk_per_trade_pct")
 _DAILY_KEYS = ("max_daily_loss_pct", "max_daily_loss")
-_DD_KEYS = ("max_drawdown_killswitch_pct", "max_drawdown_pct", "max_drawdown")
-_MAX_POS_KEYS = ("max_concurrent_positions", "max_positions")
+_DD_KEYS = ("max_drawdown_pct", "max_drawdown_killswitch_pct", "max_drawdown")
+_MAX_POS_KEYS = ("max_positions", "max_concurrent_positions")
 _MAX_TRADES_KEYS = ("max_trades_per_day", "max_trades")
 _MIN_RR_KEYS = ("min_rr", "min_reward_risk_ratio", "min_reward_to_risk_ratio")
 _SESSION_PIN_VERIFIED = {"PINNED", "VERIFIED", "PINNED_DST_AUTHORITY"}
