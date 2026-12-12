@@ -1,6 +1,6 @@
 ---
-state_version: 140
-updated_utc: "2026-12-11"
+state_version: 143
+updated_utc: "2026-12-12"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
 mode: "SIGNAL_ONLY"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "5839282"
+authored_from_head: "8c55af1"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-04 prep closed PASS_PREP_ONLY_ORDER_BLOCKED: redacted S1 capture protocol is ready (.handoff/research/XAUUSD-S1-CAPTURE-PROTOCOL.md). Actual 0.01-lot XAUUSDm demo round-trip must be executed manually by operator; agent will not call order APIs. After S1 deal log is provided redacted, compute cost_R and rerun lane-specific score buckets. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "Phase P1 (Multi-Class Foundation). TASK-RISK-SIZER-01 CLOSED PASS_GOLDEN_MATH_ONLY: universal fail-closed sizer core committed. Next cheapest is adapter schema normalization (separate packet) so XAUUSD/NAS100/EURUSD feed the same typed contract; then per-instrument S1/session evidence and lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
