@@ -21,7 +21,8 @@ Pilih tepat satu:
 | Style | Definisi kerja | Konsekuensi wajib |
 |---|---|---|
 | `scalp` | Tahan menit, frekuensi tinggi, target kecil dekat spread | Wajib buktikan edge > spread+commission+slippage; S1 wajib sebelum optimasi. |
-| `intraday` | Masuk-keluar dalam 1 sesi, tanpa overnight | Default untuk M15/H1; wajib session window + force-close rollover. |
+| `day_trade` | Masuk-keluar dalam hari kalender yang sama; tanpa overnight/weekend | Wajib session UTC eksplisit, DST/rollover fail-closed, flat sebelum daily break. |
+| `intraday` | Masuk-keluar dalam 1 sesi, tanpa overnight | Legacy alias untuk sub-window intraday; gunakan `day_trade` untuk lane harian penuh. |
 | `swing` | Tahan >1 sesi/hari | Wajib model swap/gap/weekend; mulai dari `BLOCKED` bila invariant rollover belum terpenuhi. |
 
 Jika style tidak dipilih atau hanya ditulis “day/scalp” tanpa holding time dan
@@ -35,7 +36,7 @@ strategy_spec:
   instrument_id: "XAUUSD | EURUSD | NAS100 | ..."
   venue: "Exness MT5 <exact_symbol>"
   session_utc: "<open-close UTC + daily break>"
-  trading_style: scalp | intraday | swing
+  trading_style: scalp | day_trade | intraday | swing
   horizon: "H4 regime / H1 setup / M15 trigger (atau eksplisit lain)"
   edge_payer: "<siapa yang rugi sehingga ada edge>"
   setup: "<kondisi pasar yang dicari, terukur>"
@@ -74,7 +75,7 @@ Setiap respons strategi/backtest yang menyentuh pengujian wajib memuat:
 ```yaml
 strategy_spec_gate:
   status: PASS | BLOCKED
-  trading_style: scalp | intraday | swing | MISSING
+  trading_style: scalp | day_trade | intraday | swing | MISSING
   missing_fields: []
   next_cheapest_test: "<uji termurah atau BLOCKED>"
 ```
