@@ -1,6 +1,6 @@
 # Proposal: Probability-Scaled Risk + Scalping/Day Lanes (XAUUSD-first)
 
-Status: DECISION_LOCKED / NOT_ACTIVE (2026-12-11). Naive score rejected; do not implement as invariant change or live sizing without a new calibrated lane-specific score.
+Status: DECISION_LOCKED / NOT_ACTIVE (2026-12-11; evidence matrix updated 2026-12-12). Naive score rejected; do not implement as invariant change or live sizing without a new calibrated lane-specific score.
 
 ## 1. Context
 
@@ -72,5 +72,6 @@ Cost_R median 0.0205, p90 0.0544.
 2. **Keep `max_trades_per_day=5`.** Do not remove the count cap before cap-vs-nocap test passes.
 3. **Score multiplier concept is accepted only as 0..1** (`0, 0.25, 0.5, 1.0`) and only after lane-specific calibration.
 4. **This naive score is REJECTED for sizing.** Bucket test is non-monotonic and net medians are near zero/negative after spread proxy; S1 commission/slippage is still UNKNOWN.
-5. **Next work is a single XAUUSD intraday/day lane spec**, not scalping and not walk-forward. The score must be rebuilt from that lane's own features and re-tested before any lot multiplier is enabled.
+5. **Next work is one lane at a time under the strategy-spec gate**, not generic scalping and not walk-forward. Current per-instrument evidence matrix: `.handoff/research/RISK-EVIDENCE-MATRIX-2026-12-12.md`. The score must be rebuilt from that lane's own features and re-tested with full S1 costs before any lot multiplier is enabled.
+6. **Evidence status is not `PASS` yet.** XAUUSD S1 is partial (commission observed, slippage needs requested-price samples); NAS100 and EURUSD S1 remain `UNKNOWN`; official per-symbol session pins remain partial.
 6. **No invariant change, no runtime wiring, no live/canary, no order** is authorized by this decision.
