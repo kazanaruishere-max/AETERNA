@@ -43,6 +43,8 @@ Matriks kepemilikan kode untuk memastikan setiap direktori dan file memiliki **t
 | `instruments/xauusd/adapter.yaml` | XAUUSD fail-closed adapter evidence (contract/session/cost) | `aeterna-strategy` | Lead | B | YAML schema / evidence review |
 | `instruments/nas100/strategies/` | Smoke-only deterministic NAS100 intraday candidate (no runtime wiring) | `aeterna-strategy` | Lead | B | Strategy smoke test |
 | `instruments/xauusd/macro_features/` | Kalkulasi variabel makro XAUUSD (US TIPS 10Y, DXY) | `aeterna-strategy` | OMP | B | Macro feature tests |
+| `engine/risk_gate/probability_contract.py` | Fail-closed probability multiplier evidence validator (no calibration/runtime) | `aeterna-risk` | Lead | A | `tests/test_probability_contract.py` |
+| `scripts/validate_s1_capture.py` | Offline redacted S1 capture validator + manifest cost/slippage calculator | `aeterna-risk` | Lead | A | `tests/test_validate_s1_capture.py` |
 | `tests/` | Golden tests deterministik & suite pengujian otomatis | `aeterna-verifier` | OMP | A | `uv run pytest tests/ -v` |
 | `tests/test_emergency_handler.py` | Unit test deterministik untuk emergency handler, force close, lockfile, dan transisi state | `aeterna-verifier` | OMP | A | `uv run pytest tests/test_emergency_handler.py` |
 | `scripts/` | Skrip verifikasi ekosistem 5-pilar dan audit keamanan lokal (SCA) | `aeterna-security` | Lead / Verifier | A | `uv run python scripts/audit_security.py` |
