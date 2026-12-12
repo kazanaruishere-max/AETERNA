@@ -22,8 +22,10 @@ binding:
 contract_spec:
   venue_symbol_expected: EURUSDm                 # FACT (exact match verified via MT5 symbol_info)
   venue_symbol_verified: true                    # FACT (MT5 read-only symbol_info('EURUSDm'): visible=True, trade_mode=4)
+  contract_size: 100000.0                       # FACT canonical alias (same value as contract_size_units_per_lot)
   contract_size_units_per_lot: 100000.0          # FACT (MT5 trade_contract_size=100000.0)
   tick_size: 0.00001                             # FACT (MT5 trade_tick_size=1e-05)
+  tick_value: 1.0                                # FACT canonical alias (same value as tick_value_usd_per_lot_per_tick)
   tick_value_usd_per_lot_per_tick: 1.0           # FACT (MT5 trade_tick_value=1.0)
   min_lot: 0.01                                  # FACT (MT5 volume_min=0.01)
   lot_step: 0.01                                 # FACT (MT5 volume_step=0.01)
@@ -54,6 +56,11 @@ cost_model_ref:
   slippage_pips: UNKNOWN                         # UNKNOWN (0 EURUSDm deals in MT5 deal history; not measured from fills)
 
 risk_profile_ref:
+  risk_cap_pct: 0.005                        # FACT canonical alias (0.5%; invariant)
+  max_daily_loss_pct: 2.0                    # FACT canonical alias (invariant)
+  max_drawdown_pct: 10.0                     # FACT canonical alias (invariant)
+  max_positions: 1                           # FACT canonical alias (invariant)
+  max_trades_per_day: 5                      # FACT canonical alias (invariant)
   max_spread_pips: UNKNOWN                       # UNKNOWN (p90=0.8 pips observed, max=6.3; EWMA calibration not yet run)
   spread_baseline_method: ewma_alpha_0.08        # FACT (project method) - EURUSD calibration UNKNOWN
   pause_zscore: 3.0                              # FACT (project invariant)

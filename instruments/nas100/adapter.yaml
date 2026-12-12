@@ -35,8 +35,10 @@ contract_spec:
   venue_path: "Standard\\Indices\\USTECm"        # FACT (MT5 symbol_info.path)
   trade_mode: 4                                  # FACT (MT5 trade_mode=4 Full)
   trade_calc_mode: 4                             # FACT (MT5 trade_calc_mode=4 CFD Index)
+  contract_size: 1.0                             # FACT canonical alias (same value as contract_size_units_per_lot)
   contract_size_units_per_lot: 1.0               # FACT (MT5 trade_contract_size=1.0; vs USTEC_x100m=100.0)
   tick_size: 0.01                                # FACT (MT5 trade_tick_size=0.01, point=0.01)
+  tick_value: 0.01                               # FACT canonical alias (same value as tick_value_usd_per_lot_per_tick)
   tick_value_usd_per_lot_per_tick: 0.01          # FACT (MT5 trade_tick_value=0.01; vs USTEC_x100m=1.0)
   min_lot: 0.05                                  # FACT (MT5 volume_min=0.05)
   lot_step: 0.01                                 # FACT (MT5 volume_step=0.01)
@@ -85,6 +87,9 @@ cost_model_ref:
   fill_cost_capture_status: NEEDS_OPERATOR_APPROVAL  # Requires explicit operator approval before any demo order (minimum 1 round-trip = 2+ deal rows on USTECm)
 
 risk_profile_ref:
+  risk_cap_pct: 0.005                        # FACT canonical alias (0.5%; invariant)
+  max_positions: 1                           # FACT canonical alias (invariant)
+  max_trades_per_day: 5                      # FACT canonical alias (invariant)
   max_spread_points: UNKNOWN                     # UNKNOWN (EWMA baseline calibration not yet run on NAS100)
   spread_baseline_method: ewma_alpha_0.08        # FACT (project invariant)
   pause_zscore: 3.0                              # FACT (project invariant)
