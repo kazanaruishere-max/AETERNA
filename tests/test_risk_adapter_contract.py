@@ -79,6 +79,40 @@ def test_real_adapters_normalize_without_hardcoded_engine_branches(
     assert result.session_verified is False or result.cost_model_complete is False
 
 
+def test_canonical_contract_fields_win_over_legacy_aliases() -> None:
+    payload = _base_payload()
+    spec = payload["contract_spec"]
+    assert isinstance(spec, dict)
+    spec.update(
+        {
+            "contract_size": 200,
+            "contract_size_oz_per_lot": 100,
+            "tick_value": 0.2,
+            "tick_value_usd_per_lot_per_tick": 0.1,
+            "min_lot": 0.02,
+            "volume_min": 0.01,
+            "lot_step": 0.02,
+            "volume_step": 0.01,
+            "max_lot": 300,
+            "volume_max": 100,
+        }
+    )
+    risk = payload["risk_profile_ref"]
+    assert isinstance(risk, dict)
+    risk.update({"max_drawdown_pct": 8.0, "max_drawdown_killswitch_pct": 10.0})
+    risk.update({"max_positions": 1, "max_concurrent_positions": 5})
+
+    result = normalize_adapter_contract(payload)
+    assert isinstance(result, AdapterContract)
+    assert result.contract_size == Decimal(200)
+    assert result.tick_value == Decimal("0.2")
+    assert result.min_lot == Decimal("0.02")
+    assert result.lot_step == Decimal("0.02")
+    assert result.max_lot == Decimal(300)
+    assert result.max_drawdown_pct == Decimal("0.08")
+    assert result.max_concurrent_positions == 1
+
+
 def test_unknown_commission_is_not_coerced_to_zero() -> None:
     payload = _base_payload()
     cost = payload["cost_model_ref"]
