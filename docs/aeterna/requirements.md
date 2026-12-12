@@ -54,10 +54,13 @@ Matriks penelusuran persyaratan sistem dari dokumen acuan tingkat tinggi (`PRD.m
 | `REQ-RSK-005` | arch §5.2 | Exit Logic 5 lapis (SL/TP, Trailing, Partial, Time 8-bar, Regime) | M4 | COVERED | TASK-M3-02-FIX | `test_engine.rs` | VERIFIED |
 | `REQ-RSK-006` | arch §5.2 | Force close seluruh posisi 15 menit sebelum rollover harian bank | M4 | COVERED | TASK-M4-02 | `test_liquidity_sizing.py` | VERIFIED |
 | `REQ-RSK-007` | PRD §3 | Enforce parameter keras: 0.5% risk, 2% daily loss, 10% drawdown killswitch | M4 | COVERED | TASK-M4-03 | `watchdog_test.go` | VERIFIED |
+| `REQ-RSK-008` | PROPOSAL-PROBABILITY-LOT-XAUUSD | Fail-closed probability multiplier contract (pure validator; no calibration/runtime). | M7/P1 | COVERED | TASK-RISK-PROB-CONTRACT-01 | `tests/test_probability_contract.py` | VERIFIED |
+| `REQ-RSK-009` | XAUUSD-S1-CAPTURE-PROTOCOL | Offline fail-closed validator + manifest cost/slippage calculator for redacted S1 capture JSON. | M7/P1 | COVERED | TASK-RISK-S1-INTAKE-01 | `tests/test_validate_s1_capture.py` | VERIFIED |
 
 ---
 
 ## 5. Eksekusi MT5, Logging, & Telegram (Milestone 5 & 6)
+
 
 | REQ ID | Sumber | Deskripsi Persyaratan | Target | Disposisi | Task ID | Test / Gate | Status |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |

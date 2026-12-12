@@ -1,5 +1,5 @@
 ---
-state_version: 156
+state_version: 157
 updated_utc: "2026-12-12"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "257dfa3"
+authored_from_head: "a269481"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-GOV-LEAD-AUTONOMY-01 CLOSED PASS_LEAD_AUTONOMY_POLICY: docs/aeterna/LEAD-AUTONOMY-DEV.md is active. Lead may self-approve technical development decisions and autonomous research; operator retains human gates, invariant changes, official forward test start, merges, and all manual orders. Next cheapest technical step is per-instrument S1/session evidence completion. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "Phase P1 (Multi-Class Foundation). Offline lot/probability package committed-ready: universal sizer + adapter normalizer + probability contract + S1 intake validator verified (49 passed). Next blocker is operator S1 capture on open market (XAUUSD requested-price samples; NAS100 demo/session), then lane-specific bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
 ---
 
 # AETERNA Agent State
