@@ -50,6 +50,8 @@ def test_default_instrument_selection_is_xauusd_parity() -> None:
     assert binding.context.venue_symbol == "XAUUSDm"
     assert binding.context.strategy_id == "volatility_breakout_v1"
     assert binding.context.contract_size == 100.0
+    assert binding.context.tick_size == 0.001
+    assert binding.context.tick_value == 0.1
     assert binding.context.pip_size == 0.1
     assert binding.runtime_ready is True
 
@@ -113,6 +115,66 @@ def test_eurusd_shaped_spec_resolves_through_same_factory_path(
     assert bundle.loop_a.symbol == "EURUSDm"
     assert bundle.loop_b.symbol == "EURUSDm"
     assert bundle.tracker.symbol == "EURUSDm"
+
+
+def test_xauusd_registry_tick_fields_match_adapter() -> None:
+    """XAUUSD registry tick fields match instruments/xauusd/adapter.yaml (FACT)."""
+    binding = resolve_instrument_binding("XAUUSD")
+    ctx = binding.context
+    assert ctx.venue_symbol == "XAUUSDm"
+    assert ctx.contract_size == 100.0
+    assert ctx.tick_size == 0.001
+    assert ctx.tick_value == 0.1
+    assert ctx.min_lot == 0.01
+    assert ctx.lot_step == 0.01
+    assert ctx.pip_size == 0.1
+
+
+def test_nas100_registered_fail_closed(tmp_path: Path) -> None:
+    """NAS100 is registered as explicit placeholder but never runtime-ready."""
+    binding = resolve_instrument_binding("NAS100")
+    ctx = binding.context
+    assert ctx.instrument_id == "NAS100"
+    assert ctx.venue_symbol == "USTECm"
+    assert ctx.contract_size == 1.0
+    assert ctx.tick_size == 0.01
+    assert ctx.tick_value == 0.01
+    assert ctx.min_lot == 0.05
+    assert ctx.lot_step == 0.01
+    assert ctx.pip_size == 0.1
+    assert binding.runtime_ready is False
+    evaluator = binding.evaluator_factory()
+    assert evaluator.evaluate_signals([], []) == []
+
+    bundle = build_runtime_bundle(
+        exness_client=_make_mock_exness(ctx.venue_symbol),
+        control_bot=MagicMock(),
+        admin_chat_id=123456,
+        db_path=str(tmp_path / "nas100.db"),
+        strategy_evaluator=evaluator,
+        kronos_engine=_make_mock_kronos(),  # type: ignore[arg-type]
+        instrument=ctx,
+    )
+    assert bundle.instrument == ctx
+    assert bundle.execution_enabled is False
+    assert bundle.runtime.symbol == "USTECm"
+
+
+def test_eurusd_placeholder_stays_fail_closed() -> None:
+    """EURUSD remains registered placeholder (no runtime activation)."""
+    binding = resolve_instrument_binding("EURUSD")
+    assert binding.runtime_ready is False
+    assert binding.context.venue_symbol == "EURUSDm"
+    assert binding.evaluator_factory().evaluate_signals([], []) == []
+
+
+def test_only_xauusd_runtime_ready() -> None:
+    """Only XAUUSD may be runtime-ready in current registry."""
+    import engine.runtime.instrument_registry as reg
+
+    registry = reg._DEFAULT_REGISTRY  # pyright: ignore[reportPrivateUsage]
+    ready = [k for k, v in registry.items() if v.runtime_ready]
+    assert ready == ["XAUUSD"]
 
 
 @pytest.mark.parametrize("bad_id", ["UNKNOWN", "xauusd", "XAU", "BTCUSD", "", "   "])

@@ -65,6 +65,11 @@ def _build_eurusd_placeholder_evaluator() -> StrategyEvaluator:
     return _FailClosedPlaceholderEvaluator("EURUSD")  # type: ignore[return-value]
 
 
+def _build_nas100_placeholder_evaluator() -> StrategyEvaluator:
+    """Construct a fail-closed NAS100 placeholder evaluator (NO_ENTRY)."""
+    return _FailClosedPlaceholderEvaluator("NAS100")  # type: ignore[return-value]
+
+
 _XAUUSD_CONTEXT = InstrumentContext(
     instrument_id="XAUUSD",
     venue_id="exness_standard_mt5_local",
@@ -72,12 +77,27 @@ _XAUUSD_CONTEXT = InstrumentContext(
     display_name="Gold vs US Dollar",
     strategy_id="volatility_breakout_v1",
     contract_size=100.0,
-    tick_size=0.01,
-    tick_value=1.0,
+    tick_size=0.001,
+    tick_value=0.1,
     min_lot=0.01,
     lot_step=0.01,
     pip_size=0.1,
     config_hash="sha256:xauusd_v1_contract",
+)
+
+_NAS100_CONTEXT = InstrumentContext(
+    instrument_id="NAS100",
+    venue_id="exness_standard_mt5_local",
+    venue_symbol="USTECm",
+    display_name="US Tech 100 Index",
+    strategy_id="nas100_placeholder_fail_closed_v1",
+    contract_size=1.0,
+    tick_size=0.01,
+    tick_value=0.01,
+    min_lot=0.05,
+    lot_step=0.01,
+    pip_size=0.1,
+    config_hash="sha256:nas100_ustecm_placeholder",
 )
 
 _EURUSD_CONTEXT = InstrumentContext(
@@ -101,6 +121,14 @@ _DEFAULT_REGISTRY: dict[str, InstrumentRuntimeBinding] = {
         evaluator_factory=_build_xauusd_evaluator,
         runtime_ready=True,
         binding_note="PARITY: XAUUSD VolatilityBreakoutStrategy v1",
+    ),
+    "NAS100": InstrumentRuntimeBinding(
+        context=_NAS100_CONTEXT,
+        evaluator_factory=_build_nas100_placeholder_evaluator,
+        runtime_ready=False,
+        binding_note=(
+            "HYPOTHESIS_ONLY: fail-closed NAS100 placeholder; spec/prereq incomplete"
+        ),
     ),
     "EURUSD": InstrumentRuntimeBinding(
         context=_EURUSD_CONTEXT,
