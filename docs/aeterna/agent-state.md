@@ -1,5 +1,5 @@
 ---
-state_version: 161
+state_version: 162
 updated_utc: "2026-12-13"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-INSTRUMENT-MATURITY-01 CLOSED PASS_OFFLINE_REGISTRY_ONLY: XAUUSD registry tick_size/tick_value aligned to adapter (0.001/0.1, FACT); NAS100 fail-closed binding added (runtime_ready=false, placeholder evaluator); EURUSD remains fail-closed. Maturity matrix: .handoff/research/INSTRUMENT-MATURITY-MATRIX-2026-12-13.md. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Cheapest test: operator XAUUSD S1 requested-price captures on open market (3x 0.01 XAUUSDm), then lane bucket calibration. No walk-forward/EA/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-INSTRUMENT-PROFILE-01 CLOSED PASS_DOCS_ONLY: instruments/xauusd/strategy_profile.yaml added (volatility_breakout_v1 WIRED_IN_REGISTRY_STRATEGY_GATE_BLOCKED; day_trade_pullback_v1 SMOKE_ONLY_SPEC_BLOCKED). NAS100 profile synced (pullback_continuation smoke candidate recorded, baseline NONE). Registry/runtime behavior unchanged. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Cheapest test: operator XAUUSD S1 requested-price captures (3x 0.01 XAUUSDm) saat pasar buka. No runtime wiring/walk-forward/EA/canary/live/order."
 ---
 
 # AETERNA Agent State

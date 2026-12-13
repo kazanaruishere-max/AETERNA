@@ -82,16 +82,17 @@ research_backlog_hypotheses:
     status: HYPOTHESIS
     note: "Unimplemented HYPOTHESIS candidate (H4 regime aligned pullback); queued behind session/cost/data evidence."
   - id: nas100_session_pullback_continuation_v0
-    status: HYPOTHESIS_PENDING_WALKFORWARD          # TASK-NASDAQ-05: pre-registered only
+    status: SMOKE_ONLY_SPEC_BLOCKED                   # TASK-NASDAQ-06 smoke candidate exists; not wired
     evidence_label: HYPOTHESIS                        # mechanism unverified after costs
-    runtime_status: BLOCKED                           # no strategy code/runtime wiring/canary
+    runtime_status: BLOCKED                           # no runtime wiring/canary
     canary_blocked: true
     performance_claim: NONE
     execution_decision: NO_GO                         # demo/live NO_GO
     scope: INTERNAL_RESEARCH_ONLY
+    implementation_path: "instruments/nas100/strategies/pullback_continuation.py"
     hypothesis_brief: ".handoff/research/NASDAQ-05-HYPOTHESIS-BRIEF.md"
     walkforward_plan: ".handoff/research/NASDAQ-05-WALKFORWARD-PLAN.md"
-    note: "Pre-registered pullback-continuation hypothesis (H4 regime, H1 structure, M15 trigger). NOT implemented, NOT wired, NOT canary-eligible, NOT performance-claimed. Walk-forward BLOCKED on DST calendar pin, observed commission/slippage, and news fail-closed handling."
+    note: "Deterministic smoke candidate exists (research-only). NOT wired, NOT canary-eligible, NOT performance-claimed. Walk-forward BLOCKED on DST calendar pin, observed commission/slippage, and news fail-closed handling."
 
 claims:
   performance_claim: NONE
