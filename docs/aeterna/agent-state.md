@@ -1,5 +1,5 @@
 ---
-state_version: 162
+state_version: 164
 updated_utc: "2026-12-13"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-INSTRUMENT-PROFILE-01 CLOSED PASS_DOCS_ONLY: instruments/xauusd/strategy_profile.yaml added (volatility_breakout_v1 WIRED_IN_REGISTRY_STRATEGY_GATE_BLOCKED; day_trade_pullback_v1 SMOKE_ONLY_SPEC_BLOCKED). NAS100 profile synced (pullback_continuation smoke candidate recorded, baseline NONE). Registry/runtime behavior unchanged. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Cheapest test: operator XAUUSD S1 requested-price captures (3x 0.01 XAUUSDm) saat pasar buka. No runtime wiring/walk-forward/EA/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-STRATEGY-FALSIFY-01 CLOSED REJECT_R1_PROXY: R0 smoke PASS (2022-09-19, 3 opened, deterministik, no overnight). R1 sweep-reclaim REJECT (n=1624, gross mean -0.0289R median -1.0R; net-proxy mean -0.0827R median -1.0165R; Cost_R med 0.0392 p90 0.1149; menang gross pun negatif -> bukan masalah biaya saja). SPEC-MODUL13-PRECISION-BREAKEVEN ditulis (trigger 1.00R close-confirmed; BE_C proxy-only; BE_S cushion 0.25ATR). R4 paired HANYA di atas event R1 bila strata R1 dihidupkan ulang via definisi baru (event REJECT tidak boleh di-rescue tuning). Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Cheapest next: R2 squeeze falsifier (packet terpisah) ATAU operator S1 captures untuk pin biaya. Daily DD tetap 2.0% (operator). No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
