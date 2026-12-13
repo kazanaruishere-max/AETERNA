@@ -1,5 +1,5 @@
 ---
-state_version: 164
+state_version: 165
 updated_utc: "2026-12-13"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "211113c"
+authored_from_head: "11ed4fc"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
