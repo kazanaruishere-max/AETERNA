@@ -1,6 +1,6 @@
 ---
-state_version: 160
-updated_utc: "2026-12-12"
+state_version: 161
+updated_utc: "2026-12-13"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
 mode: "SIGNAL_ONLY"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "1f1b6c0"
+authored_from_head: "211113c"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "Phase P1 (Multi-Class Foundation). TASK-XAUUSD-DAY-SMOKE-01 CLOSED PASS_DAY_SMOKE_ONLY: deterministic day-trade smoke implemented (no walk-forward, no S1 claim). Next cheapest: operator S1 requested-price captures on open market, then lane bucket calibration. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, strategy_spec_gate, probability sizing. No calibrated score sizing, no invariant change, no runtime wiring, no walk-forward, no canary/live/order by agent."
+next_action: "P1 SIGNAL_ONLY. TASK-INSTRUMENT-MATURITY-01 CLOSED PASS_OFFLINE_REGISTRY_ONLY: XAUUSD registry tick_size/tick_value aligned to adapter (0.001/0.1, FACT); NAS100 fail-closed binding added (runtime_ready=false, placeholder evaluator); EURUSD remains fail-closed. Maturity matrix: .handoff/research/INSTRUMENT-MATURITY-MATRIX-2026-12-13.md. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Cheapest test: operator XAUUSD S1 requested-price captures on open market (3x 0.01 XAUUSDm), then lane bucket calibration. No walk-forward/EA/canary/live/order."
 ---
 
 # AETERNA Agent State
