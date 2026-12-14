@@ -1,0 +1,81 @@
+# BTCUSD Adapter Contract (Read-only MT5 probe 2026-12-14 — no runtime wiring)
+
+metadata:
+  instrument_id: BTCUSD
+  venue_id: exness_standard_mt5_local
+  venue_symbol: BTCUSDm
+  binding_status: OPERATOR_APPROVED_BY_EXISTING_MT5_SYMBOL   # FACT (symbol_info 2026-12-14)
+  runtime_status: BLOCKED
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  evidence_label: MIXED
+  source_task: TASK-CRYPTO-ADAPTER-01
+  date_utc: "2026-12-14"
+
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  required_symbol: BTCUSDm
+  rejected_symbols:
+    - BTCUSDTm                               # visible=false, currency_profit=TET in probe
+    - BTCJPYm                                # JPY quote / trade_mode=3 in probe
+    - ETHBTCm                                # ETH/BTC cross, not BTCUSD
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+  validation_rule: "Runtime must resolve only exact venue_symbol=BTCUSDm. No alias or cross-symbol substitution."
+
+contract_spec:
+  venue_symbol_expected: BTCUSDm             # FACT (MT5 read-only symbol_info 2026-12-14)
+  path: "Standard\\Crypto\\BTCUSDm"          # FACT
+  trade_mode: 4                              # FACT
+  contract_size: 1.0                         # FACT
+  tick_size: 0.01                            # FACT (point/trade_tick_size)
+  tick_value: 0.01                           # FACT USD per tick per lot
+  digits: 2                                  # FACT
+  min_lot: 0.01                              # FACT volume_min
+  lot_step: 0.01                             # FACT volume_step
+  max_lot: 200.0                             # FACT volume_max
+  currency_base: BTC                         # FACT
+  currency_profit: USD                       # FACT
+  currency_margin: BTC                       # FACT
+
+session_rollover:
+  timezone: UTC
+  session_status: UNKNOWN                    # 672 M15 bars / 7d indicates continuous trading; exact break/funding policy not pinned
+  observed_continuous_bars_per_week: 672     # FACT probe: 7d * 96 M15 bars
+  daily_break_policy: UNKNOWN               # BLOCKED until measured/pinned
+  rollover_force_close_minutes: 15           # FACT project invariant
+  funding_policy: UNKNOWN                    # BLOCKED until measured/pinned
+  fail_closed_when_session_unverified: true
+
+cost_model_ref:
+  spread_float: true                         # FACT (broker symbol spread field; snapshot only)
+  spread_snapshot_points: 640                # FACT snapshot 2026-12-14; not distribution
+  commission_usd_per_lot: UNKNOWN            # BLOCKED
+  slippage_points: UNKNOWN                   # BLOCKED
+  funding_rate: UNKNOWN                      # BLOCKED
+  fill_cost_capture_status: NEEDS_OPERATOR_APPROVAL
+
+data_evidence:
+  tick_count_1h: 6497                        # FACT copy_ticks_range probe 2026-12-14
+  m15_bars_7d: 672                           # FACT copy_rates_range probe 2026-12-14
+  probe_report_path: .handoff/research/BTC-PROBE-2026-12-14.md
+
+risk_profile_ref:
+  risk_cap_pct: 0.005
+  risk_per_trade_pct_max: 0.5
+  max_daily_loss_pct: 2.0
+  max_drawdown_pct: 10.0
+  max_drawdown_killswitch_pct: 10.0
+  max_positions: 1
+  max_concurrent_positions: 1
+  max_trades_per_day: 5
+  min_rr: 2.0
+
+notes:
+  - "FACT: evidence-only artifact; no runtime wiring, strategy, canary, live order."
+  - "UNKNOWN: official session/break/funding policy; fail-closed when session unverified."
+  - "UNKNOWN: commission/slippage/funding distributions; S1 capture required before any costed falsifier."
+  - "Exact symbol BTCUSDm only; BTCUSDTm/BTCJPYm/cross symbols rejected without operator instruction."

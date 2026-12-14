@@ -168,6 +168,36 @@ def test_eurusd_placeholder_stays_fail_closed() -> None:
     assert binding.evaluator_factory().evaluate_signals([], []) == []
 
 
+def test_btcusd_registered_fail_closed(tmp_path: Path) -> None:
+    """BTCUSD is registered as explicit BTCUSDm placeholder but never runtime-ready."""
+    binding = resolve_instrument_binding("BTCUSD")
+    ctx = binding.context
+    assert ctx.instrument_id == "BTCUSD"
+    assert ctx.venue_symbol == "BTCUSDm"
+    assert ctx.contract_size == 1.0
+    assert ctx.tick_size == 0.01
+    assert ctx.tick_value == 0.01
+    assert ctx.min_lot == 0.01
+    assert ctx.lot_step == 0.01
+    assert ctx.pip_size == 0.01
+    assert binding.runtime_ready is False
+    evaluator = binding.evaluator_factory()
+    assert evaluator.evaluate_signals([], []) == []
+
+    bundle = build_runtime_bundle(
+        exness_client=_make_mock_exness(ctx.venue_symbol),
+        control_bot=MagicMock(),
+        admin_chat_id=123456,
+        db_path=str(tmp_path / "btcusd.db"),
+        strategy_evaluator=evaluator,
+        kronos_engine=_make_mock_kronos(),  # type: ignore[arg-type]
+        instrument=ctx,
+    )
+    assert bundle.instrument == ctx
+    assert bundle.execution_enabled is False
+    assert bundle.runtime.symbol == "BTCUSDm"
+
+
 def test_only_xauusd_runtime_ready() -> None:
     """Only XAUUSD may be runtime-ready in current registry."""
     import engine.runtime.instrument_registry as reg
@@ -177,7 +207,7 @@ def test_only_xauusd_runtime_ready() -> None:
     assert ready == ["XAUUSD"]
 
 
-@pytest.mark.parametrize("bad_id", ["UNKNOWN", "xauusd", "XAU", "BTCUSD", "", "   "])
+@pytest.mark.parametrize("bad_id", ["UNKNOWN", "xauusd", "XAU", "BTC", "", "   "])
 def test_unknown_or_empty_instrument_fails_closed(bad_id: str) -> None:
     """Registry fails closed on unknown, alias, or blank instrument_id."""
     with pytest.raises(ValueError, match="NO_ENTRY"):

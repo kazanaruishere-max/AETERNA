@@ -1,6 +1,6 @@
 ---
-state_version: 179
-updated_utc: "2026-12-13"
+state_version: 182
+updated_utc: "2026-12-14"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
 mode: "SIGNAL_ONLY"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "b5b67ea"
+authored_from_head: "61c54df"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-STRATEGY-FALSIFY-05 CLOSED REJECT_ORB_PROXY: NY-Session ORB had n=993 (frequency gate PASS), but gross mean +0.0088R median -0.1272R; net mean -0.0123R median -0.1447R; Cost_R med 0.0178 p90 0.0389 feasible. No edge after cost; REJECT by pre-registered expectancy. R1/R2/#10/OverlapFade/ORB all REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ONE new-mechanism hypothesis with DIFFERENT payer and n>=100 by construction; do not reuse breakout/fade/sweep/pullback shapes without new evidence. No EA/walk-forward/canary/live/order by agent."
+next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-ADAPTER-01 CLOSED PASS_FAIL_CLOSED: BTCUSDm adapter + registry binding added (runtime_ready=false, placeholder evaluator []); exact tick/contract from MT5 probe. XAUUSD edge shapes R1/R2/#10/OverlapFade/ORB REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: BTC character profile (24/7 vol/cost atlas) then payer frequency gate; ETHUSD only if BTC passes. No EA/walk-forward/canary/live/order/funded purchase by agent."
 ---
 
 # AETERNA Agent State
