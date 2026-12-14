@@ -260,6 +260,32 @@ def validate_capture(data: dict[str, Any]) -> ValidationResult:
     )
 
 
+def _invalid_result(errors: list[str]) -> ValidationResult:
+    manifest: dict[str, Any] = {
+        "ok": False,
+        "symbol": "",
+        "trade_mode": "",
+        "approval_ref": "",
+        "captured_utc": "",
+        "deal_count": 0,
+        "entries_seen": [],
+        "total_spread_usd": "0",
+        "total_adverse_slippage_usd": "0",
+        "total_cost_usd": "0",
+        "risk_usd": None,
+        "cost_r": None,
+        "cost_r_illustrative_only": True,
+        "deals": [],
+        "errors": sorted(set(errors)),
+        "manifest_sha256": "",
+    }
+    payload = json.dumps(
+        {k: v for k, v in manifest.items() if k != "manifest_sha256"}, sort_keys=True
+    )
+    manifest["manifest_sha256"] = sha256(payload.encode("utf-8")).hexdigest()
+    return ValidationResult(ok=False, errors=sorted(set(errors)), manifest=manifest)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate redacted S1 capture JSON.")
     parser.add_argument("capture_json", type=Path, help="Path to redacted capture JSON")
@@ -267,7 +293,11 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, default=None, help="Optional manifest JSON output path"
     )
     args = parser.parse_args(argv)
-    result = validate_capture(_load_json(args.capture_json))
+    try:
+        result = validate_capture(_load_json(args.capture_json))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        msg = str(exc).replace("\n", " ").strip()[:240]
+        result = _invalid_result([f"invalid_capture_json:{msg}"])
     text = json.dumps(result.manifest, indent=2, sort_keys=True)
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
