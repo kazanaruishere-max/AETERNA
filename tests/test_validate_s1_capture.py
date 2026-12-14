@@ -1,11 +1,20 @@
+# pyright: reportMissingTypeStubs=false
+# pyright: reportUnknownMemberType=false
+# pyright: reportUnknownArgumentType=false
+# pyright: reportUnknownVariableType=false
+# pyright: reportUnknownParameterType=false
+# pyright: reportOperatorIssue=false
+# pyright: reportIndexIssue=false
+# pyright: reportMissingTypeArgument=false
 """Tests for offline S1 capture validator (fixture-only, no MT5 data)."""
 
 from __future__ import annotations
 
 import copy
 from decimal import Decimal
+from pathlib import Path
 
-from scripts.validate_s1_capture import validate_capture
+from scripts.validate_s1_capture import main, validate_capture
 
 
 def _good() -> dict:
@@ -90,3 +99,12 @@ def test_missing_stop_is_illustrative_only() -> None:
     assert result.ok is True
     assert result.manifest["cost_r"] is None
     assert result.manifest["cost_r_illustrative_only"] is True
+
+
+def test_empty_or_invalid_json_fails_closed_without_traceback(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text("", encoding="utf-8")
+    assert main([str(bad)]) == 2
+    bad2 = tmp_path / "bad2.json"
+    bad2.write_text("[1,2,3]", encoding="utf-8")
+    assert main([str(bad2)]) == 2
