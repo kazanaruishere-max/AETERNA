@@ -70,6 +70,11 @@ def _build_nas100_placeholder_evaluator() -> StrategyEvaluator:
     return _FailClosedPlaceholderEvaluator("NAS100")  # type: ignore[return-value]
 
 
+def _build_btcusd_placeholder_evaluator() -> StrategyEvaluator:
+    """Construct a fail-closed BTCUSD placeholder evaluator (NO_ENTRY)."""
+    return _FailClosedPlaceholderEvaluator("BTCUSD")  # type: ignore[return-value]
+
+
 _XAUUSD_CONTEXT = InstrumentContext(
     instrument_id="XAUUSD",
     venue_id="exness_standard_mt5_local",
@@ -98,6 +103,21 @@ _NAS100_CONTEXT = InstrumentContext(
     lot_step=0.01,
     pip_size=0.1,
     config_hash="sha256:nas100_ustecm_placeholder",
+)
+
+_BTCUSD_CONTEXT = InstrumentContext(
+    instrument_id="BTCUSD",
+    venue_id="exness_standard_mt5_local",
+    venue_symbol="BTCUSDm",
+    display_name="Bitcoin vs US Dollar",
+    strategy_id="btcusd_placeholder_fail_closed_v1",
+    contract_size=1.0,
+    tick_size=0.01,
+    tick_value=0.01,
+    min_lot=0.01,
+    lot_step=0.01,
+    pip_size=0.01,
+    config_hash="sha256:btcusd_btcusdm_placeholder",
 )
 
 _EURUSD_CONTEXT = InstrumentContext(
@@ -136,6 +156,14 @@ _DEFAULT_REGISTRY: dict[str, InstrumentRuntimeBinding] = {
         runtime_ready=False,
         binding_note=(
             "HYPOTHESIS_ONLY: fail-closed EURUSD placeholder; field evidence pending"
+        ),
+    ),
+    "BTCUSD": InstrumentRuntimeBinding(
+        context=_BTCUSD_CONTEXT,
+        evaluator_factory=_build_btcusd_placeholder_evaluator,
+        runtime_ready=False,
+        binding_note=(
+            "HYPOTHESIS_ONLY: fail-closed BTCUSDm placeholder; character/S1 pending"
         ),
     ),
 }
