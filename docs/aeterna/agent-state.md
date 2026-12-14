@@ -1,5 +1,5 @@
 ---
-state_version: 182
+state_version: 184
 updated_utc: "2026-12-14"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-ADAPTER-01 CLOSED PASS_FAIL_CLOSED: BTCUSDm adapter + registry binding added (runtime_ready=false, placeholder evaluator []); exact tick/contract from MT5 probe. XAUUSD edge shapes R1/R2/#10/OverlapFade/ORB REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: BTC character profile (24/7 vol/cost atlas) then payer frequency gate; ETHUSD only if BTC passes. No EA/walk-forward/canary/live/order/funded purchase by agent."
+next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-CHARACTER-01 CLOSED PASS_DESCRIPTIVE_ONLY: BTCUSDm profile from 38387 M15 bars (2025-11-09..2026-12-14); vol peaks 14:00 (314) > 15:00 (300) > 16:00 (258) UTC median range, exported spread med 1400pts p90 1800, post-mark drift small (07:00 120m med +0.066ATR 2/2yrs; 13:00 120m med +0.181ATR mean -0.068). XAUUSD shapes REJECT final; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: BTC payer frequency gate (n>=100) before any module; ETHUSD only if BTC passes. No EA/walk-forward/canary/live/order/funded purchase by agent."
 ---
 
 # AETERNA Agent State
