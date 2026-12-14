@@ -1,5 +1,5 @@
 ---
-state_version: 175
+state_version: 177
 updated_utc: "2026-12-13"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-S1-INTAKE-02 CLOSED PASS_VALIDATOR_ONLY: validator empty/invalid JSON now fail-closed exit 2 (no traceback). XAUUSD S1 redacted payload built from read-only MT5 history 2026-12-14 (6 deals @0.01, requested reconstructed from nearest tick with server UTC+7 offset proven); validator ok:true, total_cost_usd=1.453, total_adverse_slippage_usd=0.253, cost_r=null illustrative-only (no intended stop). R1/R2/#10 REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ONE new-mechanism hypothesis from measured XAUUSD character + pinned S1 costs. No EA/walk-forward/canary/live/order by agent."
+next_action: "P1 SIGNAL_ONLY. TASK-STRATEGY-FALSIFY-04 CLOSED RUN_EVIDENCE_REJECT: Overlap Expansion Fade new mechanism REJECT by pre-registered n criterion (generated/opened=3 SHORT-only over 100036 bars; gross mean +0.764R median +1.293R, net-proxy mean +0.735R median +1.267R, Cost_R med 0.0290 p90 0.0333 feasible, but n=3 << 100 so no evidence claim; do NOT loosen expansion/window to manufacture n). R1/R2/#10 REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ONE new-mechanism hypothesis from measured XAUUSD character + pinned S1 costs (must be frequent enough for n>=100 by construction). No EA/walk-forward/canary/live/order by agent."
 ---
 
 # AETERNA Agent State
