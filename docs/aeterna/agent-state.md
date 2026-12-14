@@ -1,5 +1,5 @@
 ---
-state_version: 177
+state_version: 179
 updated_utc: "2026-12-13"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-STRATEGY-FALSIFY-04 CLOSED RUN_EVIDENCE_REJECT: Overlap Expansion Fade new mechanism REJECT by pre-registered n criterion (generated/opened=3 SHORT-only over 100036 bars; gross mean +0.764R median +1.293R, net-proxy mean +0.735R median +1.267R, Cost_R med 0.0290 p90 0.0333 feasible, but n=3 << 100 so no evidence claim; do NOT loosen expansion/window to manufacture n). R1/R2/#10 REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ONE new-mechanism hypothesis from measured XAUUSD character + pinned S1 costs (must be frequent enough for n>=100 by construction). No EA/walk-forward/canary/live/order by agent."
+next_action: "P1 SIGNAL_ONLY. TASK-STRATEGY-FALSIFY-05 CLOSED REJECT_ORB_PROXY: NY-Session ORB had n=993 (frequency gate PASS), but gross mean +0.0088R median -0.1272R; net mean -0.0123R median -0.1447R; Cost_R med 0.0178 p90 0.0389 feasible. No edge after cost; REJECT by pre-registered expectancy. R1/R2/#10/OverlapFade/ORB all REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ONE new-mechanism hypothesis with DIFFERENT payer and n>=100 by construction; do not reuse breakout/fade/sweep/pullback shapes without new evidence. No EA/walk-forward/canary/live/order by agent."
 ---
 
 # AETERNA Agent State
