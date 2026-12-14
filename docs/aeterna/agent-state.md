@@ -1,5 +1,5 @@
 ---
-state_version: 186
+state_version: 187
 updated_utc: "2026-12-14"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-HISTORY-01 CLOSED PASS_FREQUENCY_ONLY_NOT_TRADABLE: extended BTCUSDm M15 to 100032 bars; identical payer probe n=178 (freq PASS), drift 120m med +1.194ATR mean +1.437ATR, RR med 2.0 mean +0.861R, but definition uses next-3-bar failure filter (lookahead) => NOT tradable, no module. Next: new packet with entry AFTER confirmed failure (post 3 bars), same SL/TP, costed falsifier, then decide. ETHUSD still held. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-PAYER-02 CLOSED RUN_EVIDENCE_REJECT: tradable post-confirmation BTC failed-continuation generated only 2 candidates and opened 0 after spread gate (n=0 <100); probe positive drift was lookahead. XAUUSD shapes + BTC payer shapes all REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: stop BTC entry-shape search on current data OR collect tick/S1 BTC evidence for a genuinely different payer; ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
