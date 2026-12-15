@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-MT5-TIMEBASE-01 CLOSED PASS_TIMEBASE_PROBE: MT5 output epochs are UTC; copy_* input naive datetimes are broker server UTC+2 on this terminal (not UTC+7). Prior hour/session analyses on old exports remain provisional until re-export verification. All XAUUSD/BTC shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: re-export/verify 1-month XAUUSDm M15 with +2 input offset OR collect M1 read-only; ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-MT5-TIMEBASE-01 CLOSED PASS_TIMEBASE_PROBE: MT5 output epochs are UTC; copy_* input naive datetimes are broker server UTC+7 on this terminal (corrected from +2 misread). Prior hour/session analyses on old exports remain provisional until re-export verification. All XAUUSD/BTC shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: re-export/verify 1-month XAUUSDm M15 with +7 input offset OR collect M1 read-only; ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
