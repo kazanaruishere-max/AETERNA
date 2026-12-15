@@ -1,5 +1,5 @@
 ---
-state_version: 198
+state_version: 199
 updated_utc: "2026-12-15"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "84c4ad4"
+authored_from_head: "f39a065"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-PAYER-CVD-01 CLOSED RUN_EVIDENCE_REJECT: BTC CVD dislocation tradable falsifier generated 117 but opened only 35 (5/day cap x7), gross mean +0.463R median +0.315R, net mean -3.061R median -2.941R, cost median 2.652R p90 7.130R; n<100 and cost gate fail. No tuning; no module. All XAUUSD/BTCUSDm/BTCUSDT shapes REJECT final; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: genuinely different payer with n>=100 by construction and venue-specific cost/S1 pinned before module; ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-BTC-EMPIRICAL-01 CLOSED DESCRIPTIVE_ONLY: DB has only binance_aggtrades_m1 (10080 rows, 2025-01-01..07) + 7 manifests; klines/bookTicker/OI/funding/liquidations MISSING. Fee-only floor: M1 1.479R/M5 0.543R/M15 0.280R FAIL, H1 0.129R PASS median; US lag1 +0.206 and expanding-ATR +0.167 vs Asia/EU negative; event MFE/MAE two-sided. All prior shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next cheapest: 60-90 day Binance Vision backfill + identical rerun before any tradable H1 falsifier; ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
