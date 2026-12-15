@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-MECHANISM-CENSUS-01 CLOSED NO_CANDIDATE_PASSES: scheduled forced-flow timestamps on existing bar data do not reach directional-tail 36.4% (BTC funding pooled n269 dirTail 5.6%; US cash open unsigned 31.1% but dirTail 11.1%; XAU fix/settlement n<100). Next data step = fundingRate/openInterestHist via aeterna-research license/availability brief before any payer falsifier. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-FUNDING-CENSUS-01 CLOSED: fundingRate+OI pulled from Vision with checksum verification; conditional census shows no candidate passes 36.4% directional tail (ALL_FUNDING n269 dirTail T+2h 5.6%/T+4h 10.4%/T+8h 17.2%, T+8h unsigned 39.2% is vol not direction; EXTREME_P90 n51 and P90+OI-rise n11 both REJECT_DESIGN_PREFLIGHT n<100 and untestable on Q1 alone). Next step if continuing: extend funding/OI window beyond Q1 to reach n>=100 on p90 before any falsifier. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
