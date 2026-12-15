@@ -1,5 +1,5 @@
 ---
-state_version: 190
+state_version: 191
 updated_utc: "2026-12-14"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "26a1d00"
+authored_from_head: "1ae85ab"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-XAU-REEXPORT-VERIFY-01 CLOSED MATCH_ON_OVERLAP_EXACT: re-export 2026-11-14..12-14 with +7 server input matches old parquet on all 1734 overlapping bars (max diff 0.0; new has +92 bars after old end). Old timestamp_utc labels verified for this overlap window; older months still need spot verification before session-sensitive reuse. All XAUUSD/BTC shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: collect M1 read-only probe OR a genuinely different payer; ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-XAU-M1-PROBE-01 CLOSED PASS_M1_AVAILABILITY_BUT_SHALLOW: XAUUSDm M1 real series starts 2026-09-03 (100000 deduped rows, spread+real_volume fields present); pre-2026 months are 1-bar artifacts, ignore. All XAUUSD/BTC shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: M1-based minute spread term-structure/gap audit on the shallow window only, OR genuinely different payer; ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
