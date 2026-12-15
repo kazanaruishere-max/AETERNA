@@ -1,5 +1,6 @@
 ---
-state_version: 199
+state_version: 200
+state_version_policy: "FROZEN_NO_INCREMENT"
 updated_utc: "2026-12-15"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,10 +11,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "f39a065"
 base_ref: "main"
-base_commit: "690bab9"
-main_head: "0a8a103"
 allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
@@ -34,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-BTC-EMPIRICAL-01 CLOSED DESCRIPTIVE_ONLY: DB has only binance_aggtrades_m1 (10080 rows, 2025-01-01..07) + 7 manifests; klines/bookTicker/OI/funding/liquidations MISSING. Fee-only floor: M1 1.479R/M5 0.543R/M15 0.280R FAIL, H1 0.129R PASS median; US lag1 +0.206 and expanding-ATR +0.167 vs Asia/EU negative; event MFE/MAE two-sided. All prior shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next cheapest: 60-90 day Binance Vision backfill + identical rerun before any tradable H1 falsifier; ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-BACKFILL-01 DONE: DB 129600 M1 rows 2025-01-01..03-31, 0 missing/dup/gap, sha256 d6462547...; Mar rows=56907638 IMPORTED. Identical rerun 90d: fee floor H1 0.093 PASS unique, M15 0.206 FAIL; US lag1 +0.206 (7d) -> +0.032 (90d), expanding-ATR +0.042 — session hypothesis weakened, do not promote. Report: .handoff/research/BTC-BACKFILL-90D-2026-12-15.md. Operator decides: (1) new H1 tradable falsifier packet (preflight PASS), or (2) stop BTC entry search. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
@@ -54,7 +52,7 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 2. Jika `active_task` tidak null, baca `task_packet`.
 3. Baca `docs/aeterna/invariant-cheatsheet.md`.
 4. Jangan baca seluruh repo; gunakan read map di atas.
-5. Cek `git merge-base --is-ancestor <base_commit> HEAD`; jika gagal, laporkan `BLOCKED`.
+5. Baca `base_commit` dari `task_packet` (satu-satunya sumber kebenaran), lalu cek `git merge-base --is-ancestor <base_commit> HEAD`; jika gagal, laporkan `BLOCKED`.
 6. Sentuh hanya `allowed_paths`; jalankan command task packet; output envelope; stop setelah PR.
 
 ## 4. Guardrails
@@ -68,7 +66,8 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 ## 5. Stop conditions
 - `active_task` null: jangan menulis kode.
 - `allowed_paths` kosong: hanya audit read-only, jangan edit.
-- `base_commit` bukan ancestor dari HEAD: laporkan `BLOCKED`.
+- `base_commit` di task packet bukan ancestor dari HEAD: laporkan `BLOCKED`.
+- `state_version` dinaikkan tanpa perubahan perilaku terverifikasi: tolak; policy `FROZEN_NO_INCREMENT`.
 - File di luar `allowed_paths`: stop.
 - Gate yang dibutuhkan task belum PASSED: laporkan `BLOCKED`.
 - Konteks bertentangan atau klaim tidak bisa diverifikasi: laporkan `NEEDS_DECISION`.
