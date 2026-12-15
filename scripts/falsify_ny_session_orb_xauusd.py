@@ -31,6 +31,7 @@ from instruments.xauusd.strategies.ny_session_orb_v1 import (
     generate_orb_candidates,
     prepare_m15,
 )
+from scripts.falsifier_gate import evaluate_falsifier_gate
 
 POINT = 0.001
 LAST_BAR_START_MIN = 19 * 60 + 30
@@ -120,6 +121,7 @@ def run_orb(a: dict[str, object]) -> dict[str, object]:
         "infeasible": 0, "quota_skipped": 0,
     }
     events: list[EventResult] = []
+    years: list[int] = []
     open_until = -1
     by_day: dict[str, int] = {}
     n = int(a["n"])  # type: ignore[arg-type]
@@ -176,6 +178,7 @@ def run_orb(a: dict[str, object]) -> dict[str, object]:
                     break
         open_until = ex_i
         events.append(res)
+        years.append(int(d[:4]))
     gross_arr = np.array([e.gross_r for e in events], dtype=float)
     cost_arr = np.array([e.cost_r for e in events], dtype=float)
     net_arr = gross_arr - cost_arr
@@ -202,9 +205,12 @@ def run_orb(a: dict[str, object]) -> dict[str, object]:
         })
     gen = int(out["generated"])  # type: ignore[arg-type]
     out["infeasible_ratio"] = float(int(out["infeasible"]) / gen) if gen else 0.0  # type: ignore[arg-type]
+    gate = evaluate_falsifier_gate(net_arr, years)
+    out["annual_pos_frac"] = gate["annual_pos_frac"]
+    out["uplift_ci95_low"] = gate["uplift_ci95_low"]
     if int(out["n_opened"]) < 100:  # type: ignore[arg-type]
         out["verdict"] = "RUN_EVIDENCE_REJECT_n_lt_100"
-    elif float(out["net_mean_r"]) <= 0 or float(out["net_median_r"]) <= 0:  # type: ignore[arg-type]
+    elif gate["verdict"] != "SMOKE_PASS_PROXY_ONLY":
         out["verdict"] = "REJECT"
     elif float(out["cost_r_median"]) >= 0.10 or float(out["cost_r_p90"]) >= 0.25:  # type: ignore[arg-type]
         out["verdict"] = "REJECT_FEASIBILITY"

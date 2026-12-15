@@ -191,7 +191,9 @@ def validate_capture(data: dict[str, Any]) -> ValidationResult:
             or expected_vol <= 0
         ):
             continue
-        spread_usd = spread_pts * tick_v * vol
+        # Spread is paid once per round-trip (0.5x per IN/OUT half-turn, 1.0x for INOUT)
+        spread_weight = Decimal("1.0") if entry == "INOUT" else Decimal("0.5")
+        spread_usd = spread_pts * tick_v * vol * spread_weight
         slip_usd = slip_pts * tick_v * vol
         adverse_slip_usd = slip_usd if slip_usd > 0 else Decimal(0)
         row_cost = (

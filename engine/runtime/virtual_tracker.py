@@ -132,13 +132,17 @@ class VirtualSignalTracker:
     def _net_r(
         signal: SignalObservationRecord, tick: Any, risk_distance: float
     ) -> float:
-        """Conservative net R: adverse quote minus the live bid/ask spread."""
+        """Net R from live bid/ask without double-counting spread on SELL.
+
+        entry_px is anchored at Bid close:
+        - BUY fills at Ask (entry_px + spread) and closes at Bid -> deduct 1x spread.
+        - SELL fills at Bid (entry_px) and closes at Ask -> Ask already embeds 1x spread.
+        """
         bid, ask = float(tick.bid), float(tick.ask)
+        spread = max(0.0, ask - bid)
         if signal.order_type == "BUY":
-            gross_r = (bid - signal.entry_px) / risk_distance
-        else:
-            gross_r = (signal.entry_px - ask) / risk_distance
-        return gross_r - max(0.0, ask - bid) / risk_distance
+            return ((bid - signal.entry_px) - spread) / risk_distance
+        return (signal.entry_px - ask) / risk_distance
 
     def _resolve_exit(
         self,

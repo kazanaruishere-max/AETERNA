@@ -66,12 +66,12 @@ def test_good_fixture_passes_and_cost_r_matches_formula() -> None:
     result = validate_capture(_good())
     assert result.ok is True
     assert result.errors == []
-    # spread: 200 pts * 0.1 * 0.01 = 0.20/deal; slippage: 20 pts * 0.1 * 0.01 = 0.02/deal
+    # spread: 200 pts * 0.1 * 0.01 = 0.20/RT (0.10/half-turn); slippage: 20 pts * 0.1 * 0.01 = 0.02/deal
     cost = Decimal(result.manifest["total_cost_usd"])
     risk = Decimal(result.manifest["risk_usd"])
-    assert cost == Decimal("0.44")
+    assert cost == Decimal("0.24")
     assert risk == Decimal("3.0")
-    assert Decimal(result.manifest["cost_r"]) == Decimal("0.44") / Decimal("3.0")
+    assert Decimal(result.manifest["cost_r"]) == Decimal("0.24") / Decimal("3.0")
 
 
 def test_missing_requested_price_fails_closed() -> None:

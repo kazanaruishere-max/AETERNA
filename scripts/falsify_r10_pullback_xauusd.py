@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 
 from instruments.xauusd.strategies.day_trade_pullback_v1 import evaluate_day
+from scripts.falsifier_gate import evaluate_falsifier_gate
 
 POINT = 0.001
 M15_PATH = Path("data/historical/xauusdm_m15.parquet")
@@ -72,6 +73,7 @@ def run_falsifier(m15: pd.DataFrame, h4: pd.DataFrame, max_days: int | None = No
     dates = sorted(m["_ts"].dt.date.astype(str).unique())
     gross_list: list[float] = []
     cost_list: list[float] = []
+    years: list[int] = []
     reasons: dict[str, int] = {}
     warmup = pd.Timedelta(days=60)
     for n_day, d in enumerate(dates):
@@ -96,6 +98,7 @@ def run_falsifier(m15: pd.DataFrame, h4: pd.DataFrame, max_days: int | None = No
             sp = spread_by_ts.get(str(pd.Timestamp(s.trigger_time_utc)), 200.0)
             cost = float(sp) * POINT / risk
             gross_list.append(float(gross)); cost_list.append(float(cost))
+            years.append(int(d[:4]))
             reasons[s.exit_reason] = reasons.get(s.exit_reason, 0) + 1
     gross_arr = np.array(gross_list, dtype=float)
     cost_arr = np.array(cost_list, dtype=float)
@@ -113,9 +116,12 @@ def run_falsifier(m15: pd.DataFrame, h4: pd.DataFrame, max_days: int | None = No
     else:
         out["gross_mean_r"] = out["gross_median_r"] = out["net_mean_r"] = out["net_median_r"] = 0.0
         out["cost_r_median"] = out["cost_r_p90"] = out["win_rate_net"] = 0.0
+    gate = evaluate_falsifier_gate(net_arr, years)
+    out["annual_pos_frac"] = gate["annual_pos_frac"]
+    out["uplift_ci95_low"] = gate["uplift_ci95_low"]
     if n < 100:
         out["verdict"] = "RUN_EVIDENCE_REJECT_n_lt_100"
-    elif float(out["net_mean_r"]) <= 0 or float(out["net_median_r"]) <= 0:  # type: ignore[arg-type]
+    elif gate["verdict"] != "SMOKE_PASS_PROXY_ONLY":
         out["verdict"] = "REJECT"
     elif float(out["cost_r_median"]) >= 0.10 or float(out["cost_r_p90"]) >= 0.25:  # type: ignore[arg-type]
         out["verdict"] = "REJECT_FEASIBILITY"
