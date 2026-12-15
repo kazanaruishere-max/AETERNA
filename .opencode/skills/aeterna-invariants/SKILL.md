@@ -51,6 +51,11 @@ Mencegah deviasi numerik, klaim tanpa bukti, dan pelanggaran batas keselamatan s
 | Time invalidation | `8 bar M15` | `2 jam` | Tutup paksa. |
 | Rollover force close | `15 menit` sebelum daily break | - | Summer 20:44 UTC / winter 21:44 UTC. |
 
+### 4a. Fail-Closed Split — modal vs pengukuran
+
+- `FAIL_CLOSED` (modal, order, sizing, state machine, publikasi): berlaku penuh, tidak dinegosiasi. Tier A tidak berubah oleh protokol falsifier apa pun.
+- `FAIL_OPEN_FOR_MEASUREMENT` (Tier B deskriptif: fee-floor, event diagnostics, rerun identik offline): gagal satu definisi hanya memblokir klaim tradable-nya, tidak memblokir pengukuran lain. Vonis yang sah adalah `REJECT_DESIGN` (bukan tentang pasar) kecuali pre-flight PASS dan n tercapai — lihat `aeterna-task-protocol §4a-4b`.
+
 ## 5. State Machine Constants
 
 | Item | Nilai | Makna |

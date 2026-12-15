@@ -6,7 +6,11 @@ temperature: 0.1
 color: "#FF9500"
 permission:
   edit: deny
-  bash: deny
+  bash:
+    "*": deny
+    "uv run python*": allow
+    "rg *": allow
+    "git status*": allow
   skill:
     "*": deny
     "aeterna-invariants": allow
