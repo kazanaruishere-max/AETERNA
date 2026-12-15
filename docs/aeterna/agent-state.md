@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-BACKFILL-01 DONE: DB 129600 M1 rows 2025-01-01..03-31, 0 missing/dup/gap, sha256 d6462547...; Mar rows=56907638 IMPORTED. Identical rerun 90d: fee floor H1 0.093 PASS unique, M15 0.206 FAIL; US lag1 +0.206 (7d) -> +0.032 (90d), expanding-ATR +0.042 — session hypothesis weakened, do not promote. Report: .handoff/research/BTC-BACKFILL-90D-2026-12-15.md. Operator decides: (1) new H1 tradable falsifier packet (preflight PASS), or (2) stop BTC entry search. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-BTC-H1-FALSIFY-01 CLOSED RUN_EVIDENCE_REJECT_n_lt_100: H1 compression-release quantile-only tradable falsifier generated 57/opened 42; gross mean -0.0745R median -0.0849R; net mean -0.1403R median -0.1531R; cost fee-only median 0.0637R p90 0.0965R feasible but TP=0; control net median -0.1229R. No tuning, no module. BTC entries so far: CVD dislocation REJECT n35, H1 compression-release REJECT n42; stop BTC entry search OR request L2/funding/OI/liquidation data before any new forced-flow payer. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
