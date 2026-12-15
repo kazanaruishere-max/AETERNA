@@ -1,5 +1,5 @@
 ---
-state_version: 195
+state_version: 197
 updated_utc: "2026-12-15"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-VISION-02 CLOSED PASS_DATA_AUDIT_SEVEN_DAYS: Binance Vision BTCUSDT aggTrades 2025-01-01..07 all checksum OK, 7955150 rows, agg IDs monotonic every day, 7d CVD -7494.611 BTC; parser stable, no edge claim. All prior XAUUSD/BTCUSDm shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ADR + market_data downloader/parser/WAL packet (offline only), then ONE pre-registered forced-flow payer falsifier; ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-MARKETDATA-01 CLOSED PASS_IMPORT_ONLY: ADR-036 accepted (offline collectors, separate market_data.db, WAL, no engine SDK/network); 7 raw Binance aggTrades files imported to data/market_data.db -> 10080 M1 bars, row_sum 7955150, 7 manifests, idempotent, no edge claim. All prior XAUUSD/BTCUSDm shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: ONE pre-registered forced-flow payer falsifier on market_data.db with cost model, then ETHUSD only if BTC passes. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
