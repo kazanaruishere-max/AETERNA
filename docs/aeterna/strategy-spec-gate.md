@@ -62,7 +62,7 @@ Field kosong, `TBD`, atau hanya nama strategi = `BLOCKED`.
 2. Edge payer dinyatakan tanpa jargon retail kosong.
 3. Setup dan trigger terpisah (filter ≠ entry engine).
 4. Invalidation ada sebelum SL.
-5. Exit geometry patuh 5 lapis + rollover 15 menit.
+5. Exit geometry patuh 5 lapis + rollover 15 menit (Tier A live default: `1.0R/8-bar M15`; Tier B research boleh menguji horizon `H1/H4` serta `L3 >= 1.5R` atau `disabled`).
 6. Risiko patuh invariant (0.5% / 2.0% / 10.0% / 1 / 5 / RR 2.0), zero LLM produksi.
 7. Ada data window dan sumber data.
 8. Ada falsifier termurah dengan ambang gagal numerik.

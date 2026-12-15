@@ -8,7 +8,12 @@ permission:
   edit:
     "*": deny
     ".handoff/research/*": allow
-  bash: deny
+  bash:
+    "*": deny
+    "uv run python*": allow
+    "rg *": allow
+    "git status*": allow
+    "git log*": allow
   webfetch: allow
   task:
     "*": deny
@@ -83,8 +88,8 @@ Verdict adalah hal terpisah dan hanya muncul di akhir brief: `ADOPT` | `TEST_FIR
 
 ## PROCEDURE
 1. Nyatakan pertanyaan riset dalam 1 kalimat yang bisa dijawab ya/tidak.
-2. Jika topik menyangkut strategi trading, buka `https://blog.ssrn.com/tag/trading-strategies/` sebagai index discovery; ekstrak kandidat paper dari judul/tautan, lalu ikuti ke paper SSRN/DOI/PDF asli.
-3. Kumpulkan sumber primer lebih dulu (SSRN paper, arXiv/DOI, BIS, Fed, dokumentasi broker). Blog/SSRN Blog hanya discovery, bukan bukti.
+2. Untuk klaim data lokal, jalankan preflight deskriptif `uv run python` (cost floor, sample size `max_n_possible`, stabilitas tahunan) pada dataset yang tersedia sebelum mengusulkan atau menolak hipotesis.
+3. Kumpulkan sumber primer bila diperlukan (SSRN paper, arXiv/DOI, BIS, Fed, dokumentasi broker). Blog/SSRN Blog hanya opsional discovery, bukan syarat wajib sebelum uji lokal.
 4. Kelompokkan temuan per klaim, beri tag taksonomi.
 5. Untuk setiap `[HYPOTHESIS]`, tulis kriteria falsifikasi yang bisa dijalankan di Rust backtest kita (angka, bukan opini).
 6. Nyatakan verdict, lalu usulkan satu uji termurah (data yang sudah tersedia lebih diutamakan).
