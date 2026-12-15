@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-THE5ERS-DEMO-SIM-01 CLOSED rules-compliance ONLY: HS50K replay VB_H1 month-1 balance $49,212@1x/$48,726@3x (both below start, NO breach; 22 trading days, 25 trades, news-blocked 1, quota 0). Full replay @1x reaches PASS_STEP2 candidate ($57,589, 194 trades) but that is IN-SAMPLE path history, NOT payout evidence (VB fragile @5xS1 + wide-window; iid MC optimistic). EA remains internal template pending written §11 approval + 50K price verification before any purchase. BTCUSDm/EURUSD/NAS100 deferred pending data pulls. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
+next_action: "P1 SIGNAL_ONLY. TASK-NAS100-PULLBACK-FALSIFY-01 CLOSED REJECT_HYPOTHESIS: preflight PASS (n=10779, median Cost_R@1x=0.0592) but net_mean negative at 1x/3x/5x spread (-0.1034/-0.3057/-0.5081R, ann_pos 0.00, CI crosses 0); definition frozen, no tuning. VB_H1 retired; EURUSD DEAD_END per strategy brief; BTC NEED_DATA (import funding/OI ZIPs on disk first). Next mechanism decision belongs to operator (XAUUSD post-news vs BTC funding/OI import vs close lane). EA remains internal template pending written §11 approval + 50K price verification. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
 ---
 
 # AETERNA Agent State
