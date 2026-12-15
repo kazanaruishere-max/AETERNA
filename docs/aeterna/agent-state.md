@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-BTC-OI-FLUSH-CENSUS-01 CLOSED NO_CANDIDATE_PASSES both directions: intraday OI flush (W15_P05 n197 / W60_P05 n121) tail rates 2.5-14.2% vs 36.4% threshold, MFE/MAE symmetric; p01 buckets REJECT_DESIGN_PREFLIGHT n<100. Q1-2025 funding regime is baseline-only (max |f|=0.0001). Operator decision pending: pull extreme-funding period (>0.03%) OR close BTC intraday-tail lane for now. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-THE5ERS-BARRIER-SIM-01 CLOSED: The5ers 50K rules verified (HS daily5%/max10%/targets10+5/min-days3+3/news+-2m; HG daily3% pause/stop6% initial/target10% 1-step/news allowed; HG single-50K cap $40k UNVERIFIED eligibility). Monte Carlo VB_H1: HS P(Pass) 97.4%@3x FIXED (optimistic iid bound; top-10 trades = 91% of total R), governor +2.4pp NOT_MEANINGFUL on eligible HS; HG delta meaningful but account ineligible. Fail-closed: NO challenge purchase (VB fragile at 5xS1 + wide-window; price 50K + EA §11 written approval unverified). Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
 ---
 
 # AETERNA Agent State
