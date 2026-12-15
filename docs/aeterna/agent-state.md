@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-THE5ERS-BARRIER-SIM-01 CLOSED: The5ers 50K rules verified (HS daily5%/max10%/targets10+5/min-days3+3/news+-2m; HG daily3% pause/stop6% initial/target10% 1-step/news allowed; HG single-50K cap $40k UNVERIFIED eligibility). Monte Carlo VB_H1: HS P(Pass) 97.4%@3x FIXED (optimistic iid bound; top-10 trades = 91% of total R), governor +2.4pp NOT_MEANINGFUL on eligible HS; HG delta meaningful but account ineligible. Fail-closed: NO challenge purchase (VB fragile at 5xS1 + wide-window; price 50K + EA §11 written approval unverified). Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
+next_action: "P1 SIGNAL_ONLY. TASK-THE5ERS-DEMO-SIM-01 CLOSED rules-compliance ONLY: HS50K replay VB_H1 month-1 balance $49,212@1x/$48,726@3x (both below start, NO breach; 22 trading days, 25 trades, news-blocked 1, quota 0). Full replay @1x reaches PASS_STEP2 candidate ($57,589, 194 trades) but that is IN-SAMPLE path history, NOT payout evidence (VB fragile @5xS1 + wide-window; iid MC optimistic). EA remains internal template pending written §11 approval + 50K price verification before any purchase. BTCUSDm/EURUSD/NAS100 deferred pending data pulls. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
 ---
 
 # AETERNA Agent State
