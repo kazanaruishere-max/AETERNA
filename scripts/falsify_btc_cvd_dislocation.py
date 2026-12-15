@@ -28,6 +28,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from scripts.falsifier_gate import evaluate_falsifier_gate
+
 DB_PATH = Path("data/market_data.db")
 WINDOW = 30
 THRESH = 0.20
@@ -179,6 +181,7 @@ def run(a: dict[str, object]) -> dict[str, object]:
     _, imb = signal_index(a)
     events = first_event(a, imb)
     treated: list[Outcome] = []
+    treated_years: list[int] = []
     gap = 0
     open_until = -1
     by_day: dict[str, int] = {}
@@ -195,6 +198,7 @@ def run(a: dict[str, object]) -> dict[str, object]:
             gap += 1
             continue
         treated.append(o)
+        treated_years.append(int(day[:4]))
         feasible_events.append((sig_i, direction))
         by_day[day] = by_day.get(day, 0) + 1
         open_until = sig_i + 1 + MAX_HOLD
@@ -219,17 +223,20 @@ def run(a: dict[str, object]) -> dict[str, object]:
                 made += 1
     t = summary(treated)
     c = summary(control)
+    t_arr = np.array([r.net_r for r in treated], dtype=float)
+    c_arr = np.array([r.net_r for r in control], dtype=float)
+    gate = evaluate_falsifier_gate(t_arr, treated_years, c_arr)
     verdict = "REJECT"
     if int(t.get("n", 0)) < 100:
         verdict = "RUN_EVIDENCE_REJECT_n_lt_100"
-    elif float(t["net_mean"]) <= 0 or float(t["net_median"]) <= 0:  # type: ignore[arg-type]
+    elif gate["verdict"] != "SMOKE_PASS_PROXY_ONLY":
         verdict = "REJECT"
     elif float(t["cost_median"]) >= 0.10 or float(t["cost_p90"]) >= 0.25:  # type: ignore[arg-type]
         verdict = "REJECT_FEASIBILITY"
-    elif not (float(t["net_median"]) > float(c.get("net_median", 0.0))):  # type: ignore[arg-type]
-        verdict = "REJECT_NOT_ABOVE_CONTROL"
     else:
         verdict = "SMOKE_PASS_PROXY_ONLY"
+    t["annual_pos_frac"] = gate["annual_pos_frac"]
+    t["uplift_ci95_low"] = gate["uplift_ci95_low"]
     return {
         "generated": len(events),
         "gap_infeasible": int(gap),

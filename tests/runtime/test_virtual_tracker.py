@@ -109,7 +109,7 @@ def test_virtual_tracker_closes_long_at_stop_loss(tmp_path: Path) -> None:
 def test_virtual_tracker_closes_short_at_take_profit_with_spread_cost(
     tmp_path: Path,
 ) -> None:
-    """A short TP beyond 2R realizes 2.05 net R after the 0.20 spread."""
+    """A short TP closing at ask=2745.7 realizes 2.15 net R (ask already includes spread)."""
     db = _db(tmp_path)
     signal = _signal(order_type="SELL")
 
@@ -117,7 +117,7 @@ def test_virtual_tracker_closes_short_at_take_profit_with_spread_cost(
 
     state, r_net, exit_reason = _read(db, signal.signal_id)
     assert (state, exit_reason) == ("CLOSED_TP", "tp_hit")
-    assert r_net == pytest.approx(2.15 - 0.20 / RISK_DISTANCE)
+    assert r_net == pytest.approx(2.15)
 
 
 def test_virtual_tracker_time_invalidation_after_eight_m15_bars(

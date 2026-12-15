@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,7 +59,7 @@ class ExitConfig(BaseModel):
     atr_timeframe: str
     regime_timeframe: str
     strategy_timeframe: str
-    partial_close_ratio: float = Field(gt=0, le=1.0)
+    partial_close_ratio: float = Field(ge=0.0, le=1.0)
 
 
 class StateMachineConfig(BaseModel):
@@ -120,8 +121,14 @@ class XAUUSDConfig(BaseModel):
     research: ResearchConfig
 
 
-def validate_xauusd_invariants(config: XAUUSDConfig) -> None:
+def validate_xauusd_invariants(
+    config: XAUUSDConfig, *, tier: Literal["A", "B"] = "A"
+) -> None:
     """Validate strict numerical and operational hard invariants.
+
+    Tier A enforces exact live execution invariants (1.0R partial/trailing, 8-bar M15).
+    Tier B decouples research horizon & L3 exit thresholds so H1/H4 and L3>=1.5R/disabled
+    can be tested without altering Tier A live capital protections.
 
     Raises:
         ValueError: If any architectural, financial, or operational invariant is violated.
@@ -165,18 +172,19 @@ def validate_xauusd_invariants(config: XAUUSDConfig) -> None:
         raise ValueError(
             f"Exit invariant violated: min_reward_risk_ratio must be >= 2.0, got {config.exit.min_reward_risk_ratio}"
         )
-    if not math.isclose(config.exit.trailing_start_r, 1.0, abs_tol=1e-9):
-        raise ValueError(
-            f"Exit invariant violated: trailing_start_r must be 1.0, got {config.exit.trailing_start_r}"
-        )
-    if not math.isclose(config.exit.partial_close_ratio, 0.5, abs_tol=1e-9):
-        raise ValueError(
-            f"Exit invariant violated: partial_close_ratio must be 0.5, got {config.exit.partial_close_ratio}"
-        )
-    if config.exit.time_invalidation_bars != 8:
-        raise ValueError(
-            f"Exit invariant violated: time_invalidation_bars must be 8, got {config.exit.time_invalidation_bars}"
-        )
+    if tier == "A":
+        if not math.isclose(config.exit.trailing_start_r, 1.0, abs_tol=1e-9):
+            raise ValueError(
+                f"Exit invariant violated: trailing_start_r must be 1.0, got {config.exit.trailing_start_r}"
+            )
+        if not math.isclose(config.exit.partial_close_ratio, 0.5, abs_tol=1e-9):
+            raise ValueError(
+                f"Exit invariant violated: partial_close_ratio must be 0.5, got {config.exit.partial_close_ratio}"
+            )
+        if config.exit.time_invalidation_bars != 8:
+            raise ValueError(
+                f"Exit invariant violated: time_invalidation_bars must be 8, got {config.exit.time_invalidation_bars}"
+            )
 
     # 3. State Machine Invariants
     if not math.isclose(config.state_machine.z_threshold_pause, 3.0, abs_tol=1e-9):
@@ -215,7 +223,11 @@ def validate_xauusd_invariants(config: XAUUSDConfig) -> None:
         )
 
 
-def load_xauusd_config(config_path: str | Path | None = None) -> XAUUSDConfig:
+def load_xauusd_config(
+    config_path: str | Path | None = None,
+    *,
+    tier: Literal["A", "B"] = "A",
+) -> XAUUSDConfig:
     """Load, parse, and strictly validate XAUUSD parameters.yaml.
 
     Default path: instruments/xauusd/config/parameters.yaml
@@ -246,5 +258,5 @@ def load_xauusd_config(config_path: str | Path | None = None) -> XAUUSDConfig:
     except Exception as exc:
         raise ValueError(f"Schema validation error in '{target_path}': {exc}") from exc
 
-    validate_xauusd_invariants(config)
+    validate_xauusd_invariants(config, tier=tier)
     return config

@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from scripts.falsifier_gate import evaluate_falsifier_gate
+
 POINT = 0.001
 LAST_BAR_START_MIN = 19 * 60 + 30
 ATR_PERIOD = 14
@@ -114,7 +116,7 @@ def generate(a: dict[str, object]) -> list[tuple[int, str, float]]:
 def run_r1_from_candidates(a: dict[str, object], cand: list[tuple[int, str, float]]) -> dict[str, object]:
     stats: dict[str, object] = {"generated": 0, "opened": 0, "overlap_skipped": 0, "spread_gated": 0,
              "infeasible": 0, "quota_skipped": 0}
-    events = []; open_until = -1; by_day = {}
+    events = []; years = []; open_until = -1; by_day = {}
     for idx, direction, level in cand:
         d = str(a["date"][idx]); stats["generated"] += 1
         if float(a["spread"][idx]) > 260:
@@ -150,7 +152,7 @@ def run_r1_from_candidates(a: dict[str, object], cand: list[tuple[int, str, floa
             else:
                 if hi >= sl or lo2 <= tp:
                     ex_i = i; break
-        stats["opened"] += 1; by_day[d] = by_day.get(d, 0) + 1; open_until = ex_i; events.append(res)
+        stats["opened"] += 1; by_day[d] = by_day.get(d, 0) + 1; open_until = ex_i; events.append(res); years.append(int(d[:4]))
     nets = np.array([e.net_r for e in events], dtype=float)
     gross = np.array([e.gross_r for e in events], dtype=float)
     costs = np.array([e.cost_r for e in events], dtype=float)
@@ -168,9 +170,12 @@ def run_r1_from_candidates(a: dict[str, object], cand: list[tuple[int, str, floa
         out["cost_r_median"] = out["cost_r_p90"] = out["win_rate_net"] = 0.0
         out["sl_first"] = out["tp_first"] = out["session_flat"] = 0
     out["infeasible_ratio"] = float(out["infeasible"] / out["generated"]) if out["generated"] else 0.0
+    gate = evaluate_falsifier_gate(nets, years)
+    out["annual_pos_frac"] = gate["annual_pos_frac"]
+    out["uplift_ci95_low"] = gate["uplift_ci95_low"]
     if out["n_opened"] < 100:
         out["verdict"] = "RUN_EVIDENCE_REJECT_n_lt_100"
-    elif out["net_mean_r"] <= 0 or out["net_median_r"] <= 0:
+    elif gate["verdict"] != "SMOKE_PASS_PROXY_ONLY":
         out["verdict"] = "REJECT"
     elif out["cost_r_median"] >= 0.10 or out["cost_r_p90"] >= 0.25:
         out["verdict"] = "REJECT_FEASIBILITY"

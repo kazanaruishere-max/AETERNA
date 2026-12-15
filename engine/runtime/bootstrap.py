@@ -27,6 +27,11 @@ from typing import Any
 
 import pandas as pd
 
+from engine.analysis_engine.python.indicators import (
+    calculate_adx,
+    calculate_ema,
+    classify_h4_regime,
+)
 from engine.analysis_engine.python.interfaces import (
     KronosInferenceEngine,
     StrategyEvaluator,
@@ -310,6 +315,55 @@ class RuntimeBundle:
 # ---------------------------------------------------------------------------
 
 
+class _DeterministicH4RegimeMemo:
+    """Deterministic H4 ADX(14)[3] + EMA50/200 regime provider for VirtualSignalTracker.
+
+    Deprecates KronosH4RegimeEngine from VirtualSignalTracker exit decisions until
+    Kronos is retrained on true ADX labels and calibrated without <0.60 RANGING skew.
+    """
+
+    def __init__(
+        self,
+        inner: _KronosRegimeMemoWrapper,
+        initial_regime: str = "RANGING",
+    ) -> None:
+        self._inner = inner
+        self._last_regime: str = initial_regime
+
+    def get_regime(self) -> str:
+        return self._last_regime
+
+    def infer_regime(self, context_candles: list[CandleDict]) -> Any:
+        result = self._inner.infer_regime(context_candles)
+        self._last_regime = self._classify_deterministic(context_candles)
+        return result
+
+    def _classify_deterministic(self, candles: list[CandleDict]) -> str:
+        if len(candles) < 200 or not all(
+            "high" in c and "low" in c and "close" in c for c in candles
+        ):
+            return self._inner.get_regime()
+        highs = pd.Series([float(c["high"]) for c in candles], dtype=float)
+        lows = pd.Series([float(c["low"]) for c in candles], dtype=float)
+        closes = pd.Series([float(c["close"]) for c in candles], dtype=float)
+        _, _, _, adx_series = calculate_adx(highs, lows, closes, period=14)
+        ema50 = calculate_ema(closes, period=50)
+        ema200 = calculate_ema(closes, period=200)
+        adx_val = float(adx_series.iloc[-1])
+        ef_val = float(ema50.iloc[-1])
+        es_val = float(ema200.iloc[-1])
+        if any(pd.isna(v) for v in (adx_val, ef_val, es_val)):
+            return self._inner.get_regime()
+        regime = classify_h4_regime(adx=adx_val, ema_fast=ef_val, ema_slow=es_val).value
+        return _REGIME_NORMALIZATION.get(regime, regime)
+
+    def validate_context_window(self, candles: list[CandleDict]) -> bool:
+        return self._inner.validate_context_window(candles)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 def _build_loops_and_tracker(
     exness_client: ExnessClient,
     state_machine: NewsStateMachine,
@@ -325,7 +379,8 @@ def _build_loops_and_tracker(
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
     kronos_memo = _KronosRegimeMemoWrapper(effective_kronos)
-    logger.info("REGIME_SOURCE=KRONOS_MEMO")
+    regime_memo = _DeterministicH4RegimeMemo(kronos_memo)
+    logger.info("REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200")
 
     loop_a = ReplayGatedLoopA(
         exness_client=exness_client,
@@ -339,7 +394,7 @@ def _build_loops_and_tracker(
     )
     loop_b = ReplayGatedLoopB(
         exness_client=exness_client,
-        kronos_engine=kronos_memo,
+        kronos_engine=regime_memo,
         strategy_evaluator=effective_evaluator,
         state_machine=state_machine,
         db_manager=db_manager,
@@ -351,7 +406,7 @@ def _build_loops_and_tracker(
     tracker = VirtualSignalTracker(
         exness_client=exness_client,
         db_manager=db_manager,
-        regime_provider=kronos_memo.get_regime,
+        regime_provider=regime_memo.get_regime,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
         instrument=instrument,
