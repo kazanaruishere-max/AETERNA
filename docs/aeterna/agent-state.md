@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-FUNDING-CENSUS-01 CLOSED: fundingRate+OI pulled from Vision with checksum verification; conditional census shows no candidate passes 36.4% directional tail (ALL_FUNDING n269 dirTail T+2h 5.6%/T+4h 10.4%/T+8h 17.2%, T+8h unsigned 39.2% is vol not direction; EXTREME_P90 n51 and P90+OI-rise n11 both REJECT_DESIGN_PREFLIGHT n<100 and untestable on Q1 alone). Next step if continuing: extend funding/OI window beyond Q1 to reach n>=100 on p90 before any falsifier. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-BTC-OI-FLUSH-CENSUS-01 CLOSED NO_CANDIDATE_PASSES both directions: intraday OI flush (W15_P05 n197 / W60_P05 n121) tail rates 2.5-14.2% vs 36.4% threshold, MFE/MAE symmetric; p01 buckets REJECT_DESIGN_PREFLIGHT n<100. Q1-2025 funding regime is baseline-only (max |f|=0.0001). Operator decision pending: pull extreme-funding period (>0.03%) OR close BTC intraday-tail lane for now. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
