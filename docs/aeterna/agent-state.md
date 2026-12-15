@@ -1,5 +1,5 @@
 ---
-state_version: 187
+state_version: 188
 updated_utc: "2026-12-14"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
@@ -10,7 +10,7 @@ verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
 active_task: null
 task_packet: null
 branch: "feat/m7-nasdaq-06a-prereqs"
-authored_from_head: "63feeae"
+authored_from_head: "f6109e7"
 base_ref: "main"
 base_commit: "690bab9"
 main_head: "0a8a103"
@@ -34,7 +34,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-CRYPTO-PAYER-02 CLOSED RUN_EVIDENCE_REJECT: tradable post-confirmation BTC failed-continuation generated only 2 candidates and opened 0 after spread gate (n=0 <100); probe positive drift was lookahead. XAUUSD shapes + BTC payer shapes all REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: stop BTC entry-shape search on current data OR collect tick/S1 BTC evidence for a genuinely different payer; ETHUSD held. No EA/walk-forward/canary/live/order."
+next_action: "P1 SIGNAL_ONLY. TASK-XAU-REOPEN-Z-01 CLOSED RUN_EVIDENCE_REJECT: XAU liquidity-recovery probe feasible n=29 (<100), treatment net mean -0.184R median -0.243R (not better than same-hour random control net median -0.190R); gross also negative. All prior XAUUSD/BTC shapes REJECT final no-tuning; #11/#13 spec-only HELD. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. Next: genuinely different payer with n>=100 by construction or pin MT5 time-base/M1 data first; ETHUSD held. No EA/walk-forward/canary/live/order."
 ---
 
 # AETERNA Agent State
