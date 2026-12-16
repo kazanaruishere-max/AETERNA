@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-XAU-POSTNEWS-FALSIFY-01 CLOSED REJECT_HYPOTHESIS: preflight PASS (n=480, median Cost_R@1x=0.0259) but net_mean negative at 1x/3x/5x on BOTH horizons (4h -0.0462/-0.1047/-0.1632R; 2h -0.0544/-0.1129/-0.1714R), ann_pos 0.20-0.60, CI crosses 0; control fixed (fallback_self=0), definition frozen. Both remaining mechanism doors now closed on existing data: VB_H1, NAS100 pullback, EURUSD, XAU post-news, BTC timestamp/funding-Q1/OI-flush. Next decision belongs to operator: import BTC funding/OI ZIPs on disk + extend beyond baseline Q1 (reopen backfill) OR close intraday edge search entirely and pivot scope. EA remains internal template pending §11 written approval + 50K price verification. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
+next_action: "P1 SIGNAL_ONLY. TASK-P1-OBSERVATION-CARD-JOURNAL-01 CLOSED as INTERNAL_SMOKE_ONLY_PENDING_MANUAL_COMPLIANCE_REVIEW: spec + 9 sample XAUUSD cards from falsification ledger; mechanically forbidden-token free (0 matches), 9/9 required fields; NOT published, gate VIRTUAL-JOURNAL still QUEUED (needs 50-100 samples + operator signature). Manual compliance review signature is the only unblock. Alpha track remains closed on current data; funded purchase declined. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
 ---
 
 # AETERNA Agent State
