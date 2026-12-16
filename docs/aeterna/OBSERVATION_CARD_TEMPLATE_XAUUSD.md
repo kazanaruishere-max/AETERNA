@@ -231,8 +231,13 @@ Daftar periksa sebelum status berubah:
 
 ## 7. Penandaan review
 
-- Status saat ini: `PENDING_MANUAL_COMPLIANCE_REVIEW`.
-- Penandatangan review kepatuhan manual: ______________________  Tanggal: __________
-- Catatan reviewer (wajib diisi sebelum status berubah): ______________________
+- Status saat ini: `APPROVED_INTERNAL_TEMPLATE` (tetap internal; belum untuk publikasi luar).
+- Penandatangan review kepatuhan manual: Operator AETERNA  Tanggal: 2026-12-16
+- Catatan reviewer: APPROVED_INTERNAL_TEMPLATE. Template dan sampel disetujui sebagai
+  format internal menuju 50–100 sampel. Belum disetujui untuk publikasi eksternal.
+  Syarat lanjutan: (1) opini hukum tertulis sebelum monetisasi apa pun, (2) grep token
+  terlarang tetap 0 baris pada setiap batch baru, (3) perubahan format field wajib
+  packet baru.
 
-Selama blok ini kosong, dokumen ini internal dan tidak diterbitkan ke mana pun.
+Selama blok ini belum mencantumkan `APPROVED_FOR_PUBLICATION`, dokumen ini internal
+dan tidak diterbitkan ke mana pun.
