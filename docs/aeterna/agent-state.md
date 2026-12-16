@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-P1-OBSERVATION-CARD-JOURNAL-01 CLOSED as INTERNAL_SMOKE_ONLY_PENDING_MANUAL_COMPLIANCE_REVIEW: spec + 9 sample XAUUSD cards from falsification ledger; mechanically forbidden-token free (0 matches), 9/9 required fields; NOT published, gate VIRTUAL-JOURNAL still QUEUED (needs 50-100 samples + operator signature). Manual compliance review signature is the only unblock. Alpha track remains closed on current data; funded purchase declined. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
+next_action: "P1 SIGNAL_ONLY. TASK-P1-OBS-CARD-STANDARDIZE-01 CLOSED: measured_facts standardized (n | cost_r_med | ctrl | verdict) on all 9 audit cards with reproduced cost_R values (R1 0.03925, R2 0.02312, NY-ORB 0.01785, VB_H1 0.02345, post-news 0.02590; missing marked '-' explicitly, never invented); plain_summary added to all 11 cards; 2 REGIME_SESSION example cards added (H4 ADX/EMA context + liquidity zone/blackout context, both CONTEXT_ONLY). Still INTERNAL_SMOKE_ONLY_PENDING_MANUAL_COMPLIANCE_REVIEW, NOT published; gate VIRTUAL-JOURNAL still QUEUED (needs 50-100 daily regime/audit samples + operator signature). Alpha track remains closed on current data; funded purchase declined. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
 ---
 
 # AETERNA Agent State
