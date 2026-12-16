@@ -20,7 +20,8 @@ gate_status:
   GATE-E2E-RUNTIME: "PASSED"
   GATE-M4: "PASSED"
   GATE-M5: "PENDING_HUMAN_AUDIT"
-  GATE-VIRTUAL-JOURNAL: "QUEUED"
+  GATE-VIRTUAL-JOURNAL: "PASSED_INTERNAL_ONLY"
+  GATE-VIRTUAL-JOURNAL-SIGNATURE: "BATCH_APPROVED | Operator AETERNA | 2026-12-16 | hash BC159BFDD6C52736C3597D071477FAD75CC19D2D4F3BAC224B07F43166F56A64 | audit 10/10 PASS | internal only, publication blocked pending legal opinion"
   GATE-P1-E2E-OBSERVER_WRITE: "CODE_PASS_LIVE_BLOCKED"
   GATE-P1-E2E-PUBLISHER_ADMIN: "CODE_PASS_LIVE_BLOCKED"
   GATE-PROD-NEWS-SNAPSHOT: "SNAPSHOT_ACTIVE_WEB_ADAPTER"
@@ -32,7 +33,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-P1-JOURNAL-VERIFY-01 CLOSED BATCH_VERIFIED_PENDING_OPERATOR_SIGNATURE: generator rerun output SHA256 file-identical BC159BFDD6C52736C3597D071477FAD75CC19D2D4F3BAC224B07F43166F56A64; deterministic 10-card audit (5 R01 + 5 R02) PASS 10/10, anti-lookahead full vs truncated identical, R02 levels + blackout calendars exact. Gate VIRTUAL-JOURNAL remains QUEUED until operator signs THIS batch (then verifier+signature can close it); publication still blocked pending legal opinion. Worktree clean-room reproduction blocked by missing Rust extension aeterna_backtest; reproduction was on main checkout at HEAD da354c7 with unchanged generator diff (recorded limit). Alpha track closed on current data; funded declined. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
+next_action: "P1 SIGNAL_ONLY. GATE-VIRTUAL-JOURNAL PASSED_INTERNAL_ONLY (operator batch signature 2026-12-16, hash BC159BFD..., audit 10/10 PASS); publication remains BLOCKED pending written legal opinion; P2 publisher stays CODE_PASS_LIVE_BLOCKED. Alpha track closed on current data; funded declined. Gates not passed: M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING (+ P1 publisher = LIVE_BLOCKED). ETHUSD held. No buy/order/live code, no publication."
 ---
 
 # AETERNA Agent State
