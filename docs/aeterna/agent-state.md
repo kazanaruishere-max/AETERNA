@@ -32,7 +32,7 @@ gate_status:
   GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
   GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
   GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
-next_action: "P1 SIGNAL_ONLY. TASK-NAS100-PULLBACK-FALSIFY-01 CLOSED REJECT_HYPOTHESIS: preflight PASS (n=10779, median Cost_R@1x=0.0592) but net_mean negative at 1x/3x/5x spread (-0.1034/-0.3057/-0.5081R, ann_pos 0.00, CI crosses 0); definition frozen, no tuning. VB_H1 retired; EURUSD DEAD_END per strategy brief; BTC NEED_DATA (import funding/OI ZIPs on disk first). Next mechanism decision belongs to operator (XAUUSD post-news vs BTC funding/OI import vs close lane). EA remains internal template pending written §11 approval + 50K price verification. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
+next_action: "P1 SIGNAL_ONLY. TASK-XAU-POSTNEWS-FALSIFY-01 CLOSED REJECT_HYPOTHESIS: preflight PASS (n=480, median Cost_R@1x=0.0259) but net_mean negative at 1x/3x/5x on BOTH horizons (4h -0.0462/-0.1047/-0.1632R; 2h -0.0544/-0.1129/-0.1714R), ann_pos 0.20-0.60, CI crosses 0; control fixed (fallback_self=0), definition frozen. Both remaining mechanism doors now closed on existing data: VB_H1, NAS100 pullback, EURUSD, XAU post-news, BTC timestamp/funding-Q1/OI-flush. Next decision belongs to operator: import BTC funding/OI ZIPs on disk + extend beyond baseline Q1 (reopen backfill) OR close intraday edge search entirely and pivot scope. EA remains internal template pending §11 written approval + 50K price verification. Gates not passed: VIRTUAL-JOURNAL, M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING. ETHUSD held. No buy/order/live code."
 ---
 
 # AETERNA Agent State
