@@ -51,6 +51,7 @@ Matriks kepemilikan kode untuk memastikan setiap direktori dan file memiliki **t
 | `scripts/export_calendar_snapshot.py` | Export USD HIGH MQL5 calendar events via MQL5 web content endpoint | `aeterna-ingestion` | Lead | A | loader test + runtime `NEWS_SOURCE=MQL5_SNAPSHOT` |
 | `docs/` | Dokumentasi arsitektur, PRD, security, dan operasional | `aeterna-architect` | Lead / Manual | C | Doc review |
 | `docs/aeterna/OBSERVATION_CARD_TEMPLATE_XAUUSD.md` | Spec kartu observasi struktural XAUUSD + smoke sampel falsifikasi (internal, pending review kepatuhan) | `aeterna-lead` | Manual | C | Compliance grep + manual review |
+| `docs/aeterna/PAKET-UJI-COBA-INTERNAL.md` | Paket pertanyaan uji coba internal untuk penasihat hukum (artefak kebijakan, bukan nasihat hukum) | `aeterna-lead` | Manual | C | Doc review + gate status check |
 | `docs/aeterna/ea-development-and-optimization-guide.md` | Panduan teknik resmi optimasi MQL5 EA & multi-agent workflow | `aeterna-lead` | Lead | A | Invariant compliance audit |
 | `docs/aeterna/ea-testing-and-certification-protocol.md` | Protokol sertifikasi institusional 6-tahap & kriteria live ready | `aeterna-backtest` | Lead | A | Institutional testing audit |
 | `.handoff/research/` | Brief riset eksternal berlabel bukti (tanpa kode produksi) | `aeterna-research` | Lead | C | Review taksonomi bukti `agent-contract.md §8` |
