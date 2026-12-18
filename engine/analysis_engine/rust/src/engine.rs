@@ -249,7 +249,7 @@ pub fn run_backtest(
         let candle_dt = parse_utc_timestamp(&candle.timestamp_utc)?;
         let mut position_closed_this_bar = false;
         let hours_since_open = hours_since_weekly_open(&candle.timestamp_utc)?;
-        let in_gap_window = hours_since_open < 3.0;
+        let in_gap_window = !config.is_24_7 && hours_since_open < 3.0;
 
         // Step 1 & 2: Check SL and TP for active position
         if let Some(pos) = active_position.take() {
@@ -607,4 +607,72 @@ pub fn run_backtest(
     };
 
     Ok((summary, audit_records, discarded_orders))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_candle(ts: &str, open: f64, high: f64, low: f64, close: f64) -> Candle {
+        Candle {
+            timestamp_utc: ts.to_string(),
+            open,
+            high,
+            low,
+            close,
+            tick_volume: 100,
+            regime: None,
+        }
+    }
+
+    #[test]
+    fn test_btc_24_7_skips_weekly_gap_penalty() {
+        let cfg = BacktestConfig::for_btc_24_7();
+        assert!(cfg.is_24_7);
+        // Sunday 22:00 UTC would be inside gap window for FX/Gold, but continuous for 24/7 BTC.
+        let candles = vec![
+            mk_candle("2025-01-05T21:45:00Z", 95000.0, 95100.0, 94900.0, 95050.0),
+            mk_candle("2025-01-05T22:00:00Z", 94700.0, 94750.0, 94650.0, 94700.0),
+        ];
+        let orders = vec![Order {
+            id: "btc-gap".to_string(),
+            direction: Direction::Long,
+            execution_type: crate::types::ExecutionType::Market,
+            requested_price: 95000.0,
+            lot_size: 0.01,
+            sl_price: Some(94800.0),
+            tp_price: Some(95500.0),
+            signal_timestamp_utc: "2025-01-05T21:45:00Z".to_string(),
+            validity_window_seconds: 3600,
+        }];
+        let (_summary, records, discarded) = run_backtest(&candles, &orders, &cfg, 10000.0).unwrap();
+        assert!(discarded.is_empty());
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].gap_rule_applied);
+    }
+
+    #[test]
+    fn test_eurusd_5digit_precision_simulation() {
+        let cfg = BacktestConfig::for_eurusd_5digit();
+        assert!((cfg.point_size - 0.00001).abs() < 1e-12);
+        let candles = vec![
+            mk_candle("2025-01-06T10:00:00Z", 1.08500, 1.08550, 1.08480, 1.08520),
+            mk_candle("2025-01-06T10:15:00Z", 1.08520, 1.08950, 1.08510, 1.08920),
+        ];
+        let orders = vec![Order {
+            id: "eur-tp".to_string(),
+            direction: Direction::Long,
+            execution_type: crate::types::ExecutionType::Market,
+            requested_price: 1.08500,
+            lot_size: 0.01,
+            sl_price: Some(1.08300),
+            tp_price: Some(1.08900),
+            signal_timestamp_utc: "2025-01-06T10:00:00Z".to_string(),
+            validity_window_seconds: 3600,
+        }];
+        let (summary, records, _) = run_backtest(&candles, &orders, &cfg, 1000.0).unwrap();
+        assert_eq!(summary.total_trades, 1);
+        assert_eq!(summary.win_trades, 1);
+        assert!(records[0].net_pnl_usd > 0.0);
+    }
 }

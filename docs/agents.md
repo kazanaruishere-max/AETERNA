@@ -1,6 +1,6 @@
 # Agent Development Environment & Technical Conventions (agents.md)
 
-Dokumen ini merupakan panduan operasional multi-agent AI untuk rekayasa perangkat lunak sistem AI Trading XAUUSD, diturunkan dari `ai-trading-master-reference.md` (§12, §14) serta usulan konvensi teknis yang disetujui.
+Dokumen ini merupakan panduan operasional multi-agent AI untuk rekayasa perangkat lunak sistem **AETERNA Quant Engine (Multi-Class: `XAUUSD`, `EURUSD`, `NAS100`, `BTCUSD`)**, diturunkan dari `ai-trading-master-reference.md` (§12, §14) serta konvensi teknis yang disetujui.
 
 ---
 

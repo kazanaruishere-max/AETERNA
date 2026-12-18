@@ -21,7 +21,7 @@
 
 ## 1. Executive Summary
 
-**AETERNA Quant Engine** is an institutional-grade, multi-stack quantitative trading system purpose-built for spot gold (**XAUUSD**). It unifies quantitative feature engineering, deep time-series regime classification, dynamic position sizing, and broker execution into an autonomous and resilient operational pipeline.
+**AETERNA Quant Engine** is a multi-stack, **multi-asset quantitative trading platform** covering 4 core market sectors: **Commodities (`XAUUSD`)**, **Forex (`EURUSD`)**, **Stock Index (`NAS100`)**, and **Cryptocurrency (`BTCUSD`)**. It separates a **Quant Engine** (multi-horizon market intelligence, deterministic regime classification, multi-currency news & macro features) from an **Algo Engine** (regime-conditional strategy routing, universal asset-agnostic sizing, Go Watchdog supervision, and MT5 execution/reconciliation).
 
 The engine strictly enforces a **Zero-LLM Live Execution Boundary**: Large Language Models and autonomous sub-agents are utilized exclusively offline as engineering and development tooling. All runtime market data evaluation, statistical regime classification, dynamic position sizing, and broker trade executions are 100% deterministic, executed across a polyglot architecture:
 

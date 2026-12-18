@@ -17,6 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from engine.security.acl import lock_application_storage
 from engine.security.dpapi import DEFAULT_SECRETS_PATH, save_encrypted_secrets
 
 
@@ -70,6 +71,7 @@ def run_setup(output_path: Path | str = DEFAULT_SECRETS_PATH) -> int:
 
     try:
         save_encrypted_secrets(secrets_dict, filepath=output_path)
+        lock_application_storage()
         print(f"\n[SUCCESS] Secrets successfully encrypted and saved to {output_path}")
     finally:
         # Immediate memory sanitization: purge sensitive plaintext variables

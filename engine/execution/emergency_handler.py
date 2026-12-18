@@ -366,7 +366,12 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 and client.mt5 is not None
                 and hasattr(client.mt5, "account_info")
             ):
-                acc = client.mt5.account_info()
+                lock = getattr(client, "lock", None)
+                if lock is not None:
+                    with lock:
+                        acc = client.mt5.account_info()
+                else:
+                    acc = client.mt5.account_info()
                 if acc is not None and getattr(acc, "equity", None):
                     eq = float(acc.equity)
                     if eq > 0.0:

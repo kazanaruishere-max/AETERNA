@@ -3,7 +3,7 @@
 **Single Source of Truth (SSoT) — Quantitative AI Architecture Document**  
 **Document ID**: `DOC-KRONOS-ARCH-001`  
 **Classification**: Tier B (Quantitative Model & Feature Engineering)  
-**Target Instrument**: XAUUSD (Spot Gold) — Primary Timeframe: H4  
+**Target Instruments**: Multi-Asset (`XAUUSD`, `EURUSD`, `NAS100`, `BTCUSD`) — Multi-Horizon Regime Context (`H4` / `D1` / `W1`)
 **Runtime Environment**: CPU-Only ONNX Runtime (`CPUExecutionProvider`)  
 **Reference Paper**: *Kronos: A Foundation Model for the Language of Financial Markets* ([arXiv:2508.02739](https://arxiv.org/abs/2508.02739), Tsinghua University, August 2025)  
 **Upstream Repository**: [https://github.com/shiyu-coder/Kronos](https://github.com/shiyu-coder/Kronos)  
@@ -24,12 +24,12 @@ The foundation model is not tasked with predicting point price forecasts; rather
 ## 2. Macro Structural Break: Post-COVID Data Mandate
 
 ### 2.1 The 2020 Structural Regime Shift
-Historical financial econometrics demonstrate that global spot gold underwent a permanent **Structural Break** beginning in Q1 2020:
+Historical financial econometrics across global FX, indices, commodities, and crypto demonstrate a permanent **Structural Break** beginning in Q1 2020:
 - **Macro Drivers**: Massive global quantitative easing, unprecedented expansion of central bank balance sheets, negative US real yields, and de-dollarization foreign reserve reallocation by emerging market central banks.
 - **Liquidity & Spread Regimes**: Modern Electronic Communication Network (ECN) and broker order flow dynamics (including Exness tick frequency distributions) diverged drastically from the 2010–2019 era.
 
 ### 2.2 The Mandate
-> **MANDATE**: Training and fine-tuning Kronos on pre-2020 gold data introduces severe regime contamination and negative transfer.  
+> **MANDATE**: Training and fine-tuning Kronos / Quant regime models on pre-2020 data introduces severe regime contamination and negative transfer.
 > **Rule**: All historical data extraction, continued pre-training, and supervised fine-tuning MUST strictly enforce `start_date >= 2020-01-01`.
 
 ---

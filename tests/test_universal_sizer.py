@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -15,7 +16,7 @@ from engine.risk_gate.universal_sizer import (
 
 
 def _adapter(**overrides: object) -> AdapterContract:
-    base = {
+    base: dict[str, Any] = {
         "instrument_id": "XAUUSD",
         "venue_symbol": "XAUUSDm",
         "contract_size": Decimal(100),
@@ -32,7 +33,7 @@ def _adapter(**overrides: object) -> AdapterContract:
 
 
 def _ledger(**overrides: object) -> LedgerSnapshot:
-    base = {
+    base: dict[str, Any] = {
         "equity_usd": Decimal(1000),
         "day_open_equity_usd": Decimal(1000),
         "realized_loss_usd_today": Decimal(0),
@@ -44,7 +45,7 @@ def _ledger(**overrides: object) -> LedgerSnapshot:
 
 
 def _request(**overrides: object) -> SizingRequest:
-    base = {
+    base: dict[str, Any] = {
         "adapter": _adapter(),
         "ledger": _ledger(),
         "entry_price": Decimal(2000),

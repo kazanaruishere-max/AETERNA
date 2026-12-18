@@ -73,15 +73,15 @@ def test_real_adapters_normalize_without_hardcoded_engine_branches(
     assert isinstance(result, AdapterContract), result
     assert result.instrument_id == expected_id
     assert result.venue_symbol == expected_symbol
-    assert result.tick_value > 0
-    assert result.min_lot > 0
+    assert result.tick_value is not None and result.tick_value > 0
+    assert result.min_lot is not None and result.min_lot > 0
     # Current real adapters are evidence artifacts: session/cost not fully complete.
     assert result.session_verified is False or result.cost_model_complete is False
 
 
 def test_canonical_contract_fields_win_over_legacy_aliases() -> None:
     payload = _base_payload()
-    spec = payload["contract_spec"]
+    spec: dict[str, object] = payload["contract_spec"]  # type: ignore[assignment]
     assert isinstance(spec, dict)
     spec.update(
         {
@@ -97,7 +97,7 @@ def test_canonical_contract_fields_win_over_legacy_aliases() -> None:
             "volume_max": 100,
         }
     )
-    risk = payload["risk_profile_ref"]
+    risk: dict[str, object] = payload["risk_profile_ref"]  # type: ignore[assignment]
     assert isinstance(risk, dict)
     risk.update({"max_drawdown_pct": 8.0, "max_drawdown_killswitch_pct": 10.0})
     risk.update({"max_positions": 1, "max_concurrent_positions": 5})
@@ -145,7 +145,7 @@ def test_alias_enabled_is_rejected() -> None:
 
 def test_missing_contract_field_fails_closed() -> None:
     payload = _base_payload()
-    spec = payload["contract_spec"]
+    spec: dict[str, object] = payload["contract_spec"]  # type: ignore[assignment]
     assert isinstance(spec, dict)
     spec.pop("tick_value_usd_per_lot_per_tick")
     result = normalize_adapter_contract(payload)
@@ -155,7 +155,7 @@ def test_missing_contract_field_fails_closed() -> None:
 
 def test_hostile_risk_fields_do_not_become_silent_defaults() -> None:
     payload = _base_payload()
-    risk = payload["risk_profile_ref"]
+    risk: dict[str, object] = payload["risk_profile_ref"]  # type: ignore[assignment]
     assert isinstance(risk, dict)
     risk["max_daily_loss_pct"] = "UNKNOWN"
     result = normalize_adapter_contract(payload)

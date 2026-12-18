@@ -81,7 +81,6 @@ def indicators_at(h4: pd.DataFrame, upto_ts: pd.Timestamp, *, truncated: bool) -
     frame = h4[h4["ts"] <= upto_ts].copy() if truncated else h4
     if frame.empty:
         return float("nan"), float("nan"), float("nan")
-    pos = int(frame.index[frame["ts"] == upto_ts][0])
     # calculate_* bekerja pada Series posisi-nol; potong penuh secara posisional.
     sub = frame.reset_index(drop=True)
     _, _, _, adx_s = calculate_adx(sub["high"], sub["low"], sub["close"], period=14)

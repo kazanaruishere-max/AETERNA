@@ -110,6 +110,9 @@ func (cb *CircuitBreaker) CheckDailyLoss(ctx context.Context, state *SystemState
 
 	baseEquity := cb.cfg.InitialDailyEquity
 	if baseEquity <= 0.0 {
+		if state.EquityUSD <= 0.0 {
+			return false, nil
+		}
 		baseEquity = state.EquityUSD + lossUSD
 	}
 	if baseEquity <= 0.0 {

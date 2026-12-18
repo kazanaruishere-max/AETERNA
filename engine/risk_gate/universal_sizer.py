@@ -93,11 +93,14 @@ def _reject(reason: str, *, multiplier: Decimal = Decimal(0)) -> SizingDecision:
 def _dec(value: object) -> Decimal | None:
     if value is None:
         return None
+    out: Decimal | None = None
     try:
-        out = Decimal(str(value))
+        parsed = Decimal(str(value))
+        if parsed.is_finite():
+            out = parsed
     except (InvalidOperation, ValueError):
-        return None
-    return out if out.is_finite() else None
+        out = None
+    return out
 
 
 def _positive(value: Decimal | None) -> bool:

@@ -330,6 +330,7 @@ func TestPreEntryRiskExceededReject(t *testing.T) {
 		EntryPrice:    2650.0,
 		SLPrice:       2645.0,
 		AccountEquity: 10000.0,
+		ContractSize:  100.0,
 	}
 	passResp, err := gate.ValidateOrder(context.Background(), passReq)
 	if err != nil {
@@ -347,6 +348,7 @@ func TestPreEntryRiskExceededReject(t *testing.T) {
 		EntryPrice:    2650.0,
 		SLPrice:       2644.9,
 		AccountEquity: 10000.0,
+		ContractSize:  100.0,
 	}
 	failResp, err := gate.ValidateOrder(context.Background(), failReq)
 	if err != nil {
@@ -357,6 +359,128 @@ func TestPreEntryRiskExceededReject(t *testing.T) {
 	}
 	if failResp.Reason != "risk_limit_exceeded" {
 		t.Fatalf("expected reason 'risk_limit_exceeded', got '%s'", failResp.Reason)
+	}
+}
+
+func TestPreEntryMultiAssetAndMissingSpec(t *testing.T) {
+	dbPath, cleanup := createTestDB(t)
+	defer cleanup()
+
+	roDB, err := OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatalf("open read-only db: %v", err)
+	}
+	defer roDB.Close()
+
+	gate := NewRiskGate(DefaultConfig(), roDB)
+
+	// Missing contract spec must fail closed (never fallback to * 100.0)
+	missingResp, err := gate.ValidateOrder(context.Background(), &OrderRequest{
+		Pair:          "EURUSDm",
+		Direction:     "LONG",
+		LotSize:       0.01,
+		EntryPrice:    1.08500,
+		SLPrice:       1.08000,
+		AccountEquity: 10000.0,
+	})
+	if err != nil || missingResp.Allowed || missingResp.Reason != "missing_contract_spec" {
+		t.Fatalf("expected missing_contract_spec fail-closed, got %+v err=%v", missingResp, err)
+	}
+
+	// EURUSDm: 0.00500 SL distance * 0.10 lot * 100000 = 50.0 USD on 10000 (0.50%) -> PASS
+	eurPass, err := gate.ValidateOrder(context.Background(), &OrderRequest{
+		Pair:          "EURUSDm",
+		Direction:     "LONG",
+		LotSize:       0.10,
+		EntryPrice:    1.08500,
+		SLPrice:       1.08000,
+		AccountEquity: 10000.0,
+		ContractSize:  100000.0,
+		TickSize:      0.00001,
+		TickValue:     1.0,
+	})
+	if err != nil || !eurPass.Allowed || math.Abs(eurPass.RiskUSD-50.0) > 1e-6 {
+		t.Fatalf("expected EURUSDm 50 USD pass, got %+v err=%v", eurPass, err)
+	}
+
+	// EURUSDm: 0.01000 SL distance * 0.10 lot * 100000 = 100.0 USD on 10000 (1.00%) -> REJECT (old *100 would falsely allow!)
+	eurFail, err := gate.ValidateOrder(context.Background(), &OrderRequest{
+		Pair:          "EURUSDm",
+		Direction:     "LONG",
+		LotSize:       0.10,
+		EntryPrice:    1.09000,
+		SLPrice:       1.08000,
+		AccountEquity: 10000.0,
+		ContractSize:  100000.0,
+		TickSize:      0.00001,
+		TickValue:     1.0,
+	})
+	if err != nil || eurFail.Allowed || eurFail.Reason != "risk_limit_exceeded" {
+		t.Fatalf("expected EURUSDm 100 USD reject, got %+v err=%v", eurFail, err)
+	}
+
+	// USTECm & BTCUSDm (contract_size=1.0): 400.0 pts * 0.10 lot * 1.0 = 40.0 USD on 10000 (0.40%) -> PASS
+	nasPass, err := gate.ValidateOrder(context.Background(), &OrderRequest{
+		Pair:          "USTECm",
+		Direction:     "SHORT",
+		LotSize:       0.10,
+		EntryPrice:    20000.0,
+		SLPrice:       20400.0,
+		AccountEquity: 10000.0,
+		ContractSize:  1.0,
+		TickSize:      0.01,
+		TickValue:     0.01,
+	})
+	if err != nil || !nasPass.Allowed || math.Abs(nasPass.RiskUSD-40.0) > 1e-6 {
+		t.Fatalf("expected USTECm 40 USD pass, got %+v err=%v", nasPass, err)
+	}
+
+	// Inverted bracket must fail closed
+	invResp, err := gate.ValidateOrder(context.Background(), &OrderRequest{
+		Pair:          "BTCUSDm",
+		Direction:     "LONG",
+		LotSize:       0.01,
+		EntryPrice:    90000.0,
+		SLPrice:       91000.0,
+		AccountEquity: 10000.0,
+		ContractSize:  1.0,
+	})
+	if err != nil || invResp.Allowed || invResp.Reason != "invalid_bracket" {
+		t.Fatalf("expected invalid_bracket reject, got %+v err=%v", invResp, err)
+	}
+}
+
+func TestCircuitBreakerDailyLossSkipsZeroEquitySeed(t *testing.T) {
+	dbPath, cleanup := createTestDB(t)
+	defer cleanup()
+
+	initDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	today := time.Now().UTC().Format("2006-01-02") + "T12:00:00Z"
+	_, err = initDB.Exec(`INSERT INTO trades (trade_id, timestamp_entry_utc, timestamp_exit_utc, pnl_usd) VALUES ('t1', ?, ?, -0.01)`, today, today)
+	if err != nil {
+		t.Fatalf("insert trade: %v", err)
+	}
+	_ = initDB.Close()
+
+	roDB, err := OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatalf("open read-only db: %v", err)
+	}
+	defer roDB.Close()
+
+	cfg := DefaultConfig() // InitialDailyEquity = 0.0
+	cfg.DailyLockPath = filepath.Join(t.TempDir(), "DAILY_CIRCUIT_BREAKER.lock")
+	cb := NewCircuitBreaker(cfg, roDB, &mockProcessManager{})
+	state, err := roDB.GetSystemState(context.Background())
+	if err != nil {
+		t.Fatalf("get state: %v", err)
+	}
+	tripped, err := cb.CheckDailyLoss(context.Background(), state)
+	if err != nil || tripped {
+		t.Fatalf("expected zero-equity seed not to false-trip on -0.01, got tripped=%v err=%v", tripped, err)
 	}
 }
 

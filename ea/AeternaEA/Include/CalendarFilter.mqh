@@ -65,6 +65,47 @@ public:
       return false;
    }
 
+   //--- The5ers High Stakes +-2 minute execution blackout window
+   bool IsInThe5ersNewsWindow(datetime current_time, int buffer_seconds = THE5ERS_NEWS_BUFFER_SEC)
+   {
+      if(!m_use_calendar) return false;
+      for(int i = 0; i < m_event_count; i++)
+      {
+         datetime event_t = m_events[i];
+         if(current_time >= (event_t - buffer_seconds) && current_time <= (event_t + buffer_seconds))
+            return true;
+      }
+      return false;
+   }
+
+   //--- Load upcoming HIGH-impact USD/EUR economic events from MT5 Economic Calendar
+   int LoadFromMql5Calendar(int lookahead_hours = 72)
+   {
+      if(!m_use_calendar) return 0;
+      MqlCalendarValue values[];
+      datetime from_t = TimeGMT() - 3600;
+      datetime to_t   = TimeGMT() + lookahead_hours * 3600;
+      if(!CalendarValueHistory(values, from_t, to_t))
+         return 0;
+
+      int loaded = 0;
+      for(int i = 0; i < ArraySize(values); i++)
+      {
+         MqlCalendarEvent ev;
+         MqlCalendarCountry country;
+         if(CalendarEventById(values[i].event_id, ev) && CalendarCountryById(ev.country_id, country))
+         {
+            if(ev.importance == CALENDAR_IMPORTANCE_HIGH &&
+               (country.currency == "USD" || country.currency == "EUR"))
+            {
+               AddEvent((datetime)values[i].time);
+               loaded++;
+            }
+         }
+      }
+      return loaded;
+   }
+
    void SetEnabled(bool enable) { m_use_calendar = enable; }
    bool IsEnabled() const       { return m_use_calendar; }
 };

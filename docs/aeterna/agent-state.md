@@ -1,7 +1,7 @@
 ---
 state_version: 200
 state_version_policy: "FROZEN_NO_INCREMENT"
-updated_utc: "2026-12-15"
+updated_utc: "2026-12-16"
 project: "AETERNA Quant"
 phase: "P1 (Multi-Class Foundation)"
 mode: "SIGNAL_ONLY"
@@ -38,7 +38,7 @@ next_action: "P1 SIGNAL_ONLY. GATE-VIRTUAL-JOURNAL PASSED_INTERNAL_ONLY (operato
 
 # AETERNA Agent State
 ## 1. What this is
-AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase aktif P1 (Multi-Class Foundation), mode SIGNAL_ONLY, tanpa modal riil. LLM/AI CLI hanya developer tooling offline; produksi tidak boleh memakai LLM.
+AETERNA Quant adalah platform riset dan eksekusi **multi-asset deterministik** (`XAUUSD`, `EURUSD`, `NAS100`, `BTCUSD`). Fase aktif P1 (Multi-Class Foundation), mode SIGNAL_ONLY, tanpa modal riil. LLM/AI CLI hanya developer tooling offline; produksi tidak boleh memakai LLM.
 
 ## 2. Read map
 - `engine/runtime/` -> Loop A/B, virtual tracker, dashboard, service, bootstrap, news loader, chart snapshot

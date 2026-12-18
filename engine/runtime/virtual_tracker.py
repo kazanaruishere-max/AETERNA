@@ -42,11 +42,38 @@ class SessionPolicy(Protocol):
 
 
 class XauusdSessionPolicy:
-    """Default XAUUSD session policy delegating to RolloverFilter."""
+    """Default XAUUSD / FX session policy delegating to RolloverFilter."""
 
     def is_rollover_buffer(self, current_utc: datetime) -> bool:
         """Delegate rollover buffer detection to RolloverFilter."""
         return RolloverFilter.is_in_rollover_buffer(current_utc)
+
+
+class Crypto24x7SessionPolicy:
+    """Continuous 24/7 session policy for crypto assets (no daily FX rollover break)."""
+
+    def is_rollover_buffer(self, current_utc: datetime) -> bool:
+        """Return False: 24/7 crypto venues have no daily rollover force-close."""
+        del current_utc
+        return False
+
+
+class IndexSessionPolicy:
+    """Stock Index (NAS100/USTECm) NY-DST rollover buffer policy."""
+
+    def is_rollover_buffer(self, current_utc: datetime) -> bool:
+        """Delegate rollover buffer detection to DST-aware RolloverFilter."""
+        return RolloverFilter.is_in_rollover_buffer(current_utc)
+
+
+def session_policy_for_instrument(instrument_id: str) -> SessionPolicy:
+    """Resolve SessionPolicy matching the instrument asset class."""
+    norm = instrument_id.strip().upper()
+    if norm.startswith(("BTC", "ETH")):
+        return Crypto24x7SessionPolicy()
+    if norm.startswith(("NAS", "USTEC", "SPX", "US500", "US30")):
+        return IndexSessionPolicy()
+    return XauusdSessionPolicy()
 
 
 class VirtualSignalTracker:
@@ -90,9 +117,13 @@ class VirtualSignalTracker:
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.tick_timeout_seconds = float(tick_timeout_seconds)
         self.max_time_invalidation_seconds = int(max_time_invalidation_seconds)
-        self.session_policy: SessionPolicy = (
-            session_policy if session_policy is not None else XauusdSessionPolicy()
-        )
+        if session_policy is not None:
+            resolved_policy: SessionPolicy = session_policy
+        elif instrument is not None:
+            resolved_policy = session_policy_for_instrument(instrument.instrument_id)
+        else:
+            resolved_policy = XauusdSessionPolicy()
+        self.session_policy: SessionPolicy = resolved_policy
 
     def mark_to_market(self, signal: SignalObservationRecord, tick: Any) -> bool:
         """Re-price one observation; True only when the row truly changed."""
