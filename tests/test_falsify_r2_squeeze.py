@@ -13,6 +13,8 @@
 """Tests for R2 squeeze falsifier (deterministic, offline)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -28,6 +30,8 @@ from scripts.falsify_r2_squeeze_xauusd import (
 
 @pytest.fixture(scope="module")
 def arr() -> dict[str, object]:
+    if not Path("data/historical/xauusdm_m15.parquet").exists():
+        pytest.skip("local historical parquet not present")
     a = load_arrays()
     if int(a["n"]) < 1000:  # type: ignore[arg-type]
         pytest.skip("parquet too small")

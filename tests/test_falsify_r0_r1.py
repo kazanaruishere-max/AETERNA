@@ -13,6 +13,8 @@
 """Tests for R0 smoke + R1 falsifier (deterministic, offline)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -27,6 +29,8 @@ from scripts.falsify_r0_r1_xauusd import (
 
 @pytest.fixture(scope="module")
 def arr():
+    if not Path("data/historical/xauusdm_m15.parquet").exists():
+        pytest.skip("local historical parquet not present")
     a = load_arrays()
     if a["n"] < 1000:
         pytest.skip("parquet too small")
