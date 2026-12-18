@@ -21,11 +21,11 @@
 
 ## 1. Ringkasan Eksekutif
 
-**AETERNA Quant Engine** adalah sistem trading kuantitatif tingkat institusional berbasis arsitektur multi-stack yang dibangun khusus untuk perdagangan emas spot (**XAUUSD**). Sistem ini menggabungkan rekayasa fitur kuantitatif, klasifikasi rezim pasar deret waktu (*time-series*), *graduated sizing*, dan eksekusi broker ke dalam sebuah jalur operasional yang otonom dan tangguh.
+**AETERNA Quant Engine** adalah platform trading kuantitatif **multi-aset dan multi-stack** yang mencakup 4 sektor pasar utama: **Komoditas (`XAUUSD`)**, **Forex (`EURUSD`)**, **Indeks Saham (`NAS100`)**, dan **Kripto (`BTCUSD`)**. Sistem memisahkan **Quant Engine** (intelijen pasar multi-horizon, klasifikasi rezim deterministik, fitur makro & berita multi-mata uang) dari **Algo Engine** (routing strategi kondisional rezim, sizing agnostik aset `UniversalSizer`, pengawasan Go Watchdog, serta eksekusi/rekonsiliasi MT5).
 
 Sistem ini menerapkan batasan mutlak **Zero-LLM di Jalur Produksi**: Model Bahasa Besar (*Large Language Models*) dan agen otonom hanya digunakan secara offline sebagai alat bantu rekayasa dan pengembangan perangkat lunak. Seluruh evaluasi data pasar secara *real-time*, klasifikasi rezim statistik, perhitungan ukuran posisi, dan eksekusi pesanan broker 100% deterministik, dijalankan melalui arsitektur multi-bahasa:
 
-- **Python (3.12+)**: Orkestrasi strategi tingkat tinggi, arsitektur Tri-Loop runtime (Loop A guard 2s fast-tick, Loop B analisis M15, Virtual Signal Tracker jurnal mark-to-market, dan Dashboard Observasi Admin), jalur data multi-timeframe, inferensi ONNX Runtime CPU (Kronos), dan administrasi Telegram asinkron.
+- **Python (3.12+)**: Orkestrasi strategi tingkat tinggi, arsitektur Tri-Loop runtime (Loop A guard 2s fast-tick, Loop B analisis struktural, Virtual Signal Tracker, dan Dashboard Observasi Admin), `MultiHorizonQuantEngine` **`[ACTIVE - DETERMINISTIC]`** (H4/D1/W1 + makro), `LiveDecayMonitor` (2σ), `UniversalSizer`, dan administrasi Telegram asinkron. *(Catatan: `Kronos ONNX` berstatus `[RESEARCH TRACK / DEPRECATED IN PROD]`.)*
 - **Rust (PyO3 C-Extension)**: Mesin backtesting berlatensi ultra-rendah, pemodelan *slippage* realistis spesifik Exness, dan validasi permutasi Monte Carlo 1.000 iterasi.
 - **Go (Watchdog Daemon)**: Proses pengawas independen (*out-of-process supervisor*) yang berjalan lokal di `127.0.0.1:20129`, bertindak sebagai gerbang risiko (*master risk gate*), sakelar keselamatan (*deadman switch*), dan pemutus sirkuit darurat (*killswitch*).
 
@@ -70,19 +70,19 @@ flowchart TD
     PAUSED["Status = PAUSED / PRE_NEWS\nSeluruh Sinyal Entry Diblokir"]
     STCHECK -- "TIDAK — Spread Spike / Berita" --> PAUSED
 
-    subgraph S3["Tahap 3 — Runtime Loop B: Analisis Struktural M15 & Klasifikasi Rezim Kronos (Event-Driven)"]
-        M15EVT["m15_event Dipicu\nKursor Replay-Safe via bar_cursors"]
-        H4CTX["512 Bar H4 Penutup\n~3.5–4 Bulan Konteks · Gerbang Monotonik O(N)"]
-        SCALER["Zero-Leakage RollingFeatureScaler\nmax(X.ts) < y.ts — Tanpa Lookahead Bias"]
-        KRONOS["Kronos ONNX Runtime CPU\nDeterministik < 5ms · Batas Zero-LLM Produksi"]
-        REGIME["Rezim Terklasifikasi\nBULLISH_TRENDING / BEARISH_TRENDING\nRANGING — Keyakinan ≥ 0.60"]
+    subgraph S3["Tahap 3 — Runtime Loop B: Quant Engine Deterministik & Gerbang Rezim (Event-Driven)"]
+        M15EVT["Event Penutupan Bar Dipicu\nKursor Replay-Safe via bar_cursors"]
+        H4CTX["Konteks Multi-Horizon (H4 / D1 / W1)\nGerbang Kronologis Monotonik · Zero Lookahead"]
+        QUANT["MultiHorizonQuantEngine [ACTIVE - DETERMINISTIC]\nADX / EMA / Makro + RegimePermissionMatrix + LiveDecayMonitor (2σ)"]
+        KRONOS["Kronos ONNX / KronosML [RESEARCH TRACK]\nTidak Aktif di Jalur Eksekusi Produksi"]
+        REGIME["Rezim & Izin Ditetapkan\nALLOW_1X · HALF_SIZE_0_5X · BLOCK_0X"]
     end
 
-    subgraph S4["Tahap 4 — Kumpulan Strategi Multi-Timeframe & Generasi Sinyal"]
-        ST1["Strategi 1: Volatility Breakout\nM15 Donchian 20 + Ekspansi ATR > 1.2x MA"]
-        ST2["Strategi 2: Positioning Contrarian\nCrowding Ritel OANDA > 75% Skew"]
-        ST3["Strategi 3: Makro Antar-Pasar\nDelta 20-Hari US TIPS 10Y + Tren DXY"]
-        ST4["Strategi 4: Adaptive Mean-Reversion\nRANGING Terkonfirmasi + RSI(14) + Volatility Band"]
+    subgraph S4["Tahap 4 — Kumpulan Strategi Multi-Class Terkalibrasi & Generasi Sinyal"]
+        ST1["XAUUSD [ACTIVE - CALIBRATED_PASS]\nH4 Donchian(16) + SL 2.25×ATR + TP 3.0R · BE_TRAIL_1_5 (Risiko 0.25%)"]
+        ST2["NAS100 [ACTIVE - CALIBRATED_PASS]\nH1 Sesi NY (13:00–20:00 UTC) Donchian(20) · BE_TRAIL_1_5 (Risiko 0.15%)"]
+        ST3["EURUSD & BTCUSD [FAIL-CLOSED - NO_ENTRY]\nTerdaftar di instrument_registry · runtime_ready=False"]
+        ST4["Pool M15 Lama [DEPRECATED / FALSIFIED]\nM15 Volatility Breakout · Contrarian · Mean-Reversion"]
         RRGATE["Gerbang Wajib R:R ≥ 2.0\nTolak Semua Setup Di Bawah 2.0"]
         OBSEMIT["SignalObservationRecord Idempoten\nDitulis ke SQLite WAL"]
     end
@@ -90,7 +90,8 @@ flowchart TD
     DB --> S2
     BARCLOSE -- "YA" --> M15EVT
     STCHECK -- "YA" --> S3
-    M15EVT --> H4CTX --> SCALER --> KRONOS --> REGIME --> S4
+    M15EVT --> H4CTX --> QUANT --> REGIME --> S4
+    H4CTX -. "Komparator Offline" .-> KRONOS
     ST1 --> RRGATE
     ST2 --> RRGATE
     ST3 --> RRGATE
@@ -104,33 +105,32 @@ flowchart TD
 flowchart TD
     OBSEMIT["SignalObservationRecord\ndi SQLite WAL"]
 
-    subgraph S5["Tahap 5 — Virtual Signal Tracker (Loop Mark-to-Market 2.0s)"]
+    subgraph S5["Tahap 5 — Virtual Signal Tracker & Model Exit Terkalibrasi"]
         VPOLL["Poll Observasi Sinyal Terbuka\nZero Modal Riil — Jurnal Forward-Test Murni"]
-        EXIT1["L1: Fixed SL/TP + Biaya Real Bid/Ask Spread"]
-        EXIT2["L2: Trailing Breakeven di +1.0R\nBuffer Spread Dinamis Diterapkan"]
-        EXIT3["L3: Penanganan Skip Min-Lot 0.01"]
-        EXIT4["L4: Time Invalidation — 8 Bar M15 / 7200s"]
-        EXIT5["L5: Invalidasi Flip Rezim H4"]
+        EXIT1["L1: Mandatory Server-Side SL/TP (2.25×ATR SL, 2.5–3.0R TP)"]
+        EXIT2["L2: BE_TRAIL_1_5 — Geser ke Breakeven di +1.0R\nTrail 1.5×ATR Setelahnya"]
+        EXIT3["L3: Batas Max-Hold (48 Bar H4 XAUUSD / 36 Bar H1 NAS100)"]
+        EXIT4["L4: Flip Rezim H4 & Halt LiveDecayMonitor (2σ)"]
         ROLLOVER["Hard Rollover: Force Exit 15m Sebelum Bank Break\n20:44 UTC Musim Panas / 21:44 UTC Musim Dingin"]
         VJRNL["Update Outcome Observasi\nNet R Terealisasi Deterministik Dicatat"]
     end
 
-    subgraph S6["Tahap 6 — Master Risk Gate (Go Watchdog — 127.0.0.1:20129)"]
+    subgraph S6["Tahap 6 — Master Risk Gate & UniversalSizer (Go Watchdog — 127.0.0.1:20129)"]
         WDOG["Supervisor Daemon Go Independen\nIsolasi SQLite WAL Read-Only — Out-of-Process"]
         RC1["Ekuitas > 0"]
         RC2["Daily Loss < 2.0%"]
         RC3["Max Drawdown < 10.0%"]
-        RC4["Posisi Terbuka == 0"]
+        RC4["Posisi Terbuka ≤ Batas"]
         RC5["Trade Hari Ini < 5"]
-        SIZING["Graduated Liquidity Sizing\nNormal Z ≥ -2.0 → 100% (0.5% risiko)\nTipis Z < -2.0 → 50% lot\nRollover / Libur → 0% Diblokir"]
+        SIZING["UniversalSizer (Skala Probabilitas)\nBatas XAUUSD 0.25% · NAS100 0.15% (≤ Plafon 0.5%)\nTier Prob Quant {0.25x, 0.5x, 1.0x} × Rezim × Decay"]
         KILL["Emergency Deadman Switch\nEskalasi Multi-Tahap SIGKILL\nLockfile Persisten saat Pelanggaran"]
     end
 
     subgraph S7["Tahap 7 — Eksekusi Broker Bridge (Exness MetaTrader 5)"]
         RLOCK["ExnessBrokerBridge\nthreading.RLock Mutual Exclusion"]
-        SLTP["Wajib Server-Side SL (1.5×ATR) + TP\nNaked Order Dilarang Keras"]
+        SLTP["Wajib Server-Side SL (2.25×ATR) + TP\nNaked Order Dilarang Keras"]
         FILLMODE["Pemilihan Mode Fill Dinamis\nFill-Or-Kill (FOK) / IOC per Kapabilitas Broker"]
-        SIGONLY["Default Terkunci SIGNAL_ONLY\nDibuka Oleh Operator — GATE-M4 & GATE-M5 Cleared"]
+        SIGONLY["Default Terkunci SIGNAL_ONLY (execution_enabled=False)\nDibuka Hanya oleh Persetujuan Operator Eksplisit"]
     end
 
     subgraph S8["Tahap 8 — Orkestrasi & Operasional Telegram Ganda"]
@@ -141,7 +141,7 @@ flowchart TD
     end
 
     OBSEMIT --> VPOLL
-    VPOLL --> EXIT1 --> EXIT2 --> EXIT3 --> EXIT4 --> EXIT5 --> ROLLOVER --> VJRNL
+    VPOLL --> EXIT1 --> EXIT2 --> EXIT3 --> EXIT4 --> ROLLOVER --> VJRNL
     OBSEMIT --> WDOG
     WDOG --> RC1
     WDOG --> RC2
@@ -182,39 +182,31 @@ flowchart TD
    - Mengelola 4 status: `NORMAL`, `PRE_NEWS_WATCH` ($T-10$ menit sebelum rilis berita besar), `PAUSED` ($Z \ge 3.0$ atau berita sedang berlangsung), dan `RECOVERY_CHECK` ($Z < 1.5$ bertahan selama minimal $K=12$ pembacaan).
    - Seluruh izin pembukaan order diblokir seketika jika status sistem bukan `NORMAL`.
 
-3. **Tahap 3 — Klasifikasi Rezim H4 (Kronos)**:
-   - Mengevaluasi konteks teknikal makro menggunakan tepat 512 candle penutupan H4 (~3.5–4 bulan data kalender).
-   - Memverifikasi urutan kronologis menaik ($O(N)$ sweep) dan menerapkan `RollingFeatureScaler` yang terisolasi ketat pada jendela 512 bar untuk meniadakan bias masa depan (*lookahead bias*).
-   - Menjalankan komputasi inferensi deterministik via ONNX Runtime CPU (`CPUExecutionProvider`) dengan latensi di bawah 5 milidetik.
-   - Mengeluarkan probabilitas untuk rezim `BULLISH_TRENDING`, `BEARISH_TRENDING`, dan `RANGING` dengan ambang keyakinan $\ge 0.60$.
+3. **Tahap 3 — Quant Engine Deterministik & Gerbang Rezim (`[ACTIVE - DETERMINISTIC]`)**:
+   - Mengevaluasi konteks multi-horizon (H4/D1/W1 + rezim suku bunga makro) menggunakan `MultiHorizonQuantEngine` dengan urutan waktu menaik mutlak ($\max(\text{timestamp}(X)) < \text{timestamp}(y)$).
+   - Menerapkan `RegimePermissionMatrix` kausal (`ALLOW_1X`, `HALF_SIZE_0_5X`, `BLOCK_0X`) dan `LiveDecayMonitor` (*circuit breaker* `2σ` terkalibrasi terhadap `(mu_bt, sigma_bt)` OOS).
+   - *Catatan*: `Kronos ONNX` (`engine/models/kronos/`) dan `KronosML` berstatus **`[RESEARCH TRACK / DEPRECATED IN PROD]`** dan tidak mengendalikan eksekusi order live.
 
-4. **Tahap 4 — Evaluasi Sinyal Strategi**:
-   - **Volatility Breakout (M15)**: Penembusan channel Donchian 20 dengan ekspansi volatilitas ATR ($>1.2\times$ MA) searah dengan rezim H4.
-   - **Positioning Contrarian (H1/M15)**: Memanfaatkan sentimen ritel ekstrem ($>75\%$ net long atau net short) yang disertai konfirmasi penembusan harga.
-   - **Makro Antar-Pasar**: Filter arah berdasarkan perubahan delta 20 hari pada Imbal Hasil Riil AS (TIPS 10Y) dan Indeks Dolar.
-   - **Mean-Reversion Adaptif (M15)**: Aktif HANYA saat rezim H4 terkonfirmasi `RANGING`, menggunakan pita volatilitas adaptif dan konfirmasi RSI(14) jenuh beli/jenuh jual.
-   - Menghasilkan objek `TradeSignal` immutable yang wajib memenuhi rasio Reward-to-Risk $\ge 2.0$.
+4. **Tahap 4 — Kumpulan Strategi Multi-Class Terkalibrasi**:
+   - **`XAUUSD` (`[ACTIVE - CALIBRATED_PASS]`)**: `XauusdH4CalibratedStrategy` — Breakout H4 Donchian(16), `SL = 2.25 × ATR(14)`, `TP = 3.0R`, exit `BE_TRAIL_1_5`, alokasi risiko funded `0.25%`.
+   - **`NAS100` (`[ACTIVE - CALIBRATED_PASS]`)**: `Nas100H1NyDonchianStrategy` — Breakout H1 Donchian(20) khusus jam likuiditas US (`13:00–20:00 UTC`), `ADX >= 18`, `SL = 2.25 × ATR(14)`, `TP = 2.5R`, exit `BE_TRAIL_1_5`, alokasi risiko funded `0.15%`.
+   - **`EURUSD` & `BTCUSD` (`[FAIL-CLOSED - NO_ENTRY]`)**: Terdaftar di `instrument_registry.py` dengan `runtime_ready=False` sampai lolos seluruh gerbang OOS & stress biaya.
+   - **Pool M15 Lama (`[DEPRECATED / FALSIFIED]`)**: M15 Volatility Breakout, Contrarian, dan Mean-Reversion M15 dipensiunkan dari jalur aktif setelah gagal melewati gerbang falsifikasi OOS dengan stress biaya 3x.
 
-5. **Tahap 5 — Master Risk Gate & Sizing (Go Daemon)**:
-   - Daemon pengawas Go membaca basis data SQLite WAL dalam mode murni *read-only* (`query_only(true)`).
-   - Memvalidasi 5 prasyarat: ekuitas $>0$, kerugian harian $<2.0\%$, drawdown kumulatif $<10.0\%$, posisi terbuka $=0$, kuota harian $<5$ trade.
-   - Menerapkan *graduated sizing* berbasis proxy *tick volume*:
-     - Volume normal ($Z_{volume} \ge -2.0$): Ukuran penuh 100% (basis alokasi risiko 0.5%).
-     - Likuiditas tipis ($Z_{volume} < -2.0$): Ukuran lot dipotong menjadi 50% via kalkulasi *scale-before-floor*.
-     - Rollover / libur bank mayor: Ukuran 0% (transaksi diblokir total).
+5. **Tahap 5 — Master Risk Gate & UniversalSizer (Go Daemon + Python Sizer)**:
+   - Daemon pengawas Go membaca basis data SQLite WAL dalam mode murni *read-only* (`query_only(true)`), memvalidasi ekuitas $>0$, kerugian harian $<2.0\%$, drawdown kumulatif $<10.0\%$, batas posisi serentak, dan kuota harian $<5$ trade.
+   - `UniversalSizer` menghitung lot agnostik aset dari ekuitas akun, jarak SL ATR, `tick_size`/`tick_value`, plafon risiko terkalibrasi per aset (`0.25%` XAUUSD / `0.15%` NAS100, dalam batas plafon invariant `0.5%`), dan tier probabilitas Quant (`{0.25x, 0.5x, 1.0x}`), di-floor ke `lot_step` broker.
 
 6. **Tahap 6 — Eksekusi Broker Bridge (MT5)**:
    - Mengirim pesanan ke terminal MetaTrader 5 melalui `ExnessBrokerBridge`, dilindungi oleh `threading.RLock()` lintas thread.
-   - Wajib menyertakan parameter Stop Loss (`1.5 * ATR(14)`) dan Take Profit langsung ke server broker saat order dibuat. Dilarang menggunakan stop loss virtual di sisi klien.
+   - Wajib menyertakan Stop Loss (`2.25 × ATR(14)` pada strategi terkalibrasi) dan Take Profit langsung ke server broker; default tetap `execution_enabled=False` (`SIGNAL_ONLY`).
    - Memilih tipe pengisian pesanan secara dinamis (IOC / FOK) sesuai spesifikasi broker.
 
-7. **Tahap 7 — Manajemen Exit 5 Lapis**:
-   - **Lapis 1**: Fixed SL & TP yang terpasang permanen di server broker Exness.
-   - **Lapis 2**: Trailing stop memindahkan SL ke Break-Even saat keuntungan mengambang menyentuh $+1.0\text{R}$, memperhitungkan spread dinamis.
-   - **Lapis 3**: Likuidasi otomatis 50% volume posisi saat menyentuh target $+1.0\text{R}$.
-   - **Lapis 4**: Time invalidation menutup paksa posisi yang tidak bergerak setelah 8 bar M15 (2 jam).
-   - **Lapis 5**: Regime invalidation seketika melikuidasi posisi jika rezim tren H4 berbalik arah berlawanan.
-   - **Hard Rollover Liquidation**: Seluruh posisi wajib ditutup tepat 15 menit sebelum jeda harian Exness (`20:44 UTC` Musim Panas / `21:44 UTC` Musim Dingin).
+7. **Tahap 7 — Manajemen Exit (`BE_TRAIL_1_5` & Hard Rollover)**:
+   - **Bracket Server-Side**: Fixed SL & TP permanen dipasang saat `order_send` di server broker.
+   - **Breakeven + ATR Trail (`BE_TRAIL_1_5`)**: Memindahkan SL ke breakeven saat profit menyentuh `+1.0R`, lalu trailing `1.5 × ATR(14)` tanpa melonggarkan risiko.
+   - **Batas Max-Hold & Guard Rezim/Decay**: Menegakkan horizon `max_hold` (`48` bar H4 XAUUSD / `36` bar H1 NAS100) serta halt `LiveDecayMonitor (2σ)` / flip rezim.
+   - **Hard Rollover Liquidation**: Seluruh posisi ditutup tepat 15 menit sebelum jeda harian Exness (`20:44 UTC` Musim Panas / `21:44 UTC` Musim Dingin).
 
 8. **Tahap 8 — Pelaporan & Distribusi Dua Jalur Telegram**:
    - **Admin Control Panel**: Komunikasi privat dengan `TELEGRAM_ADMIN_ID` (integer whitelist), dilindungi *nonce* sekali pakai 60 detik dan konfirmasi dua langkah 15 detik untuk perintah destruktif (`/pause`, `/resume`, `/force_close`, `/killswitch`).
@@ -229,15 +221,15 @@ flowchart TD
 > Aturan invariant di bawah ini adalah batas mati sistem (*hard boundaries*). Setiap pull request, modifikasi kode, atau tindakan otomatis yang melanggar, melonggarkan, atau mengabaikan batasan ini akan langsung ditolak tanpa kompromi.
 
 ### I. Batas Anggaran Risiko & Alokasi Modal
-- **Risiko Per Trade**: Tepat **`0.5%`** dari ekuitas akun saat entry (toleransi 0.00%).
+- **Plafon Risiko Per Trade**: Plafon mutlak **`0.5%`** dari ekuitas akun saat entry (toleransi kenaikan `0.00%`). Alokasi portofolio aktif yang terkalibrasi lebih ketat: **`0.25%` (`XAUUSD` H4)** dan **`0.15%` (`NAS100` H1)** via `UniversalSizer`.
 - **Circuit Breaker Rugi Harian**: Tepat **`2.0%`** dari ekuitas awal hari. Jika tersentuh, seluruh aktivitas trading dihentikan hingga hari kalender berikutnya.
 - **Hard Drawdown Killswitch**: Tepat **`10.0%`** dari puncak ekuitas tertinggi (*high-water mark*). Jika terlanggar, Go Watchdog memicu likuidasi darurat dan menulis file kunci fisik permanen untuk mematikan loop sistem.
-- **Batasan Posisi & Transaksi**: Maksimal **1 posisi terbuka serentak** dan maksimal **5 transaksi per hari**. Rasio Reward-to-Risk minimal $\ge 2.0$.
+- **Batasan Posisi & Transaksi**: Maksimal **1 posisi terbuka serentak per instrumen aktif** dan maksimal **5 transaksi per hari**. Rasio Reward-to-Risk minimal $\ge 2.0$.
 
 ### II. Kewajiban Pemasangan SL/TP di Server Broker (Zero Naked Orders)
 - Setiap transaksi yang dikirim ke MetaTrader 5 **WAJIB menyertakan Stop Loss dan Take Profit langsung ke server broker** saat order dibuat (`order_send`).
 - Penggunaan SL virtual di memori laptop dilarang keras. Posisi wajib terlindungi di server broker jika terjadi laptop mati, sistem crash, atau jaringan terputus.
-- Logika penutupan posisi mematuhi hierarki 5 lapis: Fixed SL/TP, Dynamic Trailing Stop (+1.0R), Partial Close (50% di +1.0R), Time Invalidation (8 bar M15 / 2 jam), dan Regime Invalidation (pembalikan arah H4).
+- Geometri exit aktif memakai SL/TP server-side + **`BE_TRAIL_1_5`** (breakeven di `+1.0R` lalu trailing `1.5×ATR`), batas `max_hold` (`48` bar H4 `XAUUSD` / `36` bar H1 `NAS100`), serta guard `LiveDecayMonitor (2σ)` dan invalidasi rezim. *(Time invalidation 8 bar M15 dan partial close 50% lama berstatus `[DEPRECATED]` untuk strategi aktif.)*
 - Seluruh posisi terbuka **WAJIB ditutup paksa 15 menit sebelum daily break Exness** (`20:44 UTC` Musim Panas / `21:44 UTC` Musim Dingin).
 
 ### III. Nol Teks Polos & Isolasi Kredensial DPAPI
@@ -263,14 +255,21 @@ flowchart TD
 
 ```
 AETERNA - QUANT PROJECT/
+├── .agents/                         # Setup Antigravity CLI (sinkron dg .opencode via sync_agents.py)
+│   ├── agents/                      # 11 definisi peran spesialis
+│   ├── commands/                    # 6 template workflow
+│   ├── rules/                       # Aturan workspace otomatis (aeterna-lead.md, no-overclaim.md)
+│   └── skills/                      # 5 skill gate kanonik AETERNA
 ├── .github/                         # Otomasi CI & Keamanan Repositori
 │   ├── dependabot.yml               # Pemindaian advisori keamanan bulanan
 │   └── workflows/
-│       ├── ci.yml                   # Pipeline pengujian 5-job multi-stack
+│       ├── ci.yml                   # Pipeline pengujian multi-stack + cek sinkronisasi .opencode/.agents
 │       └── codeql.yml               # Pemindaian SAST GitHub CodeQL (Python & Go)
-├── .handoff/                        # Kontinuitas State Antar-Sesi & Handoff
+├── .handoff/                        # Kontinuitas State Antar-Sesi & Handoff (gitignored)
 │   ├── latest.md                    # Single Source of Truth status sesi aktif
-│   └── tasks/                       # Paket tugas mandiri builder OMP (TASK-M*-*.md)
+│   └── tasks/                       # Paket tugas mandiri builder (TASK-M*-*.md)
+├── .opencode/                       # Setup OpenCode CLI (agents, commands, skills)
+├── aeterna.ps1                      # Launcher PowerShell Windows & orkestrasi
 ├── db/
 │   └── schema.sql                   # Skema kanonik SQLite WAL (market_candles, bar_cursors, signal_obs, news)
 ├── docs/                            # Dokumentasi Teknis & Arsitektur
@@ -282,38 +281,48 @@ AETERNA - QUANT PROJECT/
 │       ├── code-ownership.md        # Matriks kepemilikan kode & Single Responsibility
 │       ├── invariant-cheatsheet.md  # Single Source of Truth konstanta numerik
 │       └── requirements.md          # Matriks Keterlacakan Kebutuhan (RTM M1-M7)
+├── ea/                              # Expert Advisor MQL5 (Terpisah Publik vs Internal)
+│   ├── AeternaEA/                   # Paket EA publik & include CalendarFilter/Invariants
+│   └── AeternaInternalEA/           # EA eksekusi internal AETERNA & perekaman MT5
 ├── engine/                          # Mesin Utama Algoritmik & Eksekusi
 │   ├── analysis_engine/             # Pemodelan matematika, indikator Wilder, FFI PyO3
-│   │   ├── python/                  # Facade Python, indikator teknikal, interfaces, types
+│   │   ├── python/                  # Facade Python, indikator teknikal, character_profiler
 │   │   └── rust/                    # C-Extension PyO3 (PnL, slippage Exness, Monte Carlo)
-│   ├── execution/                   # Broker bridge, server-side SL/TP, trailing & scale-out
+│   ├── execution/                   # Broker bridge, server-side SL/TP, pipeline.py, position_manager
 │   ├── ingestion/                   # Pakan data (MT5 M1/M15/H1/H4 rates, OANDA v20 REST)
 │   ├── models/
-│   │   └── kronos/                  # Mesin inferensi Kronos H4 ONNX CPU & rolling scaler
-│   ├── monitoring/                  # Metrik sesi harian, SQLite audit ledger, pelaporan
-│   ├── risk_gate/                   # Graduated sizing (Z_vol) dan pre-rollover buffer
-│   ├── runtime/                     # Tri-loop runtime, virtual tracker & dashboard observasi
-│   │   ├── loop_a.py                # Fast-tick 2s poller, spread guard, emitter event penutup M15
-│   │   ├── loop_b.py                # Analisis bar M15, inferensi Kronos, gerbang sinyal deterministik
-│   │   ├── virtual_tracker.py       # Mark-to-market virtual forward-test tracker (exit 5 lapis)
+│   │   ├── quant_engine.py          # [ACTIVE - DETERMINISTIC] MultiHorizonQuantEngine
+│   │   └── kronos/                  # [RESEARCH TRACK / DEPRECATED IN PROD] Prototipe Kronos ONNX
+│   ├── monitoring/                  # LiveDecayMonitor (2σ), RegimePermissionMatrix, metrik sesi
+│   ├── risk_gate/                   # UniversalSizer (skala probabilitas), AdapterContract, pre-rollover
+│   ├── runtime/                     # Tri-loop runtime, instrument_registry multi-class, dashboard
+│   │   ├── instrument_registry.py   # Registry multi-aset (XAUUSD & NAS100 siap; EURUSD & BTCUSD fail-closed)
+│   │   ├── loop_a.py                # Fast-tick 2s poller, spread guard, emitter penutupan bar
+│   │   ├── loop_b.py                # Analisis struktural event-driven & gerbang sinyal deterministik
+│   │   ├── virtual_tracker.py       # Mark-to-market virtual forward-test tracker
 │   │   ├── dashboard.py             # Formatter kartu observasi admin & validator leksikal
 │   │   └── runtime_service.py       # TaskGroup orchestrator asinkron siklus hidup tri-loop
 │   ├── security/                    # Enkripsi Windows DPAPI, sanitasi log, dan ACL
 │   ├── state_machine/               # EWMA spread baseline (α=0.08) & Z-score filter berita
 │   ├── telegram_bot/                # Control panel admin, 2-step confirm, template sinyal
 │   └── watchdog/                    # Go daemon mandiri (127.0.0.1:20129) & risk circuit breaker
-├── instruments/
-│   └── xauusd/                      # Implementasi Strategi Spesifik XAUUSD
-│       ├── config/                  # parameters.yaml tervalidasi & Pydantic invariant loader
-│       ├── macro_features/          # Provider FRED API (US TIPS 10Y & DXY) dengan cache SQLite
-│       └── strategies/              # Kumpulan strategi (Breakout, Contrarian, Mean-Reversion)
-├── scripts/                         # Skrip Audit & Utilitas Operasional
+├── instruments/                     # Profil & Strategi Multi-Class per Instrumen
+│   ├── xauusd/                      # [ACTIVE - CALIBRATED_PASS] H4 Donchian(16) BE_TRAIL_1_5 + makro
+│   ├── nas100/                      # [ACTIVE - CALIBRATED_PASS] H1 Sesi NY Donchian(20) BE_TRAIL_1_5
+│   ├── eurusd/                      # [FAIL-CLOSED - NO_ENTRY] Karakter, suku bunga makro & backlog riset
+│   └── btcusd/                      # [FAIL-CLOSED - NO_ENTRY] Karakter 24/7 & backlog riset alpha
+├── scripts/                         # Skrip Kalibrasi, Audit, & Utilitas Operasional
 │   ├── audit_security.py            # Auditor kerentanan dependensi lokal (pip, cargo, go)
+│   ├── calibrate_xau_btc.py         # Kalibrasi plateau & Monte Carlo XAUUSD/BTCUSD (2015-2026)
+│   ├── calibrate_eur_nas.py         # Kalibrasi HistData+MT5 EURUSD/NAS100 (2016-2026)
+│   ├── simulate_portfolio_xau_nas.py# Simulasi portofolio gabungan XAUUSD + NAS100
+│   ├── sync_agents.py               # Sinkronisasi dua arah .opencode <-> .agents & cek paritas CI
 │   ├── setup_secrets.py             # CLI offline bootstrap enkripsi DPAPI kredensial
 │   └── verify_ecosystem.py          # Auditor otomatis 5-Pilar keselamatan & invariant
-└── tests/                           # Suite Pengujian Verifikasi Penuh (234+ tes deterministik)
-    ├── analysis/                    # Tes runner backtest, indikator, Kronos, dan Makro
-    ├── runtime/                     # Tes golden Loop A, Loop B, Virtual Tracker, dan RuntimeService
+└── tests/                           # Suite Pengujian Verifikasi Penuh (684 tes deterministik)
+    ├── analysis/                    # Tes runner backtest, indikator, PyO3 parity, Makro
+    ├── e2e/                         # Tes E2E runtime multi-aset & restart replay
+    ├── runtime/                     # Tes golden Loop A, Loop B, Registry, Virtual Tracker, RuntimeService
     └── strategies/                  # Tes eksekusi strategi, batas bracket, dan filter rezim
 ```
 
@@ -396,12 +405,13 @@ Untuk memastikan pengembangan berkecepatan tinggi tanpa memicu deviasi arsitektu
 Dilarang mengklaim fitur selesai tanpa bukti pengujian mekanis yang sah. Seluruh pull request wajib lulus verifikasi lokal berikut sebelum diajukan:
 
 ```powershell
-# 1. Tes Unit, Kontrak, & Golden Tests Finansial Python (186 tes)
+# 1. Tes Unit, Kontrak, & Golden Tests Finansial Python (684 tes)
 uv run pytest tests/ -v
 
-# 2. Pemeriksaan Kualitas Kode, Format, & Strict Typecheck Python
+# 2. Pemeriksaan Kualitas Kode, Format, Strict Typecheck, & Paritas Konfig Agen
 uv run ruff check .
 uv run pyright
+uv run python scripts/sync_agents.py --check
 
 # 3. Tes Engine Rust & Linter Clippy
 uv run cargo test --locked --manifest-path engine/analysis_engine/rust/Cargo.toml --all --verbose
