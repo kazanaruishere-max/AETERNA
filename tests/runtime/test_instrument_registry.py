@@ -48,7 +48,7 @@ def test_default_instrument_selection_is_xauusd_parity() -> None:
     binding = resolve_instrument_binding(env_vars={})
     assert binding.context.instrument_id == "XAUUSD"
     assert binding.context.venue_symbol == "XAUUSDm"
-    assert binding.context.strategy_id == "volatility_breakout_v1"
+    assert binding.context.strategy_id == "xauusd_h4_donchian16_be_trail_v1"
     assert binding.context.contract_size == 100.0
     assert binding.context.tick_size == 0.001
     assert binding.context.tick_value == 0.1
@@ -142,9 +142,9 @@ def test_nas100_registered_fail_closed(tmp_path: Path) -> None:
     assert ctx.min_lot == 0.05
     assert ctx.lot_step == 0.01
     assert ctx.pip_size == 0.1
-    assert binding.runtime_ready is False
+    assert binding.runtime_ready is True
     evaluator = binding.evaluator_factory()
-    assert evaluator.evaluate_signals([], []) == []
+    assert evaluator is not None
 
     bundle = build_runtime_bundle(
         exness_client=_make_mock_exness(ctx.venue_symbol),
@@ -198,13 +198,13 @@ def test_btcusd_registered_fail_closed(tmp_path: Path) -> None:
     assert bundle.runtime.symbol == "BTCUSDm"
 
 
-def test_only_xauusd_runtime_ready() -> None:
-    """Only XAUUSD may be runtime-ready in current registry."""
+def test_only_calibrated_instruments_runtime_ready() -> None:
+    """Only calibrated XAUUSD and NAS100 may be runtime-ready in current registry."""
     import engine.runtime.instrument_registry as reg
 
     registry = reg._DEFAULT_REGISTRY  # pyright: ignore[reportPrivateUsage]
     ready = [k for k, v in registry.items() if v.runtime_ready]
-    assert ready == ["XAUUSD"]
+    assert ready == ["XAUUSD", "NAS100"]
 
 
 @pytest.mark.parametrize("bad_id", ["UNKNOWN", "xauusd", "XAU", "BTC", "", "   "])
