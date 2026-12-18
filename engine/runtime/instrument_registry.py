@@ -10,14 +10,22 @@ Tier: Tier A
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from engine.analysis_engine.python.interfaces import StrategyEvaluator
 from engine.analysis_engine.python.types import CandleDict
 from engine.models import InstrumentContext
+from engine.monitoring.decay_monitor import (
+    DecayBaseline,
+    RegimePermission,
+    RegimePermissionMatrix,
+)
 from engine.runtime.bootstrap import DataFrameStrategyAdapter
 
 DEFAULT_INSTRUMENT_ID = "XAUUSD"
@@ -52,12 +60,12 @@ class _FailClosedPlaceholderEvaluator:
 
 
 def _build_xauusd_evaluator() -> StrategyEvaluator:
-    """Construct the XAUUSD strategy evaluator lazily to avoid eager coupling."""
-    from instruments.xauusd.strategies.volatility_breakout import (
-        VolatilityBreakoutStrategy,
+    """Construct the calibrated XAUUSD H4 Donchian-16 BE+ATR trail evaluator."""
+    from instruments.xauusd.strategies.h4_calibrated import (
+        XauusdH4CalibratedStrategy,
     )
 
-    return DataFrameStrategyAdapter(VolatilityBreakoutStrategy())  # type: ignore[return-value]
+    return DataFrameStrategyAdapter(XauusdH4CalibratedStrategy())  # type: ignore[return-value]
 
 
 def _build_eurusd_placeholder_evaluator() -> StrategyEvaluator:
@@ -65,9 +73,13 @@ def _build_eurusd_placeholder_evaluator() -> StrategyEvaluator:
     return _FailClosedPlaceholderEvaluator("EURUSD")  # type: ignore[return-value]
 
 
-def _build_nas100_placeholder_evaluator() -> StrategyEvaluator:
-    """Construct a fail-closed NAS100 placeholder evaluator (NO_ENTRY)."""
-    return _FailClosedPlaceholderEvaluator("NAS100")  # type: ignore[return-value]
+def _build_nas100_evaluator() -> StrategyEvaluator:
+    """Construct the calibrated NAS100 H1 NY-session Donchian-20 evaluator."""
+    from instruments.nas100.strategies.ny_donchian_h1 import (
+        Nas100H1NyDonchianStrategy,
+    )
+
+    return DataFrameStrategyAdapter(Nas100H1NyDonchianStrategy())  # type: ignore[return-value]
 
 
 def _build_btcusd_placeholder_evaluator() -> StrategyEvaluator:
@@ -80,14 +92,14 @@ _XAUUSD_CONTEXT = InstrumentContext(
     venue_id="exness_standard_mt5_local",
     venue_symbol="XAUUSDm",
     display_name="Gold vs US Dollar",
-    strategy_id="volatility_breakout_v1",
+    strategy_id="xauusd_h4_donchian16_be_trail_v1",
     contract_size=100.0,
     tick_size=0.001,
     tick_value=0.1,
     min_lot=0.01,
     lot_step=0.01,
     pip_size=0.1,
-    config_hash="sha256:xauusd_v1_contract",
+    config_hash="sha256:xauusd_h4_calibrated_v1",
 )
 
 _NAS100_CONTEXT = InstrumentContext(
@@ -95,14 +107,14 @@ _NAS100_CONTEXT = InstrumentContext(
     venue_id="exness_standard_mt5_local",
     venue_symbol="USTECm",
     display_name="US Tech 100 Index",
-    strategy_id="nas100_placeholder_fail_closed_v1",
+    strategy_id="nas100_h1_donchian20_ny_be_trail_v1",
     contract_size=1.0,
     tick_size=0.01,
     tick_value=0.01,
     min_lot=0.05,
     lot_step=0.01,
     pip_size=0.1,
-    config_hash="sha256:nas100_ustecm_placeholder",
+    config_hash="sha256:nas100_ustecm_calibrated_v1",
 )
 
 _BTCUSD_CONTEXT = InstrumentContext(
@@ -140,15 +152,13 @@ _DEFAULT_REGISTRY: dict[str, InstrumentRuntimeBinding] = {
         context=_XAUUSD_CONTEXT,
         evaluator_factory=_build_xauusd_evaluator,
         runtime_ready=True,
-        binding_note="PARITY: XAUUSD VolatilityBreakoutStrategy v1",
+        binding_note="CALIBRATED_PASS: XAUUSD H4 Donchian-16 BE_TRAIL_1_5 (0.25% risk)",
     ),
     "NAS100": InstrumentRuntimeBinding(
         context=_NAS100_CONTEXT,
-        evaluator_factory=_build_nas100_placeholder_evaluator,
-        runtime_ready=False,
-        binding_note=(
-            "HYPOTHESIS_ONLY: fail-closed NAS100 placeholder; spec/prereq incomplete"
-        ),
+        evaluator_factory=_build_nas100_evaluator,
+        runtime_ready=True,
+        binding_note="CALIBRATED_PASS: NAS100 H1 NY-session Donchian-20 BE_TRAIL_1_5 (0.15% risk)",
     ),
     "EURUSD": InstrumentRuntimeBinding(
         context=_EURUSD_CONTEXT,
@@ -202,3 +212,83 @@ def resolve_instrument_binding(
     if binding is None:
         raise ValueError(f"Unsupported instrument_id: {effective_id!r} (NO_ENTRY)")
     return binding
+
+
+@dataclass(frozen=True)
+class CalibratedRiskProfile:
+    """Calibrated funded risk cap, decay baseline, and regime matrix for an active asset."""
+
+    instrument_id: str
+    risk_cap_pct: Decimal
+    decay_baseline: DecayBaseline
+    regime_matrix: RegimePermissionMatrix
+
+
+def load_calibrated_runtime_risk_profile(
+    instrument_id: str,
+    *,
+    data_dir: Path | None = None,
+) -> CalibratedRiskProfile:
+    """Load calibrated funded risk cap, LiveDecayMonitor baseline, and RegimePermissionMatrix."""
+    base_dir = data_dir if data_dir is not None else Path("data")
+    if instrument_id == "XAUUSD":
+        risk_cap = Decimal("0.0025")
+        mu_bt, sigma_bt = 0.1296, 1.1125
+        matrix_raw: dict[str, RegimePermission] = {}
+        p = base_dir / "calibrated_profiles_xau_btc.json"
+        if p.is_file():
+            raw = json.loads(p.read_text(encoding="utf-8")).get("XAUUSD", {})
+            rec_pct = raw.get("funded_risk_calibration", {}).get("recommended_risk_pct")
+            if isinstance(rec_pct, (int, float)) and rec_pct > 0:
+                risk_cap = Decimal(str(rec_pct)) / Decimal(100)
+            db = raw.get("decay_baseline", {})
+            mu_bt = float(db.get("mu_bt", mu_bt))
+            sigma_bt = float(db.get("sigma_bt", sigma_bt))
+            matrix_raw = {
+                str(k): v
+                for k, v in raw.get("latest_regime_matrix", {}).items()
+                if v in ("ALLOW_1X", "HALF_SIZE_0_5X", "BLOCK_0X")
+            }
+        return CalibratedRiskProfile(
+            instrument_id="XAUUSD",
+            risk_cap_pct=risk_cap,
+            decay_baseline=DecayBaseline(
+                instrument_id="XAUUSD",
+                strategy_id="xauusd_h4_donchian16_be_trail_v1",
+                mean_r=mu_bt,
+                std_r=sigma_bt,
+            ),
+            regime_matrix=RegimePermissionMatrix(matrix_raw),
+        )
+
+    if instrument_id == "NAS100":
+        risk_cap = Decimal("0.0015")
+        mu_bt, sigma_bt = 0.0770, 1.3500
+        matrix_raw = {}
+        p = base_dir / "eur_nas_calibration_report.json"
+        if p.is_file():
+            raw = json.loads(p.read_text(encoding="utf-8")).get("NAS100", {})
+            rec_pct = raw.get("stage4_monte_carlo", {}).get("recommended_risk_pct")
+            if isinstance(rec_pct, (int, float)) and rec_pct > 0:
+                risk_cap = Decimal(str(rec_pct)) / Decimal(100)
+            db = raw.get("decay_baseline", {})
+            mu_bt = float(db.get("mu_bt", mu_bt))
+            sigma_bt = float(db.get("sigma_bt", sigma_bt))
+            matrix_raw = {
+                str(k): v
+                for k, v in raw.get("stage3_walkforward", {}).get("latest_regime_matrix", {}).items()
+                if v in ("ALLOW_1X", "HALF_SIZE_0_5X", "BLOCK_0X")
+            }
+        return CalibratedRiskProfile(
+            instrument_id="NAS100",
+            risk_cap_pct=risk_cap,
+            decay_baseline=DecayBaseline(
+                instrument_id="NAS100",
+                strategy_id="nas100_h1_donchian20_ny_be_trail_v1",
+                mean_r=mu_bt,
+                std_r=sigma_bt,
+            ),
+            regime_matrix=RegimePermissionMatrix(matrix_raw),
+        )
+
+    raise ValueError(f"No calibrated runtime risk profile for {instrument_id!r} (NO_ENTRY)")
