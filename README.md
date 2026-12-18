@@ -25,7 +25,7 @@
 
 The engine strictly enforces a **Zero-LLM Live Execution Boundary**: Large Language Models and autonomous sub-agents are utilized exclusively offline as engineering and development tooling. All runtime market data evaluation, statistical regime classification, dynamic position sizing, and broker trade executions are 100% deterministic, executed across a polyglot architecture:
 
-- **Python (3.12+)**: High-level strategy orchestration, Tri-Loop runtime architecture (Loop A 2s fast-tick guard, Loop B M15 structural analysis, Virtual Signal Tracker mark-to-market journal, and Signal-Only Admin Dashboard), multi-timeframe feature pipelines, Kronos ONNX Runtime CPU inference, and asynchronous Telegram administration.
+- **Python (3.12+)**: High-level strategy orchestration, Tri-Loop runtime architecture (Loop A 2s fast-tick guard, Loop B structural analysis, Virtual Signal Tracker, and Signal-Only Admin Dashboard), `[ACTIVE - DETERMINISTIC]` `MultiHorizonQuantEngine` (H4/D1/W1 + macro), `LiveDecayMonitor` (2σ), `UniversalSizer`, and asynchronous Telegram administration. *(Note: `Kronos ONNX` is `[RESEARCH TRACK / DEPRECATED IN PROD]`.)*
 - **Rust (PyO3 C-Extension)**: Ultra-low latency backtesting engine, Exness-specific adaptive slippage modeling, and 1,000-iteration Monte Carlo permutation verification.
 - **Go (Watchdog Daemon)**: Independent out-of-process supervisor running locally on `127.0.0.1:20129`, acting as an unbypassable master risk gate, deadman switch, and emergency circuit breaker.
 
@@ -70,19 +70,19 @@ flowchart TD
     PAUSED["State = PAUSED / PRE_NEWS\nAll Entry Signals Inhibited"]
     STCHECK -- "NO — Spread Spike / News" --> PAUSED
 
-    subgraph S3["Stage 3 — Runtime Loop B: M15 Structural Analysis & Kronos Regime (Event-Driven)"]
-        M15EVT["m15_event Triggered\nReplay-Safe Cursor via bar_cursors"]
-        H4CTX["512 Closed H4 Bars Context\n~3.5–4 Months · O(N) Monotonic Gate"]
-        SCALER["Zero-Leakage RollingFeatureScaler\nmax(X.ts) < y.ts — No Lookahead Bias"]
-        KRONOS["Kronos ONNX Runtime CPU\nDeterministic < 5ms · Zero-LLM Boundary"]
-        REGIME["Regime Classified\nBULLISH_TRENDING / BEARISH_TRENDING\nRANGING — Confidence ≥ 0.60"]
+    subgraph S3["Stage 3 — Runtime Loop B: Deterministic Quant Engine & Regime Gate (Event-Driven)"]
+        M15EVT["Closed-Bar Event Triggered\nReplay-Safe Cursor via bar_cursors"]
+        H4CTX["Multi-Horizon Context (H4 / D1 / W1)\nMonotonic Chronological Gate · Zero Lookahead"]
+        QUANT["MultiHorizonQuantEngine [ACTIVE - DETERMINISTIC]\nADX / EMA / Macro + RegimePermissionMatrix + LiveDecayMonitor (2σ)"]
+        KRONOS["Kronos ONNX / KronosML [RESEARCH TRACK]\nNot Active in Production Execution Path"]
+        REGIME["Regime & Permission Resolved\nALLOW_1X · HALF_SIZE_0_5X · BLOCK_0X"]
     end
 
-    subgraph S4["Stage 4 — Multi-Timeframe Strategy Pool & Signal Generation"]
-        ST1["Strategy 1: Volatility Breakout\nM15 Donchian 20 + ATR Expansion > 1.2x MA"]
-        ST2["Strategy 2: Positioning Contrarian\nOANDA Retail Crowding > 75% Skew"]
-        ST3["Strategy 3: Macro Intermarket\n20-Day Delta US TIPS 10Y + DXY Trend"]
-        ST4["Strategy 4: Adaptive Mean-Reversion\nConfirmed RANGING + RSI(14) + Volatility Band"]
+    subgraph S4["Stage 4 — Calibrated Multi-Class Strategy Pool & Signal Generation"]
+        ST1["XAUUSD [ACTIVE - CALIBRATED_PASS]\nH4 Donchian(16) + SL 2.25×ATR + TP 3.0R · BE_TRAIL_1_5 (0.25% Risk)"]
+        ST2["NAS100 [ACTIVE - CALIBRATED_PASS]\nH1 NY-Session (13:00–20:00 UTC) Donchian(20) · BE_TRAIL_1_5 (0.15% Risk)"]
+        ST3["EURUSD & BTCUSD [FAIL-CLOSED - NO_ENTRY]\nRegistered in instrument_registry · runtime_ready=False"]
+        ST4["Legacy M15 Pool [DEPRECATED / FALSIFIED]\nM15 Volatility Breakout · Contrarian · Mean-Reversion"]
         RRGATE["R:R Ratio ≥ 2.0 Mandatory Gate\nRejects All Sub-2.0 Setups"]
         OBSEMIT["Idempotent SignalObservationRecord\nWritten to SQLite WAL"]
     end
@@ -90,7 +90,8 @@ flowchart TD
     DB --> S2
     BARCLOSE -- "YES" --> M15EVT
     STCHECK -- "YES" --> S3
-    M15EVT --> H4CTX --> SCALER --> KRONOS --> REGIME --> S4
+    M15EVT --> H4CTX --> QUANT --> REGIME --> S4
+    H4CTX -. "Offline Comparator" .-> KRONOS
     ST1 --> RRGATE
     ST2 --> RRGATE
     ST3 --> RRGATE
@@ -104,33 +105,32 @@ flowchart TD
 flowchart TD
     OBSEMIT["SignalObservationRecord\nin SQLite WAL"]
 
-    subgraph S5["Stage 5 — Virtual Signal Tracker (2.0s Mark-to-Market Loop)"]
+    subgraph S5["Stage 5 — Virtual Signal Tracker & Calibrated Exit Model"]
         VPOLL["Poll Open Signal Observations\nZero Capital Risk — Pure Forward-Test Journal"]
-        EXIT1["L1: Fixed SL/TP w/ Real Bid/Ask Spread Cost"]
-        EXIT2["L2: Trailing Breakeven at +1.0R\nDynamic Spread Buffer Applied"]
-        EXIT3["L3: Min-Lot 0.01 Partial Skip Handling"]
-        EXIT4["L4: Time Invalidation — 8 M15 Bars / 7200s"]
-        EXIT5["L5: H4 Regime Flip Invalidation"]
+        EXIT1["L1: Mandatory Server-Side SL/TP (2.25×ATR SL, 2.5–3.0R TP)"]
+        EXIT2["L2: BE_TRAIL_1_5 — Move to Breakeven at +1.0R\nTrail by 1.5×ATR Thereafter"]
+        EXIT3["L3: Max-Hold Cap (48 H4 Bars XAUUSD / 36 H1 Bars NAS100)"]
+        EXIT4["L4: H4 Regime Flip & LiveDecayMonitor (2σ) Halt"]
         ROLLOVER["Hard Rollover: Force Exit 15m Before Bank Break\n20:44 UTC Summer / 21:44 UTC Winter"]
         VJRNL["Update Observation Outcome\nDeterministic Net Realized R Recorded"]
     end
 
-    subgraph S6["Stage 6 — Master Risk Gate (Go Watchdog — 127.0.0.1:20129)"]
+    subgraph S6["Stage 6 — Master Risk Gate & UniversalSizer (Go Watchdog — 127.0.0.1:20129)"]
         WDOG["Independent Go Daemon Supervisor\nRead-Only SQLite WAL Isolation — Out-of-Process"]
         RC1["Equity > 0"]
         RC2["Daily Loss < 2.0%"]
         RC3["Max Drawdown < 10.0%"]
-        RC4["Open Positions == 0"]
+        RC4["Open Positions ≤ Cap"]
         RC5["Trades Today < 5"]
-        SIZING["Graduated Liquidity Sizing\nNormal Z ≥ -2.0 → 100% (0.5% risk)\nThin Z < -2.0 → 50% lot\nRollover / Holiday → 0% Blocked"]
+        SIZING["UniversalSizer (Probability-Scaled)\nXAUUSD Cap 0.25% · NAS100 Cap 0.15% (≤ 0.5% Hard Ceiling)\nQuant Prob Tier {0.25x, 0.5x, 1.0x} × Regime × Decay Scale"]
         KILL["Emergency Deadman Switch\nMulti-Stage SIGKILL Escalation\nPersistent Lockfile on Breach"]
     end
 
     subgraph S7["Stage 7 — Broker Bridge Execution (Exness MetaTrader 5)"]
         RLOCK["ExnessBrokerBridge\nthreading.RLock Mutual Exclusion"]
-        SLTP["Mandatory Server-Side SL (1.5×ATR) + TP\nNaked Orders Strictly Prohibited"]
+        SLTP["Mandatory Server-Side SL (2.25×ATR) + TP\nNaked Orders Strictly Prohibited"]
         FILLMODE["Dynamic Fill Mode Selection\nFill-Or-Kill (FOK) / IOC per Broker Capability"]
-        SIGONLY["SIGNAL_ONLY Lock Default\nUnlocked by Operator — GATE-M4 & GATE-M5 Cleared"]
+        SIGONLY["SIGNAL_ONLY Lock Default (execution_enabled=False)\nUnlocked Only by Explicit Operator Approval"]
     end
 
     subgraph S8["Stage 8 — Orchestration & Dual-Stream Telegram Operations"]
@@ -141,7 +141,7 @@ flowchart TD
     end
 
     OBSEMIT --> VPOLL
-    VPOLL --> EXIT1 --> EXIT2 --> EXIT3 --> EXIT4 --> EXIT5 --> ROLLOVER --> VJRNL
+    VPOLL --> EXIT1 --> EXIT2 --> EXIT3 --> EXIT4 --> ROLLOVER --> VJRNL
     OBSEMIT --> WDOG
     WDOG --> RC1
     WDOG --> RC2
@@ -182,39 +182,31 @@ flowchart TD
    - Manages four distinct states: `NORMAL`, `PRE_NEWS_WATCH` (starts $T-10$ min before high-impact release), `PAUSED` ($Z \ge 3.0$ or scheduled release active), and `RECOVERY_CHECK` ($Z < 1.5$ sustained for $K=12$ readings).
    - All trade entry authorizations are blocked unless the system state is strictly `NORMAL`.
 
-3. **Stage 3 — Kronos H4 Regime Classification**:
-   - Evaluates macro technical context using exactly 512 closed H4 bars (~3.5–4 months of calendar gold data).
-   - Validates chronological ascending order ($O(N)$ sweep) and applies `RollingFeatureScaler` isolated strictly to the 512-bar window to eliminate lookahead bias.
-   - Executes deterministic forward pass via ONNX Runtime CPU (`CPUExecutionProvider`) in under 5 milliseconds.
-   - Emits regime probabilities for `BULLISH_TRENDING`, `BEARISH_TRENDING`, and `RANGING` with a confidence threshold $\ge 0.60$.
+3. **Stage 3 — Deterministic Quant Engine & Regime Gate (`[ACTIVE - DETERMINISTIC]`)**:
+   - Evaluates multi-horizon context (H4/D1/W1 + macro policy-rate regime) using `MultiHorizonQuantEngine` with strict ascending temporal ordering ($\max(\text{timestamp}(X)) < \text{timestamp}(y)$).
+   - Applies causal `RegimePermissionMatrix` (`ALLOW_1X`, `HALF_SIZE_0_5X`, `BLOCK_0X`) and `LiveDecayMonitor` (`2σ` circuit breaker calibrated against OOS `(mu_bt, sigma_bt)`).
+   - *Note*: `Kronos ONNX` (`engine/models/kronos/`) and `KronosML` remain **`[RESEARCH TRACK / DEPRECATED IN PROD]`** and do not drive live order execution.
 
-4. **Stage 4 — Strategy Setup & Candidate Generation**:
-   - **Volatility Breakout (M15)**: Penetration of 20-period Donchian channel with ATR volatility expansion ($>1.2\times$ MA) aligned with the active H4 regime.
-   - **Positioning Contrarian (H1/M15)**: Exploits retail crowding extremes ($>75\%$ net long or net short) combined with local breakout confirmation.
-   - **Macro Intermarket**: Directional filter based on 20-day delta changes in US Real Yields (TIPS 10Y) and the US Dollar Index.
-   - **Adaptive Mean-Reversion (M15)**: Activated strictly when the H4 regime is confirmed `RANGING`, utilizing adaptive Bollinger/volatility bands with RSI(14) overbought/oversold confirmation.
-   - Produces an immutable `TradeSignal` requiring a minimum Reward-to-Risk ratio $\ge 2.0$.
+4. **Stage 4 — Calibrated Multi-Class Strategy Pool**:
+   - **`XAUUSD` (`[ACTIVE - CALIBRATED_PASS]`)**: `XauusdH4CalibratedStrategy` — H4 Donchian(16) breakout, `SL = 2.25 × ATR(14)`, `TP = 3.0R`, `BE_TRAIL_1_5` exit, `0.25%` funded risk cap.
+   - **`NAS100` (`[ACTIVE - CALIBRATED_PASS]`)**: `Nas100H1NyDonchianStrategy` — H1 Donchian(20) breakout strictly within US liquidity hours (`13:00–20:00 UTC`), `ADX >= 18`, `SL = 2.25 × ATR(14)`, `TP = 2.5R`, `BE_TRAIL_1_5`, `0.15%` funded risk cap.
+   - **`EURUSD` & `BTCUSD` (`[FAIL-CLOSED - NO_ENTRY]`)**: Registered in `instrument_registry.py` with `runtime_ready=False` until strategies pass all OOS & cost-stress gates.
+   - **Legacy M15 Pool (`[DEPRECATED / FALSIFIED]`)**: M15 Volatility Breakout, Contrarian, and Mean-Reversion M15 are retired from active promotion after failing 3x costed OOS falsifier gates.
 
-5. **Stage 5 — Master Risk Gate & Sizing (Go Daemon)**:
-   - Out-of-process Go supervisor queries SQLite WAL in pure read-only mode (`query_only(true)`).
-   - Validates five pre-order prerequisites: equity $>0$, daily loss $<2.0\%$, cumulative drawdown $<10.0\%$, open positions $=0$, daily trade count $<5$.
-   - Applies graduated liquidity sizing based on tick volume proxy:
-     - Normal volume ($Z_{volume} \ge -2.0$): 100% allocation (0.5% risk budget).
-     - Thin liquidity ($Z_{volume} < -2.0$): Scaled down to 50% lot size using scale-before-floor math.
-     - Rollover / bank holiday: 0% sizing (blocked).
+5. **Stage 5 — Master Risk Gate & UniversalSizer (Go Daemon + Python Sizer)**:
+   - Out-of-process Go supervisor queries SQLite WAL in pure read-only mode (`query_only(true)`), checking equity $>0$, daily loss $<2.0\%$, cumulative drawdown $<10.0\%$, concurrent position cap, and daily trade count $<5$.
+   - `UniversalSizer` computes asset-agnostic lot sizing from account equity, ATR stop distance, `tick_size`/`tick_value`, calibrated per-asset risk caps (`0.25%` XAUUSD / `0.15%` NAS100, bounded by the `0.5%` invariant ceiling), and Quant probability tier (`{0.25x, 0.5x, 1.0x}`), floored to broker `lot_step`.
 
 6. **Stage 6 — Broker Bridge Execution**:
    - Interacts with MetaTrader 5 via `ExnessBrokerBridge`, synchronized across threads using `threading.RLock()`.
-   - Attaches server-side Stop Loss (`1.5 * ATR(14)`) and Take Profit directly to the broker order. Virtual or client-side stop losses are strictly forbidden.
+   - Attaches mandatory server-side Stop Loss (`2.25 × ATR(14)` for calibrated strategies) and Take Profit directly to the broker order; `execution_enabled=False` (`SIGNAL_ONLY`) remains default.
    - Dynamically selects order filling modes (IOC / FOK) respecting broker account capabilities.
 
-7. **Stage 7 — Active 5-Layer Exit Management**:
-   - **Layer 1**: Fixed server-side SL/TP residing permanently on Exness broker servers.
-   - **Layer 2**: Trailing stop advances to Break-Even when floating profit reaches $+1.0\text{R}$, incorporating dynamic spread buffers.
-   - **Layer 3**: Automatic partial liquidation (50% lot size) executed upon reaching $+1.0\text{R}$ target.
-   - **Layer 4**: Time invalidation forcefully closes positions that remain stagnant after 8 M15 candles (2 hours).
-   - **Layer 5**: Regime invalidation immediately liquidates positions if the H4 market regime flips contrary to the trade.
-   - **Hard Rollover Liquidation**: All positions liquidated exactly 15 minutes before daily bank break (`20:44 UTC` Summer / `21:44 UTC` Winter).
+7. **Stage 7 — Exit Management (`BE_TRAIL_1_5` & Hard Rollover)**:
+   - **Server-Side Bracket**: Permanent fixed SL/TP attached at `order_send` on broker servers.
+   - **Breakeven + ATR Trail (`BE_TRAIL_1_5`)**: Moves stop to breakeven once favorable excursion reaches `+1.0R`, then trails at `1.5 × ATR(14)` without relaxing risk.
+   - **Max-Hold & Regime/Decay Guards**: Enforces `max_hold` horizon (`48` H4 bars XAUUSD / `36` H1 bars NAS100) plus `LiveDecayMonitor (2σ)` / regime halt.
+   - **Hard Rollover Liquidation**: All positions liquidated 15 minutes before daily bank break (`20:44 UTC` Summer / `21:44 UTC` Winter).
 
 8. **Stage 8 — Reporting & Dual-Stream Telegram Distribution**:
    - **Admin Control Panel**: Private communication with whitelisted integer `TELEGRAM_ADMIN_ID`, protected by 60s single-use nonces and 15s two-step confirmations for destructive actions (`/pause`, `/resume`, `/force_close`, `/killswitch`).
@@ -229,15 +221,15 @@ flowchart TD
 > The following invariants are immutable hard boundaries. Any pull request, modification, or automated action that violates, loosens, or bypasses these constraints will be rejected immediately with zero exceptions.
 
 ### I. Hard Risk & Capital Allocation Budget
-- **Risk Per Trade**: Exactly **`0.5%`** of current account equity per setup (0.00% tolerance).
+- **Risk Per Trade Ceiling**: Absolute ceiling **`0.5%`** of current account equity per setup (`0.00%` upward tolerance). Calibrated active portfolio allocations are tighter: **`0.25%` (`XAUUSD` H4)** and **`0.15%` (`NAS100` H1)** via `UniversalSizer`.
 - **Daily Loss Circuit Breaker**: Exactly **`2.0%`** of starting equity. If reached, all trading halts until the next calendar day.
 - **Hard Drawdown Killswitch**: Exactly **`10.0%`** from peak high-water mark equity. If breached, the Go Watchdog triggers an emergency liquidation and writes a persistent physical lockfile stopping the process loop.
-- **Position & Trade Limits**: Maximum **1 concurrent open position** and maximum **5 trades per day**. Minimum Reward-to-Risk ratio must be $\ge 2.0$.
+- **Position & Trade Limits**: Maximum **1 concurrent open position per active instrument** and maximum **5 trades per day**. Minimum Reward-to-Risk ratio must be $\ge 2.0$.
 
 ### II. Mandatory Server-Side SL/TP Attachment (Zero Naked Orders)
 - Every trade sent to the MetaTrader 5 broker terminal **MUST** attach server-side Stop Loss and Take Profit levels directly at the moment of order placement (`order_send`).
 - Client-side virtual stop-losses are strictly prohibited. The position must remain protected on broker infrastructure even in the event of hardware power failure, local crash, or network severance.
-- Exit logic follows an unbypassable 5-layer hierarchy: Fixed SL/TP, Dynamic Trailing Stop (+1.0R), Partial Liquidation (50% at +1.0R), Time Invalidation (8 M15 bars / 2 hours), and Regime Invalidation (H4 reversal).
+- Active calibrated exit geometry uses server-side SL/TP + **`BE_TRAIL_1_5`** (breakeven at `+1.0R` then `1.5×ATR` trail), `max_hold` horizon (`48` H4 bars `XAUUSD` / `36` H1 bars `NAS100`), plus `LiveDecayMonitor (2σ)` and regime invalidation. *(Legacy M15 8-bar time invalidation and 50% partial exit are `[DEPRECATED]` for active strategies.)*
 - All open positions **MUST** be liquidated 15 minutes before daily Exness bank break (`20:44 UTC` Summer / `21:44 UTC` Winter).
 
 ### III. Zero-Plaintext Security & DPAPI Isolation
@@ -263,14 +255,21 @@ flowchart TD
 
 ```
 AETERNA - QUANT PROJECT/
+├── .agents/                         # Antigravity CLI Setup (Synced w/ .opencode via sync_agents.py)
+│   ├── agents/                      # 11 specialist role definitions
+│   ├── commands/                    # 6 workflow templates
+│   ├── rules/                       # Workspace auto-rules (aeterna-lead.md, no-overclaim.md)
+│   └── skills/                      # 5 canonical AETERNA skill gates
 ├── .github/                         # Continuous Integration & Repository Security
 │   ├── dependabot.yml               # Security-only monthly dependency advisory scanning
 │   └── workflows/
-│       ├── ci.yml                   # 5-job multi-stack test & verification pipeline
+│       ├── ci.yml                   # Multi-stack CI pipeline + .opencode/.agents sync check
 │       └── codeql.yml               # GitHub CodeQL SAST scanning (Python & Go)
-├── .handoff/                        # Inter-Session State & Agentic Continuity
+├── .handoff/                        # Inter-Session State & Agentic Continuity (gitignored)
 │   ├── latest.md                    # Single Source of Truth for current session state
 │   └── tasks/                       # Self-contained task packets (TASK-M*-*.md)
+├── .opencode/                       # OpenCode CLI Setup (agents, commands, skills)
+├── aeterna.ps1                      # Windows PowerShell launcher & orchestration helper
 ├── db/
 │   └── schema.sql                   # Canonical SQLite WAL schema (market_candles, bar_cursors, signal_obs, news)
 ├── docs/                            # Architectural & Operational Documentation
@@ -282,38 +281,48 @@ AETERNA - QUANT PROJECT/
 │       ├── code-ownership.md        # Ownership matrix and Single Responsibility mapping
 │       ├── invariant-cheatsheet.md  # Single Source of Truth for numerical constants
 │       └── requirements.md          # Requirement Traceability Matrix (RTM M1-M7)
+├── ea/                              # MQL5 Expert Advisors (Split Public vs Internal)
+│   ├── AeternaEA/                   # Public EA package & CalendarFilter/Invariants includes
+│   └── AeternaInternalEA/           # Internal AETERNA execution & MT5 recording EA
 ├── engine/                          # Core Algorithmic & Execution Engines
 │   ├── analysis_engine/             # Mathematical modeling, indicator pipelines, PyO3 FFI
-│   │   ├── python/                  # Python facade, Wilder 1978 indicators, interfaces, types
+│   │   ├── python/                  # Python facade, Wilder 1978 indicators, character_profiler
 │   │   └── rust/                    # PyO3 C-Extension (PnL, Exness slippage, Monte Carlo)
-│   ├── execution/                   # Broker bridge, server-side SL/TP, trailing & scale-out
+│   ├── execution/                   # Broker bridge, server-side SL/TP, pipeline.py, position_manager
 │   ├── ingestion/                   # Data pipelines (MT5 M1/M15/H1/H4 rates, OANDA v20 REST)
 │   ├── models/
-│   │   └── kronos/                  # Kronos H4 ONNX Runtime CPU inference & feature scaler
-│   ├── monitoring/                  # Daily session metrics, SQLite audit ledger, reporting
-│   ├── risk_gate/                   # Graduated liquidity sizing (Z_vol) and pre-rollover guard
-│   ├── runtime/                     # Tri-loop runtime, virtual tracker & observation dashboard
-│   │   ├── loop_a.py                # 2s fast-tick polling, spread guard, M15 event emitter
-│   │   ├── loop_b.py                # M15 analysis loop, Kronos inference, deterministic signal gate
-│   │   ├── virtual_tracker.py       # Mark-to-market virtual forward-test tracker (5-layer exit)
+│   │   ├── quant_engine.py          # [ACTIVE - DETERMINISTIC] MultiHorizonQuantEngine
+│   │   └── kronos/                  # [RESEARCH TRACK / DEPRECATED IN PROD] Kronos ONNX prototype
+│   ├── monitoring/                  # LiveDecayMonitor (2σ), RegimePermissionMatrix, session metrics
+│   ├── risk_gate/                   # UniversalSizer (probability-scaled), AdapterContract, pre-rollover
+│   ├── runtime/                     # Tri-loop runtime, multi-class instrument_registry, dashboard
+│   │   ├── instrument_registry.py   # Multi-asset registry (XAUUSD & NAS100 ready; EURUSD & BTCUSD fail-closed)
+│   │   ├── loop_a.py                # 2s fast-tick polling, spread guard, bar-close emitter
+│   │   ├── loop_b.py                # Event-driven structural analysis & deterministic signal gate
+│   │   ├── virtual_tracker.py       # Mark-to-market virtual forward-test tracker
 │   │   ├── dashboard.py             # Admin-only observation card formatter & purity validator
 │   │   └── runtime_service.py       # Asynchronous TaskGroup orchestrator for tri-loop lifecycle
 │   ├── security/                    # Windows DPAPI encryption, log sanitization, and ACL lockdown
 │   ├── state_machine/               # Online EWMA spread baseline (α=0.08) & Z-score news gate
 │   ├── telegram_bot/                # Admin control panel, 2-step confirmation, signal templates
 │   └── watchdog/                    # Standalone Go daemon (127.0.0.1:20129) & risk circuit breaker
-├── instruments/
-│   └── xauusd/                      # XAUUSD-Specific Strategy Implementations
-│       ├── config/                  # Validated parameters.yaml & Pydantic invariant loader
-│       ├── macro_features/          # FRED API provider (US TIPS 10Y & DXY) with 24h SQLite cache
-│       └── strategies/              # Strategy pool (Volatility Breakout, Contrarian, Mean-Reversion)
-├── scripts/                         # Operational & Verification Tooling
+├── instruments/                     # Multi-Class Instrument Profiles & Strategies
+│   ├── xauusd/                      # [ACTIVE - CALIBRATED_PASS] H4 Donchian(16) BE_TRAIL_1_5 + macro
+│   ├── nas100/                      # [ACTIVE - CALIBRATED_PASS] H1 NY-session Donchian(20) BE_TRAIL_1_5
+│   ├── eurusd/                      # [FAIL-CLOSED - NO_ENTRY] Character, macro rates & research backlog
+│   └── btcusd/                      # [FAIL-CLOSED - NO_ENTRY] 24/7 character & alpha research backlog
+├── scripts/                         # Operational, Calibration, & Verification Tooling
 │   ├── audit_security.py            # Local unified SCA vulnerability auditor (pip, cargo, go)
+│   ├── calibrate_xau_btc.py         # 2015-2026 XAUUSD/BTCUSD plateau & Monte Carlo calibration
+│   ├── calibrate_eur_nas.py         # 2016-2026 HistData+MT5 EURUSD/NAS100 calibration
+│   ├── simulate_portfolio_xau_nas.py# Combined XAUUSD + NAS100 funded DD simulation
+│   ├── sync_agents.py               # Bidirectional .opencode <-> .agents sync & parity check
 │   ├── setup_secrets.py             # Offline interactive DPAPI secret bootstrapping
 │   └── verify_ecosystem.py          # 5-Pillar automated safety & invariant audit runner
-└── tests/                           # Complete Verification Test Suite (234+ deterministic tests)
-    ├── analysis/                    # Backtest runner, indicators, PyO3 parity, Kronos, Macro tests
-    ├── runtime/                     # Loop A, Loop B, Virtual Tracker, RuntimeService golden tests
+└── tests/                           # Complete Verification Test Suite (684 deterministic tests)
+    ├── analysis/                    # Backtest runner, indicators, PyO3 parity, Macro tests
+    ├── e2e/                         # Multi-asset runtime & restart replay E2E tests
+    ├── runtime/                     # Loop A, Loop B, Registry, Virtual Tracker, RuntimeService tests
     └── strategies/                  # Strategy execution, bracket bounds, and regime filter tests
 ```
 
@@ -396,12 +405,13 @@ To ensure high-velocity development without introducing architectural drift, mer
 Never assume correctness without verifiable mechanical proof. All pull requests must pass the following multi-stack audit gates locally prior to submission:
 
 ```powershell
-# 1. Python Unit, Contract, & Financial Golden Tests (186 tests)
+# 1. Python Unit, Contract, & Financial Golden Tests (684 tests)
 uv run pytest tests/ -v
 
-# 2. Python Code Quality, Formatting, & Strict Typing
+# 2. Python Code Quality, Formatting, Strict Typing, & Agent Config Parity
 uv run ruff check .
 uv run pyright
+uv run python scripts/sync_agents.py --check
 
 # 3. Rust Engine Tests & Clippy Linter
 uv run cargo test --locked --manifest-path engine/analysis_engine/rust/Cargo.toml --all --verbose
