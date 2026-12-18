@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from engine.execution.broker_bridge import (
@@ -40,6 +41,7 @@ class DummyTick:
 class DummySymbolInfo:
     trade_stops_level: int = 50
     point: float = 0.01
+    trade_freeze_level: int = 0
 
 
 DEFAULT_INFO = DummySymbolInfo()
@@ -631,3 +633,209 @@ def test_position_manager_tracking_and_no_double_increment() -> None:
     untracked = pm.untrack_position(pos.ticket)
     assert untracked is not None
     assert len(pm.get_active_positions()) == 0
+
+
+def test_be_trail_1_5_mode_skips_partial_and_trails_by_1_5_atr() -> None:
+    """Verify BE_TRAIL_1_5 moves SL to BE at +1R, skips partial close, and trails 1.5*ATR."""
+    mock_bridge = MagicMock(spec=ExnessBrokerBridge)
+    mock_bridge.modify_position_sltp.return_value = ModifyResult(
+        success=True,
+        ticket=1001,
+        new_sl=2750.5,
+        new_tp=2765.0,
+        error_code=0,
+        error_message="OK",
+    )
+    pm = PositionManager(
+        bridge=mock_bridge,
+        exit_mode="BE_TRAIL_1_5",
+        trail_atr_mult=1.5,
+        time_invalidation_bars=192,
+    )
+    pos = _create_sample_buy_pos(current_lot=0.10)
+
+    # Bar 1-8: must NOT liquidate at M15 bar 8 because time_invalidation_bars=192
+    tick_flat = DummyTick(bid=2751.0, ask=2751.3)
+    for idx in range(1, 9):
+        pos, _, close_res = pm.evaluate_trailing_and_scaleout(
+            pos,
+            tick_flat,
+            DEFAULT_INFO,
+            now_mono=float(idx * 10),
+            bar_closed=True,
+            current_atr=10.0,
+        )
+        assert close_res is None
+
+    # Reach +1.0R (open=2750, initial_r=10.0 -> bid=2760.5): BE SL modify, NO partial close
+    tick_be = DummyTick(bid=2760.5, ask=2760.8)
+    pos, mod_res, close_res = pm.evaluate_trailing_and_scaleout(
+        pos,
+        tick_be,
+        DEFAULT_INFO,
+        now_mono=100.0,
+        bar_closed=True,
+        current_atr=10.0,
+    )
+    assert mod_res is not None and mod_res.success
+    assert close_res is None
+    assert pos.be_sl_modified is True
+    assert pos.partial_closed is False
+    assert pos.current_lot == 0.10
+    mock_bridge.close_partial_position.assert_not_called()
+
+    # Trail with ATR=10.0 -> 1.5*ATR=15.0; at bid=2770.0 proposed_sl = 2755.0 (> current_sl=2750.55)
+    tick_trail = DummyTick(bid=2770.0, ask=2770.3)
+    pos, mod_trail, close_trail = pm.evaluate_trailing_and_scaleout(
+        pos,
+        tick_trail,
+        DEFAULT_INFO,
+        now_mono=110.0,
+        bar_closed=True,
+        current_atr=10.0,
+    )
+    assert close_trail is None
+    assert mod_trail is not None and mod_trail.success
+    assert pos.current_sl == 2755.0
+
+
+def test_freeze_level_guard_in_min_stop_distance() -> None:
+    """Verify trade_freeze_level is enforced alongside trade_stops_level."""
+    mock_bridge = MagicMock(spec=ExnessBrokerBridge)
+    pm = PositionManager(bridge=mock_bridge, stops_level_buffer_pts=50.0)
+    tick = DummyTick(bid=2750.0, ask=2750.2)
+    symbol_info = DummySymbolInfo(
+        trade_stops_level=100,
+        trade_freeze_level=400,
+        point=0.01,
+    )
+    min_dist = pm.calculate_min_stop_distance_usd(tick, symbol_info)
+    assert abs(min_dist - 4.50) < 1e-9
+
+
+def test_bootstrap_wires_calibrated_be_trail_1_5_profiles(tmp_path: Path) -> None:
+    """Verify build_runtime_bundle configures BE_TRAIL_1_5 and H4/H1 max_hold for XAUUSD/NAS100."""
+    from engine.runtime.bootstrap import build_runtime_bundle
+    from engine.runtime.instrument_registry import resolve_instrument_binding
+
+    mock_client = MagicMock()
+    mock_client.mt5 = None
+    mock_bot = MagicMock()
+    db_file = str(tmp_path / "test.db")
+
+    xau_binding = resolve_instrument_binding("XAUUSD")
+    xau_bundle = build_runtime_bundle(
+        exness_client=mock_client,
+        control_bot=mock_bot,
+        admin_chat_id=12345,
+        db_path=db_file,
+        instrument=xau_binding.context,
+        strategy_factory=xau_binding.evaluator_factory,
+    )
+    xau_pm = xau_bundle.position_manager
+    assert xau_pm is not None
+    assert xau_pm.exit_mode == "BE_TRAIL_1_5"
+    assert xau_pm.trail_atr_mult == 1.5
+    assert xau_pm.time_invalidation_bars == 192
+
+    nas_binding = resolve_instrument_binding("NAS100")
+    nas_bundle = build_runtime_bundle(
+        exness_client=mock_client,
+        control_bot=mock_bot,
+        admin_chat_id=12345,
+        db_path=db_file,
+        instrument=nas_binding.context,
+        strategy_factory=nas_binding.evaluator_factory,
+    )
+    nas_pm = nas_bundle.position_manager
+    assert nas_pm is not None
+    assert nas_pm.exit_mode == "BE_TRAIL_1_5"
+    assert nas_pm.trail_atr_mult == 1.5
+    assert nas_pm.time_invalidation_bars == 144
+
+
+def test_sync_open_positions_rehydrates_and_cleans_up(tmp_path: Path) -> None:
+    """Verify sync_open_positions rehydrates open MT5 trades from DB and cleans closed ones."""
+    from types import SimpleNamespace
+
+    from engine.shared.db.database import DatabaseManager, TradeRecord
+
+    db_mgr = DatabaseManager(str(tmp_path / "sync.db"))
+    db_mgr.init_db()
+    with db_mgr.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO model_registry (
+                model_version, training_date_utc, data_range,
+                hyperparameters, backtest_metrics, deployed_at_utc, status
+            ) VALUES (
+                'deterministic_quant_v1', '2026-12-18T00:00:00Z',
+                '2015-2026', '{}', '{}', '2026-12-18T00:00:00Z', 'active'
+            )
+            """
+        )
+    db_mgr.insert_trade(
+        TradeRecord(
+            trade_id="MT5-77701",
+            timestamp_entry_utc="2026-12-18T10:00:00Z",
+            pair="XAUUSDm",
+            direction="LONG",
+            data_tag="forward_test",
+            state_machine_state="NORMAL",
+            regime_detected="BULLISH_TRENDING",
+            strategy_selected="xauusd_h4_donchian16_be_trail_v1",
+            confidence_score=80.0,
+            hypothesis="rehydration test",
+            entry_price=2750.0,
+            sl=2740.0,
+            tp=2780.0,
+            lot_size=0.05,
+            spread_at_entry=0.25,
+            model_version_id="deterministic_quant_v1",
+        )
+    )
+
+    mock_bridge = MagicMock(spec=ExnessBrokerBridge)
+    pm = PositionManager(
+        bridge=mock_bridge,
+        exit_mode="BE_TRAIL_1_5",
+        time_invalidation_bars=192,
+    )
+    stale_pos = _create_sample_buy_pos(current_lot=0.04)
+    pm.track_position(stale_pos)
+
+    mt5_open = SimpleNamespace(
+        ticket=77701,
+        identifier=77701,
+        symbol="XAUUSDm",
+        type=0,
+        price_open=2750.0,
+        volume=0.05,
+        sl=2750.5,
+        tp=2780.0,
+        time=1_000_000,
+    )
+
+    # None must fail-safe without clearing memory
+    assert pm.sync_open_positions(None, db_manager=db_mgr) == (0, 0)
+    assert len(pm.get_active_positions()) == 1
+
+    # Sync rehydrates ticket 77701 and untracks closed stale_pos (10001)
+    rehydrated, untracked = pm.sync_open_positions(
+        [mt5_open], db_manager=db_mgr, now_utc_ts=1_000_000 + 3600
+    )
+    assert rehydrated == 1
+    assert untracked == 1
+    active = pm.get_active_positions()
+    assert len(active) == 1
+    restored = active[0]
+    assert restored.ticket == 77701
+    assert restored.initial_sl == 2740.0
+    assert restored.initial_r_pts == 10.0
+    assert restored.spread_at_entry_usd == 0.25
+    assert restored.be_sl_modified is True
+    assert restored.elapsed_bars_m15 == 4
+
+    # When ticket 77701 closes on MT5, empty list untracks it cleanly
+    assert pm.sync_open_positions([], db_manager=db_mgr) == (0, 1)
+    assert pm.get_active_positions() == []

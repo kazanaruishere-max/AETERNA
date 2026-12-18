@@ -235,6 +235,41 @@ class RuntimeService:
             except Exception:
                 logger.exception("Error evaluating PositionManager on M15 close")
 
+    def _resolve_live_atr(self, mt5: Any) -> float | None:
+        """Compute live ATR14 on closed higher-timeframe bars for BE_TRAIL_1_5 mode."""
+        from collections.abc import Iterable, Sized
+
+        if getattr(self.position_manager, "exit_mode", "") != "BE_TRAIL_1_5":
+            return None
+        if not hasattr(mt5, "copy_rates_from_pos"):
+            return None
+        inst_id = getattr(self.instrument, "instrument_id", "")
+        tf_attr = "TIMEFRAME_H1" if inst_id == "NAS100" else "TIMEFRAME_H4"
+        tf = getattr(mt5, tf_attr, None)
+        if not isinstance(tf, int):
+            return None
+        rates = mt5.copy_rates_from_pos(self.symbol, tf, 0, 20)
+        if (
+            not isinstance(rates, Sized)
+            or not isinstance(rates, Iterable)
+            or isinstance(rates, (str, bytes))
+        ):
+            return None
+        if len(rates) < 16:
+            return None
+        closed: list[Any] = list(rates)[:-1]  # type: ignore[reportUnknownArgumentType]
+        trs: list[float] = []
+        for idx in range(1, len(closed)):
+            cur: Any = closed[idx]
+            prev: Any = closed[idx - 1]
+            h = float(cur["high"])
+            l_px = float(cur["low"])
+            prev_c = float(prev["close"])
+            trs.append(max(h - l_px, abs(h - prev_c), abs(l_px - prev_c)))
+        if len(trs) < 14:
+            return None
+        return sum(trs[-14:]) / 14.0
+
     async def evaluate_positions_once(self, bar_closed: bool = True) -> list[Any]:
         """Evaluate active positions via PositionManager if execution is enabled."""
         if not self.execution_enabled or self.position_manager is None:
@@ -251,6 +286,8 @@ class RuntimeService:
 
         tick = None
         symbol_info = None
+        current_atr: float | None = None
+        mt5_positions: list[Any] | None = None
         if client is not None and getattr(client, "mt5", None) is not None:
             mt5 = client.mt5
             lock = getattr(client, "lock", None)
@@ -263,6 +300,14 @@ class RuntimeService:
                             if hasattr(mt5, "symbol_info")
                             else None
                         )
+                        current_atr = self._resolve_live_atr(mt5)
+                        raw_pos = (
+                            mt5.positions_get(symbol=self.symbol)
+                            if hasattr(mt5, "positions_get")
+                            else None
+                        )
+                        if isinstance(raw_pos, (list, tuple)):
+                            mt5_positions = list(raw_pos)  # type: ignore[reportUnknownArgumentType]
                 else:
                     tick = mt5.symbol_info_tick(self.symbol)
                     symbol_info = (
@@ -270,12 +315,34 @@ class RuntimeService:
                         if hasattr(mt5, "symbol_info")
                         else None
                     )
+                    current_atr = self._resolve_live_atr(mt5)
+                    raw_pos = (
+                        mt5.positions_get(symbol=self.symbol)
+                        if hasattr(mt5, "positions_get")
+                        else None
+                    )
+                    if isinstance(raw_pos, (list, tuple)):
+                        mt5_positions = list(raw_pos)  # type: ignore[reportUnknownArgumentType]
             except Exception:
                 logger.exception(
                     "Failed to fetch tick or symbol info for PositionManager"
                 )
 
+        if mt5_positions is not None and hasattr(
+            self.position_manager, "sync_open_positions"
+        ):
+            self.position_manager.sync_open_positions(
+                mt5_positions,
+                db_manager=self.db_manager,
+            )
+
         if hasattr(self.position_manager, "evaluate_bar_closed"):
+            if current_atr is not None:
+                return self.position_manager.evaluate_bar_closed(
+                    current_tick=tick,
+                    symbol_info=symbol_info,
+                    current_atr=current_atr,
+                )
             return self.position_manager.evaluate_bar_closed(
                 current_tick=tick, symbol_info=symbol_info
             )

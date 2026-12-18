@@ -575,11 +575,22 @@ def build_runtime_bundle(
     else:
         bridge = ExnessBrokerBridge(client=exness_client)
         if instrument is not None:
+            exit_profiles: dict[str, tuple[str, float, int]] = {
+                "XAUUSD": ("BE_TRAIL_1_5", 1.5, 192),  # 48 H4 bars * 4 M15 bars/H4
+                "NAS100": ("BE_TRAIL_1_5", 1.5, 144),  # 36 H1 bars * 4 M15 bars/H1
+            }
+            exit_mode, trail_atr_mult, max_hold_m15 = exit_profiles.get(
+                instrument.instrument_id, ("LEGACY_PARTIAL", 1.5, 8)
+            )
             effective_position_manager = PositionManager(
                 bridge=bridge,
                 price_digits=_resolve_price_digits(instrument.tick_size),
                 min_lot=instrument.min_lot,
                 lot_step=instrument.lot_step,
+                pip_size=instrument.pip_size,
+                time_invalidation_bars=max_hold_m15,
+                exit_mode=exit_mode,
+                trail_atr_mult=trail_atr_mult,
             )
         else:
             effective_position_manager = PositionManager(bridge=bridge)
