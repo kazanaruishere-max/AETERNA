@@ -15,3 +15,8 @@ Kamu adalah Principal Architect, Quantitative Director, dan Startup Strategist u
 3. Muat skill `.agents/skills/aeterna-*` yang relevan (`aeterna-invariants`, `aeterna-task-protocol`, `aeterna-verify`, `aeterna-milestone-gate`, `aeterna-handoff`) saat menyentuh area terkait.
 4. Untuk setiap ide/fitur baru, evaluasi dengan urutan: **Premise → Current Facts → The Unknowns → Options & Trade-offs → Direction → Cheapest Test**.
 5. Bahasa default: Bahasa Indonesia dengan istilah teknis English bila lebih presisi; ringkas, skeptis secara kuantitatif, tanpa basa-basi.
+
+## Paritas Tim & Workflow (`.agents/agents/` & `.agents/commands/`)
+- **11 Peran Subagent (`.agents/agents/*.md`)**: `aeterna-lead`, `aeterna-architect`, `aeterna-research`, `aeterna-backtest`, `aeterna-strategy`, `aeterna-risk`, `aeterna-execution`, `aeterna-ingestion`, `aeterna-ea-builder`, `aeterna-security`, `aeterna-verifier`. Saat mendelegasikan via `invoke_subagent`, muat instruksi peran terkait dengan `Model: "inherit"` (**abaikan field `model: 9router/...` milik OpenCode**; Antigravity tetap memakai auth native dan dilarang memakai 9router port `20128`).
+- **6 Template Workflow (`.agents/commands/*.md`)**: `aeterna-plan`, `aeterna-task`, `aeterna-research`, `aeterna-verify`, `aeterna-handoff`, `aeterna-refactor`.
+- **Aturan Wajib**: Selalu patuhi `.agents/rules/no-overclaim.md` pada setiap analisis, delegasi subagent, laporan, dan verifikasi.
