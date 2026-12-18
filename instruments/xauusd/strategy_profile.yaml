@@ -99,3 +99,56 @@ claims:
   live_readiness_claim: NONE
   canary_eligibility: BLOCKED
   note: "No Sharpe/win-rate/PF claimed. Registry wiring is not proof of edge. Strategy follows market only after measured regime + costed gate PASS; no discretionary/LLM behavior."
+
+oos_tier_b_3b_verdict:
+  source_task: TASK-M7-H4-REFINEMENT-03B
+  references:
+    - "Moskowitz, Ooi & Pedersen (2012, JFE) Time Series Momentum"
+    - "LeBeau Chandelier Exit + Donchian/Keltner Breakout (SSRN TSMOM)"
+  swing_h4_the5ers_raw_comm:
+    strategy_id: H4_Donchian20_BO_2.5R_The5ers
+    trades: 218
+    trades_per_week: 0.60
+    mean_net_r_1x: 0.1279
+    mean_net_r_3x: 0.0959
+    net_profit_pct_1x: 14.32
+    max_dd_pct_1x: 7.09
+    annual_pos_frac: 0.7143
+    ci95_low: -0.1753
+    verdict: REJECT_CI95_CONTROL
+  swing_h4_chandelier_the5ers:
+    strategy_id: H4_Donchian20_Chandelier2.8_The5ers
+    trades: 211
+    trades_per_week: 0.58
+    mean_net_r_1x: 0.1613
+    mean_net_r_3x: 0.1293
+    net_profit_pct_1x: 17.63
+    max_dd_pct_1x: 6.87
+    verdict: REJECT_ANNUAL_AND_CI95
+  daytrade_h1_the5ers_overlap:
+    strategy_id: H1_Overlap_13_15UTC_mean_rev
+    trades: 94
+    mean_net_r_1x: -0.1203
+    verdict: RUN_EVIDENCE_REJECT_n_lt_100
+
+calibration_task6:
+  source_task: TASK-M7-CALIBRATION-XAU-BTC-06
+  data_span: "2015-2026 (MT5 XAUUSDm H4, 16296 bars)"
+  verdict: CALIBRATED_PASS
+  canonical_plateau_config:
+    lookback_dc: 16
+    sl_mult: 2.25
+    rr_target: 3.0
+    exit_mode: BE_TRAIL_1_5
+    max_hold: 48
+    strict_plateau_passed: true
+  holdout_pre2020_mean_r: 0.0348
+  holdout_recency24_26_mean_r: 0.2296
+  walkforward_matrix_n: 337
+  walkforward_matrix_1x_r: 0.1296
+  walkforward_matrix_3x_r: 0.1047
+  funded_recommended_risk_pct: 0.25
+  funded_p95_max_dd_pct: 5.37
+  decay_baseline:
+    mu_bt: 0.1296
+    sigma_bt: 1.1125

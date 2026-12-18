@@ -27,6 +27,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from engine.analysis_engine.python.indicators import calculate_atr
+
 SIGNAL_START_MIN = 14 * 60
 SIGNAL_END_MIN = 16 * 60
 EXPANSION_MULT = 2.0
@@ -48,14 +50,10 @@ def prepare_m15(m15: pd.DataFrame) -> dict[str, object]:
     df = m15.copy()
     df["ts"] = pd.to_datetime(df["timestamp_utc"], utc=True)
     df = df.sort_values("ts").reset_index(drop=True)
-    prev = df["close"].shift(1)
-    tr = pd.concat(
-        [df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()],
-        axis=1,
-    ).max(axis=1)
-    df["atr14"] = tr.rolling(ATR_PERIOD).mean()
+    df["atr14"] = calculate_atr(df["high"], df["low"], df["close"], period=ATR_PERIOD)
     df["minute"] = df["ts"].dt.hour * 60 + df["ts"].dt.minute
     df["hour"] = df["ts"].dt.hour
+    df["date"] = df["ts"].dt.date
     return {
         "open": df["open"].to_numpy(dtype=float),
         "high": df["high"].to_numpy(dtype=float),
@@ -64,6 +62,7 @@ def prepare_m15(m15: pd.DataFrame) -> dict[str, object]:
         "atr": df["atr14"].to_numpy(dtype=float),
         "minute": df["minute"].to_numpy(dtype=int),
         "hour": df["hour"].to_numpy(dtype=int),
+        "date": df["date"].to_numpy(),
         "n": len(df),
     }
 
@@ -71,10 +70,11 @@ def prepare_m15(m15: pd.DataFrame) -> dict[str, object]:
 def generate_candidates(a: dict[str, object]) -> list[FailedContinuationCandidate]:
     """Kandidat tradable: satu per jam kalender, entry setelah konfirmasi 3 bar."""
     out: list[FailedContinuationCandidate] = []
-    used_hours: set[int] = set()
+    used_hours: set[tuple[object, int]] = set()
     n = int(a["n"])  # type: ignore[arg-type]
     minute = a["minute"]
     hour = a["hour"]
+    dates = a.get("date")
     high = a["high"]
     low = a["low"]
     close = a["close"]
@@ -83,7 +83,9 @@ def generate_candidates(a: dict[str, object]) -> list[FailedContinuationCandidat
     for i in range(ATR_PERIOD, n - CONFIRM_BARS - 1):
         m = int(minute[i])  # type: ignore[index]
         h = int(hour[i])  # type: ignore[index]
-        if m < SIGNAL_START_MIN or m >= SIGNAL_END_MIN or h in used_hours:
+        d = dates[i] if dates is not None else (i // 96)  # type: ignore[index]
+        key = (d, h)
+        if m < SIGNAL_START_MIN or m >= SIGNAL_END_MIN or key in used_hours:
             continue
         a14 = float(atr[i])  # type: ignore[index]
         hi, lo, ci, oi = float(high[i]), float(low[i]), float(close[i]), float(open_[i])  # type: ignore[index]
@@ -110,6 +112,6 @@ def generate_candidates(a: dict[str, object]) -> list[FailedContinuationCandidat
             continue
         if direction == "SHORT" and entry <= lo:
             continue
-        used_hours.add(h)
+        used_hours.add(key)
         out.append(FailedContinuationCandidate(i, entry_i, direction))
     return out
