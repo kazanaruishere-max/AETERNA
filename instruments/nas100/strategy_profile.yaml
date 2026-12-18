@@ -99,3 +99,44 @@ claims:
   live_readiness_claim: NONE
   canary_eligibility: BLOCKED
   note: "No return, Sharpe, profit factor, or win-rate claimed. canary_blocked=true remains enforced until all UNKNOWN/BLOCKED gates are resolved."
+
+oos_tier_b_3b_verdict:
+  source_task: TASK-M7-H4-REFINEMENT-03B
+  runtime_ready: false
+  references:
+    - "Zarattini & Aziz (SSRN 4416622) Opening Range Breakout + RVOL"
+    - "Connors RSI(2) Pullback + ATR Percentile Gating"
+  daytrade_the5ers_ny_orb:
+    strategy_id: NY_ORB_1430UTC_RVOL_HardFlat
+    trades: 164
+    trades_per_week: 0.72
+    mean_net_r_1x: -0.0361
+    mean_net_r_3x: -0.0715
+    net_profit_pct_1x: -3.29
+    max_dd_pct_1x: 12.39
+    annual_pos_frac: 0.40
+    ci95_low: -0.1801
+    verdict: REJECT
+
+calibration_task8:
+  source_task: TASK-M7-HISTDATA-EUR-NAS-08
+  data_span: "2016-2026 (HistData NSXUSD 2016-2022-07 NY_DST + MT5 USTECm H1, 64502 bars)"
+  parity_2023_passed: true
+  verdict: CALIBRATED_PASS
+  canonical_config:
+    family: NAS_H1_DONCHIAN_NY_V1
+    exit_mode: BE_TRAIL_1_5
+    lookback: 20
+    sl_mult: 2.25
+    rr_target: 2.5
+    session_utc: "13:00-20:00"
+  holdout_pre2020_mean_r: 0.0776
+  holdout_recency24_26_mean_r: 0.0363
+  sensitivity_1x_positive_frac: 1.0
+  walkforward_oos_n: 892
+  walkforward_trades_per_year: 150.4
+  walkforward_1x_r: 0.0770
+  walkforward_3x_r: 0.0579
+  funded_recommended_risk_pct: 0.15
+  funded_p95_max_dd_pct: 5.57
+  funded_p95_consec_losses: 12

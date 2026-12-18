@@ -108,3 +108,44 @@ claims:
   live_readiness_claim: NONE
   canary_eligibility: BLOCKED
   note: "No Sharpe/win-rate/PF claimed. Rejected baseline eurusd_london_momentum_v0 is retired; eurusd_mean_reversion_v0 is a testable HYPOTHESIS pending costed walk-forward evidence (TASK-EURUSD-05B) and resolution of UNKNOWN items."
+
+oos_tier_b_3b_verdict:
+  source_task: TASK-M7-H4-REFINEMENT-03B
+  runtime_ready: false
+  references:
+    - "Hurst / Variance Ratio Regime Switching (arXiv)"
+    - "AQR & Man AHL Volatility Targeting"
+  daytrade_h1_the5ers_overlap_mr:
+    strategy_id: H1_Overlap_13_15UTC_mean_rev
+    trades: 95
+    trades_per_week: 0.42
+    mean_net_r_1x: -0.0155
+    mean_net_r_3x: -0.0675
+    net_profit_pct_1x: -0.85
+    max_dd_pct_1x: 5.03
+    verdict: RUN_EVIDENCE_REJECT_n_lt_100
+  daytrade_h1_the5ers_overlap_pullback:
+    strategy_id: H1_Overlap_13_15UTC_pullback
+    trades: 8
+    mean_net_r_1x: 0.2847
+    verdict: RUN_EVIDENCE_REJECT_n_lt_100
+
+calibration_task8:
+  source_task: TASK-M7-HISTDATA-EUR-NAS-08
+  data_span: "2016-2026 (HistData 2016-2022-07 NY_DST + MT5 EURUSDm H4, 17576 bars)"
+  parity_2023_passed: true
+  verdict: REJECT
+  stage1_winner:
+    family: EUR_RATE_PULLBACK_V1
+    exit_mode: FIXED
+    lookback: 16
+    sl_mult: 2.25
+    rr_target: 2.5
+    dev_1x_r: 0.1398
+    pre2020_1x_r: -0.1149
+    recency24_26_1x_r: -0.0093
+    passed: false
+  walkforward_oos_n: 157
+  walkforward_1x_r: 0.0500
+  walkforward_3x_r: 0.0326
+  note: "Fail-closed: failed Pre-2020 (-0.1149R), Recency (-0.0093R), and trade frequency (27.5/yr < 40/yr); keep runtime_ready=false."

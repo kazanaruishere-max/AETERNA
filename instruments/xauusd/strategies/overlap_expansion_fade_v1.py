@@ -32,6 +32,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from engine.analysis_engine.python.indicators import calculate_atr
+
 SESSION_START_MIN = 13 * 60
 SESSION_END_MIN = 16 * 60
 EXPANSION_MULT = 2.0
@@ -54,14 +56,10 @@ def prepare_m15(m15: pd.DataFrame) -> dict[str, object]:
     df = m15.copy()
     df["ts"] = pd.to_datetime(df["timestamp_utc"], utc=True)
     df = df.sort_values("ts").reset_index(drop=True)
-    prev = df["close"].shift(1)
-    tr = pd.concat(
-        [df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()],
-        axis=1,
-    ).max(axis=1)
-    df["atr14"] = tr.rolling(ATR_PERIOD).mean()
+    df["atr14"] = calculate_atr(df["high"], df["low"], df["close"], period=ATR_PERIOD)
     df["minute"] = df["ts"].dt.hour * 60 + df["ts"].dt.minute
     df["hour"] = df["ts"].dt.hour
+    df["date"] = df["ts"].dt.date
     return {
         "open": df["open"].to_numpy(dtype=float),
         "high": df["high"].to_numpy(dtype=float),
@@ -70,6 +68,7 @@ def prepare_m15(m15: pd.DataFrame) -> dict[str, object]:
         "atr": df["atr14"].to_numpy(dtype=float),
         "minute": df["minute"].to_numpy(dtype=int),
         "hour": df["hour"].to_numpy(dtype=int),
+        "date": df["date"].to_numpy(),
         "n": len(df),
     }
 
@@ -77,10 +76,11 @@ def prepare_m15(m15: pd.DataFrame) -> dict[str, object]:
 def generate_overlap_candidates(a: dict[str, object]) -> list[FadeCandidate]:
     """Satu kandidat pertama per jam di jendela overlap 13:00-16:00 UTC."""
     out: list[FadeCandidate] = []
-    used_hours: set[int] = set()
+    used_hours: set[tuple[object, int]] = set()
     n = int(a["n"])  # type: ignore[arg-type]
     minute = a["minute"]
     hour = a["hour"]
+    dates = a.get("date")
     high = a["high"]
     low = a["low"]
     close = a["close"]
@@ -89,7 +89,9 @@ def generate_overlap_candidates(a: dict[str, object]) -> list[FadeCandidate]:
     for i in range(ATR_PERIOD, n - 1):
         m = int(minute[i])  # type: ignore[index]
         h = int(hour[i])  # type: ignore[index]
-        if m < SESSION_START_MIN or m >= SESSION_END_MIN or h in used_hours:
+        d = dates[i] if dates is not None else (i // 96)  # type: ignore[index]
+        key = (d, h)
+        if m < SESSION_START_MIN or m >= SESSION_END_MIN or key in used_hours:
             continue
         if int(minute[i + 1]) >= SESSION_END_MIN:  # type: ignore[index]
             continue
@@ -110,6 +112,6 @@ def generate_overlap_candidates(a: dict[str, object]) -> list[FadeCandidate]:
             continue
         if direction == "SHORT" and entry <= lo:
             continue
-        used_hours.add(h)
+        used_hours.add(key)
         out.append(FadeCandidate(i, direction, h))
     return out
