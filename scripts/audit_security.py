@@ -74,10 +74,10 @@ def audit_rust() -> tuple[bool, str]:
             return False, f"cargo audit found vulnerabilities:\n{out or err}"
         return True, "No known RustSec vulnerabilities found (cargo audit pass)"
 
-    # Fallback when cargo-audit plugin is not locally installed
+    # Fail-closed when cargo-audit plugin is not locally installed
     return (
-        True,
-        "Cargo.lock intact (Notice: 'cargo-audit' binary not installed locally; install via 'cargo install cargo-audit')",
+        False,
+        "Cargo.lock intact, but 'cargo-audit' binary is not installed locally; install via 'cargo install cargo-audit'",
     )
 
 
@@ -103,8 +103,8 @@ def audit_go() -> tuple[bool, str]:
         return True, "No known Go vulnerabilities found (govulncheck pass via go run)"
 
     return (
-        True,
-        f"Notice: govulncheck could not complete locally ({err.splitlines()[-1] if err else 'unknown'}). go.mod intact.",
+        False,
+        f"govulncheck could not complete locally ({err.splitlines()[-1] if err else 'unknown'}). go.mod intact.",
     )
 
 

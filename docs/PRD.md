@@ -1,6 +1,6 @@
-# Product Requirements Document (PRD) — AI Trading XAUUSD (v1.0)
+# Product Requirements Document (PRD) — AETERNA Quant Engine (Multi-Class v2.0)
 
-Dokumen ini merupakan turunan resmi dari `ai-trading-master-reference.md` (§1–3, §13) serta keputusan klarifikasi tahap planning. Menjadi acuan ruang lingkup produk, kriteria keberhasilan, dan batasan operasional sistem trading kuantitatif XAUUSD.
+Dokumen ini merupakan acuan ruang lingkup produk, kriteria keberhasilan, dan batasan operasional sistem **AETERNA Quant Engine** — platform AI trading & mesin alpha **multi-asset class** (`EURUSD`, `BTCUSD`, `NAS100`, `XAUUSD`). Menyelaraskan rancangan awal (`ai-trading-master-reference.md`) dengan arsitektur **Quant Engine + Algo Engine**.
 
 ---
 
@@ -17,31 +17,29 @@ Sistem kuantitatif generasi sebelumnya menghasilkan backtest 112k pips (2 tahun)
 
 ## 2. Target Pengguna & Roadmap Produk
 
-Pengembangan produk difokuskan solo-founder pada instrumen tunggal (**all-in XAUUSD**) melalui 3 fase bertahap:
+Pengembangan produk berfokus pada **1 instrumen unggulan per sektor (4 sektor inti)** — **Forex (`EURUSD`)**, **Cryptocurrency (`BTCUSD`)**, **Stock Index (`NAS100`)**, dan **Commodities (`XAUUSD`)** — melalui roadmap bertahap:
 
-### Fase 1: Internal Validation & Solo Operator (Milestone 1–5)
-- **Pengguna**: Solo Founder / Developer.
-- **Tujuan**: Validasi stabilitas sistem otomasi, risk watchdog, dan eksekusi broker tanpa intervensi manual tak terjadwal.
-- **Akun**: Standard Demo Exness → Standard Real Exness (modal minimal ~$1,000).
+### Fase 1: Multi-Class Foundation & Internal Funded Validation (Milestone 1–7)
+- **Pengguna**: Solo Founder / Operator.
+- **Tujuan**: Menyatukan Quant Engine (`H4/D1/W1` + makro + kalender multi-mata uang) dan Algo Engine (sizer universal, Go Watchdog agnostik aset, MT5 broker execution + auto-record `trades`), serta memvalidasi tiap instrumen secara terukur pada akun demo / funded 50k.
+- **Akun**: Standard Demo Exness -> Akun Funded 50k (payout bertahap untuk pembiayaan operasional & VPS).
 
-### Fase 2: Private / Trusted Circle (Milestone 6)
-- **Pengguna**: Komunitas tertutup (lingkar terpercaya, non-komersial).
-- **Tujuan**: Menguji transparansi sinyal, stabilitas distribusi alert Telegram, dan verifikasi tracking pihak ketiga (Myfxbook terverifikasi).
-- **Monetisasi**: Bebas biaya (Rp 0), fokus pada pembentukan rekam jejak publik yang transparan dan jujur.
+### Fase 2: Komunitas Intelijen & Dual-Tier Produk
+- **Gratis Komunitas (Hook #1)**: Channel Telegram Intelijen Zona & Arah (non-imperatif, tanpa ajakan transaksi/lot, patuh batas kepatuhan `GATE-VIRTUAL-JOURNAL`).
+- **Copy Trade Premium (Berbayar)**: Format Copy Trade dengan ToS terpisah.
+- **EA Produk Pembeli (Hook #2)**: Robot MQL5 yang mengemas strategi & backtest nyata yang sudah lulus protokol OOS di AETERNA.
+- **Platform AETERNA (Hook #3)**: Ekosistem utama pengelola Quant AI, Algo, sinyal, EA, backtest, dan multi-strategi adaptif.
 
-### Fase 3: Ekspansi Komunitas & Komersialisasi (Pasca-Milestone 7)
-- **Free Tier**: Publik dashboard harian, audit metrik (win rate, max DD, catatan proteksi engine saat news/spread spike).
-- **Premium Tier**: Sinyal real-time per-trade via Telegram privat, lisensi Expert Advisor (EA).
-- **Portofolio MQL5 / Copy Trading**: Dijalankan setelah memiliki modal mandiri dan audit track record terbukti stabil melintasi siklus makro.
-- **Ekspansi Multi-Pair**: Rencana ekspansi ke major pairs (EURUSD, GBPUSD, USDJPY, USDCHF) hanya dipertimbangkan jika XAUUSD telah konsisten stabil minimal 6 bulan.
+### Fase 3: Upgrade Infrastruktur L2 & Skala
+- **Real-Time L2 Market Data**: Diaktifkan setelah cashflow/profit mencapai titik balik modal operasional (50–100 Juta IDR/bulan).
 
 ---
 
 ## 3. Ruang Lingkup Produk (Scope)
 
 ### In-Scope (v1.0)
-- **Instrumen**: XAUUSD murni (spot gold terhadap US Dollar).
-- **Gaya Trading**: Intraday murni. Seluruh posisi wajib ditutup sebelum sesi *rollover* harian Exness.
+- **Instrumen (Multi-Asset Class)**: **Commodities (`XAUUSD`)**, **Forex (`EURUSD`)**, **Stock Index (`NAS100`)**, dan **Cryptocurrency (`BTCUSD`)** — masing-masing terikat ke `InstrumentContext` & `adapter.yaml`.
+- **Gaya Trading & Payoff**: Intraday/swing terukur sesuai karakter tiap sektor, menargetkan rasio **>= 2.0R** (*asymmetric payoff*) serta patuh `SessionPolicy` per aset (rollover Exness untuk FX/Metal, jadwal bursa AS untuk NAS100, kontinu 24/7 untuk Crypto).
 - **Broker & Tipe Akun**:
   - Exness: Akun **Standard** (MT5 Python API) untuk eksekusi, forward test demo, dan live trading. Sumber penentu margin dan leverage operasional.
   - OANDA: Akun v20 REST API untuk scanning sentimen dan *Order/Position Book*.

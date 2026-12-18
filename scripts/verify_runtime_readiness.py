@@ -320,6 +320,7 @@ def _test_watchdog_gate_lifecycle(
         "entry_price": 2000.0,
         "sl_price": 1995.0,
         "account_equity": 1000.0,
+        "contract_size": 100.0,
     }
     res_before = _http_request(
         "http://127.0.0.1:20130/v1/validate_order", method="POST", payload=order

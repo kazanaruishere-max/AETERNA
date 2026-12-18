@@ -42,7 +42,6 @@ from engine.models import (
     TradeDirection,
 )
 from engine.shared.db.database import DatabaseManager
-from instruments.xauusd.strategies.volatility_breakout import SignalType
 
 logger = logging.getLogger("aeterna.runtime.restart_replay")
 
@@ -71,7 +70,7 @@ class MissingCandlesError(Exception):
 class SignalLike(Protocol):
     """Minimal shape of a candidate trading signal from strategy evaluation."""
 
-    signal_type: SignalType
+    signal_type: Any
     entry_price: float
     stop_loss: float
     take_profit: float
@@ -663,7 +662,8 @@ class RestartReplayEngine:
         blocked_created = 0
 
         for sig in signals:
-            if sig.signal_type not in (SignalType.BUY, SignalType.SELL):
+            raw_sig = str(getattr(sig.signal_type, "value", sig.signal_type)).strip().upper()
+            if raw_sig not in ("BUY", "SELL"):
                 continue
             if sig.stop_loss <= 0.0 or sig.take_profit <= 0.0:
                 continue
@@ -672,7 +672,7 @@ class RestartReplayEngine:
             reward = abs(sig.take_profit - sig.entry_price)
             rr_ratio = reward / risk if risk > 0.0 else 0.0
             direction: TradeDirection = (
-                "LONG" if sig.signal_type is SignalType.BUY else "SHORT"
+                "LONG" if raw_sig == "BUY" else "SHORT"
             )
 
             if rr_ratio < self.min_rr_ratio:

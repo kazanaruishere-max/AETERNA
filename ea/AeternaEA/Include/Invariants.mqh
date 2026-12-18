@@ -19,7 +19,9 @@
 #define MIN_SL_DISTANCE_DOLLARS    2.50     // Minimum SL $2.50 (250 points) to avoid spread friction
 #define ATR_SL_MULTIPLIER          1.5      // SL = 1.5 * ATR(14)
 #define ATR_PERIOD                 14       // ATR indicator period
-#define TIME_INVALIDATION_BARS     24       // 24 closed bars (6 hours on M15) to allow full session trend expansion
+#define TIME_INVALIDATION_BARS     24       // 24 closed bars (6 hours on M15) for intraday; 0 disables for H4 swing
+#define TIME_INVALIDATION_H4_BARS  0        // 0 = disabled for H4 swing profiles
+#define THE5ERS_NEWS_BUFFER_SEC    120      // +-2 minute execution blackout per The5ers HS T&C
 #define EWMA_ALPHA                 0.08     // Smoothing factor for spread baseline
 #define Z_THRESHOLD_PAUSE          3.0      // Spike Z >= 3.0 halts new entries
 #define Z_THRESHOLD_RESUME         1.5      // Z < 1.5 calm threshold

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
 
@@ -64,6 +65,7 @@ class AnalysisLoopB:
         min_rr_ratio: float = 2.0,
         virtual_lot: float = 0.01,
         instrument: InstrumentContext | None = None,
+        last_closed_bar_ts_provider: Callable[[], int | None] | None = None,
     ) -> None:
         if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0:
             raise ValueError("bar lookbacks must be positive")
@@ -91,6 +93,7 @@ class AnalysisLoopB:
         self.min_rr_ratio = float(min_rr_ratio)
         self.virtual_lot = float(virtual_lot)
         self.strategy_id = type(strategy_evaluator).__name__
+        self.last_closed_bar_ts_provider = last_closed_bar_ts_provider
 
     async def run_once(self, bar_ts: int) -> SignalObservationRecord | None:
         """Evaluate one closed M15 bar exactly once; None when gated or duplicate.
@@ -153,8 +156,16 @@ class AnalysisLoopB:
             except TimeoutError:
                 continue
             m15_event.clear()
-            triggered_bar_ts = (int(time.time()) // M15_SECONDS) * M15_SECONDS
-            closed_bar_ts = triggered_bar_ts - M15_SECONDS
+            provider_ts = (
+                self.last_closed_bar_ts_provider()
+                if self.last_closed_bar_ts_provider is not None
+                else None
+            )
+            if provider_ts is not None:
+                closed_bar_ts = provider_ts
+            else:
+                triggered_bar_ts = (int(time.time()) // M15_SECONDS) * M15_SECONDS
+                closed_bar_ts = triggered_bar_ts - M15_SECONDS
             if self._is_processed(closed_bar_ts):
                 logger.info(
                     "bar skipped symbol=%s bar_ts=%d reason=stale",

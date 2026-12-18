@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
 
@@ -19,12 +20,15 @@ logger = logging.getLogger("aeterna.runtime.news_sources")
 
 _EXPECTED_SCHEMA_VERSION = 1
 _EXPECTED_SOURCE = "MQL5_CALENDAR"
-_EXPECTED_SOURCE_TIMEZONE = "TRADE_SERVER"
-_REQUIRED_CURRENCY = "USD"
+_EXPECTED_SOURCE_TIMEZONES = {"TRADE_SERVER", "UTC"}
+_DEFAULT_CURRENCIES = ("USD", "EUR")
 _REQUIRED_IMPACT = "HIGH"
 
 
-def load_calendar_snapshot(path: str | Path | None) -> list[datetime]:
+def load_calendar_snapshot(
+    path: str | Path | None,
+    currencies: Sequence[str] | None = None,
+) -> list[datetime]:
     """Load, validate, and extract UTC event timestamps from an MQL5 calendar JSON snapshot."""
     if path is None:
         logger.info("NEWS_SOURCE=NONE reason=path_none")
@@ -71,18 +75,30 @@ def load_calendar_snapshot(path: str | Path | None) -> list[datetime]:
         return []
 
     source_tz = payload.get("source_timezone")
-    if not isinstance(source_tz, str) or source_tz != _EXPECTED_SOURCE_TIMEZONE:
+    if not isinstance(source_tz, str) or source_tz not in _EXPECTED_SOURCE_TIMEZONES:
         logger.warning(
             "NEWS_SOURCE=NONE reason=invalid_or_missing_source_timezone source_timezone=%s",
             str(source_tz),
         )
         return []
 
+    raw_offset_h = payload.get("source_timezone_offset_hours", 0)
+    offset_hours = (
+        float(raw_offset_h)
+        if isinstance(raw_offset_h, (int, float)) and not isinstance(raw_offset_h, bool)
+        else 0.0
+    )
+
     events_raw = payload.get("events")
     if not isinstance(events_raw, list):
         logger.warning("NEWS_SOURCE=NONE reason=events_not_a_list")
         return []
 
+    allowed_currencies = {
+        str(c).strip().upper()
+        for c in (currencies if currencies is not None else _DEFAULT_CURRENCIES)
+        if str(c).strip()
+    }
     valid_events: list[datetime] = []
     for item in cast(list[object], events_raw):
         if not isinstance(item, dict):
@@ -90,13 +106,13 @@ def load_calendar_snapshot(path: str | Path | None) -> list[datetime]:
         ev = cast(dict[str, object], item)
         currency = str(ev.get("currency") or "").strip().upper()
         impact = str(ev.get("impact") or "").strip().upper()
-        if currency != _REQUIRED_CURRENCY or impact != _REQUIRED_IMPACT:
+        if currency not in allowed_currencies or impact != _REQUIRED_IMPACT:
             continue
         raw_ts = ev.get("timestamp_utc") or ev.get("timestamp") or ev.get("time")
         if not raw_ts:
             continue
         try:
-            dt = _parse_utc_datetime(raw_ts)
+            dt = _parse_utc_datetime(raw_ts, offset_hours=offset_hours)
             valid_events.append(dt)
         except (ValueError, TypeError) as exc:
             logger.warning("NEWS_EVENT_PARSE_REJECTED reason=%s", exc)
@@ -108,10 +124,11 @@ def load_calendar_snapshot(path: str | Path | None) -> list[datetime]:
     return valid_events
 
 
-def _parse_utc_datetime(raw: object) -> datetime:
+def _parse_utc_datetime(raw: object, *, offset_hours: float = 0.0) -> datetime:
     """Parse raw timestamp into timezone-aware UTC datetime, failing fast on invalid format."""
+    naive_tz = timezone(timedelta(hours=offset_hours)) if offset_hours != 0.0 else UTC
     if isinstance(raw, datetime):
-        return raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw.astimezone(UTC)
+        return raw.replace(tzinfo=naive_tz).astimezone(UTC) if raw.tzinfo is None else raw.astimezone(UTC)
     if isinstance(raw, (int, float)):
         return datetime.fromtimestamp(raw, tz=UTC)
     if isinstance(raw, str):
@@ -121,5 +138,5 @@ def _parse_utc_datetime(raw: object) -> datetime:
         if val.endswith("Z"):
             val = val[:-1] + "+00:00"
         dt = datetime.fromisoformat(val)
-        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+        return dt.replace(tzinfo=naive_tz).astimezone(UTC) if dt.tzinfo is None else dt.astimezone(UTC)
     raise TypeError(f"Unsupported timestamp type: {type(raw)}")

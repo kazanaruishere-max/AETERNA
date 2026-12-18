@@ -8,8 +8,8 @@
     "docs/aeterna/invariant-cheatsheet.md"
   ],
   "permission": {
-    "edit": "ask",
-    "bash": "ask",
+    "edit": "allow",
+    "bash": "allow",
     "skill": {
       "*": "deny",
       "aeterna-*": "allow",

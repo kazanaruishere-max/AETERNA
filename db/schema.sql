@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS signal_observations (
     partial_skipped_min_lot INTEGER DEFAULT 0,
     r_realized_net REAL DEFAULT 0.0,
     exit_reason TEXT,
+    regime TEXT,
     origin TEXT NOT NULL DEFAULT 'LIVE' CHECK (origin IN ('LIVE', 'REPLAY')),
     replay_id TEXT,
     UNIQUE (symbol, bar_ts, strategy_id)

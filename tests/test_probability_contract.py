@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -14,7 +15,7 @@ from engine.risk_gate.probability_contract import (
 
 
 def _evidence(**overrides: object) -> ProbabilityEvidence:
-    base = {
+    base: dict[str, Any] = {
         "instrument_id": "XAUUSD",
         "venue_symbol": "XAUUSDm",
         "lane_id": "xauusd_intraday_pullback_v0",

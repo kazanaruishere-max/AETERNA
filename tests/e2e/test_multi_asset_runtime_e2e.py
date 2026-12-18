@@ -489,3 +489,31 @@ async def test_zero_broker_execution_and_no_live_connections(
         bot_mock = cast(MagicMock, bundle.dashboard.client)
         bot_mock.send.assert_not_called()
         bot_mock.send_photo.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_multi_asset_runtime_run_forever_concurrent_execution(
+    tmp_path: Path,
+    xauusd_context: InstrumentContext,
+    nas100_context: InstrumentContext,
+) -> None:
+    """Run two RuntimeService.run_forever() tasks concurrently sharing one SQLite DB."""
+    db_path = str(tmp_path / "concurrent_multi_asset.db")
+    bundle_xau, bundle_nas = _build_two_bundles(db_path, xauusd_context, nas100_context)
+    stop_event = asyncio.Event()
+
+    async def _stop_soon() -> None:
+        await asyncio.sleep(0.15)
+        stop_event.set()
+
+    await asyncio.gather(
+        bundle_xau.runtime.run_forever(stop_event),
+        bundle_nas.runtime.run_forever(stop_event),
+        _stop_soon(),
+    )
+
+    db = DatabaseManager(db_path=db_path)
+    state_xau = db.get_instrument_state("XAUUSD", VENUE_ID)
+    state_nas = db.get_instrument_state("NAS100", VENUE_ID)
+    assert state_xau is not None
+    assert state_nas is not None

@@ -325,7 +325,9 @@ def test_main_py_uses_real_emergency_handler() -> None:
     source = main_file.read_text(encoding="utf-8")
     assert "MockEmergencyHandler" not in source, "MockEmergencyHandler must be removed from engine.main"
     assert "from engine.execution.emergency_handler import EmergencyHandler" in source
-    assert "EmergencyHandler(bridge=bridge, client=exness)" in source
+    assert "EmergencyHandler(" in source
+    assert "bridge=bridge" in source
+    assert "client=exness" in source
 
 
 def test_emergency_killswitch_sqlite_operational_error_still_writes_lockfile(

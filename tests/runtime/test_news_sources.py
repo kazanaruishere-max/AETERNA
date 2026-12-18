@@ -99,6 +99,12 @@ def test_load_calendar_snapshot_rejects_non_usd_currency(tmp_path: Path) -> None
             "timestamp_utc": "2026-11-20T12:45:00Z",
         },
         {
+            "name": "BOJ",
+            "currency": "JPY",
+            "impact": "HIGH",
+            "timestamp_utc": "2026-11-20T13:00:00Z",
+        },
+        {
             "name": "CPI",
             "currency": "USD",
             "impact": "HIGH",
@@ -106,6 +112,10 @@ def test_load_calendar_snapshot_rejects_non_usd_currency(tmp_path: Path) -> None
         },
     ]
     assert load_calendar_snapshot(_snap(tmp_path, events)) == [
+        datetime(2026, 11, 20, 12, 45, tzinfo=UTC),
+        datetime(2026, 11, 20, 13, 30, tzinfo=UTC),
+    ]
+    assert load_calendar_snapshot(_snap(tmp_path, events), currencies=("USD",)) == [
         datetime(2026, 11, 20, 13, 30, tzinfo=UTC)
     ]
 
@@ -179,11 +189,11 @@ def test_load_calendar_snapshot_rejects_missing_source_timezone(
     assert "reason=invalid_or_missing_source_timezone" in caplog.text
 
 
-@pytest.mark.parametrize("bad_tz", ["UTC", "SERVER", "GMT", "", None, 123])
+@pytest.mark.parametrize("bad_tz", ["SERVER", "GMT", "", None, 123])
 def test_load_calendar_snapshot_rejects_invalid_source_timezone(
     tmp_path: Path, bad_tz: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Only source_timezone='TRADE_SERVER' is accepted."""
+    """Only explicit TRADE_SERVER or UTC source_timezone is accepted."""
     events = [
         {
             "name": "NFP",

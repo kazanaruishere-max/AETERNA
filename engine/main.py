@@ -19,20 +19,22 @@ import logging
 import os
 import signal
 import sys
-import time
 from pathlib import Path
 
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.emergency_handler import EmergencyHandler
 from engine.ingestion.python.exness_client import ExnessClient
-from engine.monitoring.types import DailyMetrics
+from engine.monitoring.reporter import DailyMetricsReporter
 from engine.runtime.bootstrap import build_runtime_bundle
+from engine.runtime.dashboard import PremiumCopyTradePublisher
 from engine.runtime.instrument_registry import resolve_instrument_binding
+from engine.security.acl import lock_application_storage
 from engine.security.dpapi import (
     DEFAULT_SECRETS_PATH,
     load_trading_secrets_with_source,
 )
 from engine.security.log_sanitizer import LogSanitizer
+from engine.shared.db.database import DatabaseManager
 from engine.telegram_bot.auth import (
     InMemoryEphemeralStore,
     TelegramAdminAuthenticator,
@@ -85,45 +87,20 @@ def resolve_calendar_snapshot_path(
     return DEFAULT_CALENDAR_SNAPSHOT_PATH
 
 
-class RuntimeMetricsCollector:
-    """Collects runtime operational metrics for Telegram /menu dashboard."""
-
-    def __init__(self, start_equity: float = 1000.0) -> None:
-        self.start_equity = start_equity
-        self.current_equity = start_equity
-        self.start_time = time.time()
-
-    def collect_daily_metrics(self, target_date: str | None = None) -> DailyMetrics:
-        now_date = time.strftime("%Y-%m-%d", time.gmtime())
-        return DailyMetrics(
-            date_utc=target_date or now_date,
-            total_trades=0,
-            win_trades=0,
-            loss_trades=0,
-            win_rate_pct=0.0,
-            gross_profit_usd=0.0,
-            gross_loss_usd=0.0,
-            net_pnl_usd=0.0,
-            profit_factor=0.0,
-            max_drawdown_usd=0.0,
-            max_drawdown_pct=0.0,
-            paused_duration_seconds=0.0,
-            active_positions_count=0,
-            current_account_equity=self.current_equity,
-            myfxbook_url="https://www.myfxbook.com",
-        )
-
-
 async def run_trading_loop(
     exness: ExnessClient,
     bot: TelegramControlBot | None,
     stop_event: asyncio.Event,
+    store: InMemoryEphemeralStore | None = None,
 ) -> None:
     """Telegram polling loop — runs concurrently with RuntimeService."""
     logger.info("AETERNA Quant Telegram polling loop active.")
 
     while not stop_event.is_set():
         try:
+            if store is not None:
+                store.sweep_expired()
+
             # 1. Poll Telegram updates if bot is configured
             if bot is not None:
                 updates = await bot.poll_once(timeout=1, limit=10)
@@ -197,19 +174,36 @@ async def main_async() -> int:
             "Could not connect to live MT5 terminal directly (ensure MT5 is running). Operating in standby mode."
         )
 
-    # 3. Setup Telegram Bot Control Panel
+    # 3. Lock storage ACLs, initialize DB + PID file, and setup Telegram Bot Control Panel
+    try:
+        lock_application_storage()
+    except OSError as exc:
+        logger.warning("Failed to apply storage ACL lock: %s", exc)
+
+    db_manager = DatabaseManager("data/trading.db")
+    db_manager.init_db()
+
+    pid_path = Path("data/python_engine.pid")
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+    pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
     tg_token = secrets.get("telegram_bot_token")
     tg_admin_id = int(secrets.get("telegram_admin_id") or 0)
     control_bot: TelegramControlBot | None = None
+    store: InMemoryEphemeralStore | None = None
 
     if tg_token and tg_admin_id:
         store = InMemoryEphemeralStore()
         auth = TelegramAdminAuthenticator(admin_id=tg_admin_id)
         nonce_mgr = TelegramNonceManager(store=store)
         two_step = TelegramTwoStepController(store=store)
-        metrics = RuntimeMetricsCollector()
+        metrics = DailyMetricsReporter(db_manager=db_manager)
         bridge = ExnessBrokerBridge(client=exness)
-        handler = EmergencyHandler(bridge=bridge, client=exness)
+        handler = EmergencyHandler(
+            bridge=bridge,
+            client=exness,
+            db_manager=db_manager,
+        )
 
         control_bot = TelegramControlBot(
             token=tg_token,
@@ -254,14 +248,37 @@ async def main_async() -> int:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, signal_handler)
 
-    # 5. Log operational mode — SIGNAL_ONLY, no live orders
-    logger.info("MODE=SIGNAL_ONLY LIVE_ORDER=DISABLED")
+    # 5. Log operational mode — SIGNAL_ONLY by default unless explicit opt-in
+    execution_enabled = os.getenv("AETERNA_EXECUTION_ENABLED", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    copytrade_enabled = os.getenv("AETERNA_COPYTRADE_ENABLED", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    premium_chat_id = int(os.getenv("AETERNA_PREMIUM_CHAT_ID", "0") or 0)
+    if execution_enabled:
+        logger.info("MODE=DEMO_EXECUTION LIVE_ORDER=OPT_IN")
+    else:
+        logger.info("MODE=SIGNAL_ONLY LIVE_ORDER=DISABLED")
 
     # 6. Build RuntimeBundle — only if MT5 is connected
     calendar_snapshot_path = resolve_calendar_snapshot_path()
     runtime_bundle = None
     if control_bot is not None and tg_admin_id:
         if exness.connected:
+            premium_pub = (
+                PremiumCopyTradePublisher(
+                    client=control_bot,
+                    premium_chat_id=premium_chat_id,
+                    copytrade_enabled=copytrade_enabled,
+                )
+                if copytrade_enabled and premium_chat_id > 0
+                else None
+            )
             runtime_bundle = build_runtime_bundle(
                 exness_client=exness,
                 control_bot=control_bot,
@@ -269,6 +286,8 @@ async def main_async() -> int:
                 calendar_snapshot_path=calendar_snapshot_path,
                 strategy_evaluator=instrument_binding.evaluator_factory(),
                 instrument=instrument_context,
+                execution_enabled=execution_enabled,
+                premium_publisher=premium_pub,
             )
             logger.info(
                 "RuntimeBundle built for symbol=%s",
@@ -289,13 +308,14 @@ async def main_async() -> int:
                     name="runtime-service",
                 )
                 tg.create_task(
-                    run_trading_loop(exness, control_bot, stop_event),
+                    run_trading_loop(exness, control_bot, stop_event, store=store),
                     name="telegram-polling",
                 )
         else:
-            await run_trading_loop(exness, control_bot, stop_event)
+            await run_trading_loop(exness, control_bot, stop_event, store=store)
     finally:
         stop_event.set()
+        pid_path.unlink(missing_ok=True)
         logger.info("Disconnecting MT5 terminal and cleaning resources...")
         exness.disconnect()
         logger.info("AETERNA Quant Engine shutdown complete.")

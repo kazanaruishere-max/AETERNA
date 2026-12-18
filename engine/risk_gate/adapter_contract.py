@@ -33,7 +33,7 @@ _TICK_VALUE_KEYS = (
 _MIN_LOT_KEYS = ("min_lot", "volume_min")
 _LOT_STEP_KEYS = ("lot_step", "volume_step")
 _MAX_LOT_KEYS = ("max_lot", "volume_max")
-_RISK_CAP_KEYS = ("risk_per_trade_pct_max", "risk_per_trade_pct")
+_RISK_CAP_KEYS = ("risk_per_trade_pct_max", "risk_per_trade_pct", "risk_cap_pct")
 _DAILY_KEYS = ("max_daily_loss_pct", "max_daily_loss")
 _DD_KEYS = ("max_drawdown_pct", "max_drawdown_killswitch_pct", "max_drawdown")
 _MAX_POS_KEYS = ("max_positions", "max_concurrent_positions")
@@ -64,13 +64,20 @@ def _first(mapping: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
 def _dec(value: Any, *, percent: bool = False) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
+    out: Decimal | None = None
     try:
-        out = Decimal(str(value))
+        parsed = Decimal(str(value))
+        if parsed.is_finite():
+            out = parsed
     except (InvalidOperation, ValueError):
-        return None
-    if not out.is_finite():
-        return None
-    return out / Decimal(100) if percent else out
+        out = None
+    if out is not None:
+        if percent and out > Decimal(1):
+            return out / Decimal(100)
+        if percent and out > Decimal("0.05"):
+            return out / Decimal(100)
+        return out
+    return None
 
 
 def _required_dec(mapping: Mapping[str, Any], keys: tuple[str, ...]) -> Decimal:

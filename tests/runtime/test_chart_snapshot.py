@@ -137,8 +137,16 @@ def test_render_ohlc_png_title_and_financial_purity() -> None:
         invalidation_level=2735.0,
     )
 
-    # Title must be OBSERVATION
-    assert b"XAUUSD OBSERVATION" in png_bytes
+    # Title must be OBSERVATION (default AETERNA OBSERVATION or symbol-prefixed)
+    assert b"AETERNA OBSERVATION" in png_bytes
+    eur_bytes = render_ohlc_png(
+        candles,
+        zone_low=2740.0,
+        zone_high=2760.0,
+        invalidation_level=2735.0,
+        symbol="EURUSD",
+    )
+    assert b"EURUSD OBSERVATION" in eur_bytes
 
     # No forbidden transaction / signal / account claims in bytes
     forbidden_tokens = (

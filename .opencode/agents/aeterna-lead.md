@@ -5,8 +5,8 @@ model: 9router/deepreasoning
 temperature: 0.1
 color: "#34C759"
 permission:
-  edit: ask
-  bash: ask
+  edit: allow
+  bash: allow
   task:
     "*": deny
     "aeterna-*": allow

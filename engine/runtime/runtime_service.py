@@ -15,12 +15,18 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from engine.analysis_engine.python.types import CandleDict
-from engine.models import BlockedReason, InstrumentContext
+from engine.execution.pipeline import ExecutionCandidate
+from engine.models import BlockedReason, InstrumentContext, SignalObservationRecord
 from engine.runtime.chart_snapshot import render_ohlc_png
-from engine.runtime.dashboard import ObservationCard, SignalOnlyDashboard
+from engine.runtime.dashboard import (
+    CopyTradeSignalCard,
+    ObservationCard,
+    PremiumCopyTradePublisher,
+    SignalOnlyDashboard,
+)
 
 logger = logging.getLogger("aeterna.runtime.runtime_service")
 
@@ -134,6 +140,9 @@ class RuntimeService:
         position_manager: Any | None = None,
         execution_enabled: bool = False,
         instrument: InstrumentContext | None = None,
+        execution_pipeline: Any | None = None,
+        premium_publisher: PremiumCopyTradePublisher | None = None,
+        ledger_provider: Callable[[], Any] | None = None,
     ) -> None:
         if instrument is not None:
             resolved_symbol = instrument.venue_symbol
@@ -152,6 +161,9 @@ class RuntimeService:
         self.chart_candle_provider = chart_candle_provider
         self.position_manager = position_manager
         self.execution_enabled = bool(execution_enabled)
+        self.execution_pipeline = execution_pipeline
+        self.premium_publisher = premium_publisher
+        self.ledger_provider = ledger_provider
         self._published_signal_ids: set[str] = set()
         logger.info(
             "POSITION_MANAGER_WIRING=%s",
@@ -164,6 +176,12 @@ class RuntimeService:
         m15_event = getattr(self.loop_a, "m15_event", None)
         if m15_event is None:
             m15_event = asyncio.Event()
+        pm_m15_event = asyncio.Event()
+        extra_events = getattr(self.loop_a, "extra_m15_events", None)
+        if isinstance(extra_events, list):
+            extra_events.append(pm_m15_event)  # type: ignore[reportUnknownMemberType]
+        else:
+            pm_m15_event = m15_event
 
         try:
             async with asyncio.TaskGroup() as tg:
@@ -171,7 +189,7 @@ class RuntimeService:
                 tg.create_task(self._run_loop_b(m15_event, stop_event))
                 tg.create_task(self._run_virtual_tracker(stop_event))
                 tg.create_task(self._publish_new_observations(stop_event))
-                tg.create_task(self._run_position_manager(m15_event, stop_event))
+                tg.create_task(self._run_position_manager(pm_m15_event, stop_event))
         except* Exception as eg:
             logger.error(
                 "RuntimeService TaskGroup cancelled due to exception: %s",
@@ -314,6 +332,50 @@ class RuntimeService:
             success = self._publish_card_with_optional_chart(card, record.bar_ts)
             if success:
                 self._published_signal_ids.add(record.signal_id)
+                self._dispatch_optional_downstream(record, card)
+
+    def _dispatch_optional_downstream(
+        self, record: SignalObservationRecord, card: ObservationCard
+    ) -> None:
+        """Dispatch optional Premium Copy-Trade and fail-closed ExecutionPipeline."""
+        risk = abs(float(record.entry_px) - float(record.sl_px))
+        rr = abs(float(record.tp_px) - float(record.entry_px)) / risk if risk > 0.0 else 0.0
+        direction: Literal["BUY", "SELL"] = (
+            "BUY" if str(record.order_type).upper() == "BUY" else "SELL"
+        )
+        if self.premium_publisher is not None:
+            self.premium_publisher.publish(
+                CopyTradeSignalCard(
+                    symbol=record.symbol,
+                    direction=direction,
+                    entry_price=float(record.entry_px),
+                    stop_loss=float(record.sl_px),
+                    take_profit=float(record.tp_px),
+                    rr_ratio=rr,
+                    strategy_id=record.strategy_id,
+                    regime=card.regime_bias,
+                    timestamp_utc=card.timestamp_utc,
+                )
+            )
+        if (
+            self.execution_pipeline is not None
+            and self.execution_enabled
+            and self.ledger_provider is not None
+        ):
+            cand = ExecutionCandidate(
+                signal_id=record.signal_id,
+                symbol=record.symbol,
+                direction=direction,
+                entry_price=float(record.entry_px),
+                sl_price=float(record.sl_px),
+                tp_price=float(record.tp_px),
+                strategy_id=record.strategy_id,
+                regime_detected=card.regime_bias,
+                confidence_score=70.0,
+                hypothesis=f"{record.strategy_id} ({card.regime_bias})",
+                spread_at_entry=0.0,
+            )
+            self.execution_pipeline.execute_candidate(cand, self.ledger_provider())
 
     def _publish_card_with_optional_chart(
         self, card: ObservationCard, bar_ts: int
@@ -337,6 +399,7 @@ class RuntimeService:
                 zone_low=card.zone_low,
                 zone_high=card.zone_high,
                 invalidation_level=card.invalidation_level,
+                symbol=card.symbol,
             )
             return self.dashboard.publish_with_chart(card, png_bytes)
         except Exception:

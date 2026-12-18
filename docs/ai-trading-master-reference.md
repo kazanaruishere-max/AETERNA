@@ -1,6 +1,6 @@
 # AI Trading Startup — Master Reference (Final)
 
-Dokumen ini menggantikan `ai-trading-project-reference.md` dan `ai-trading-dev-kickoff-brief.md` — satu sumber kebenaran lengkap dari seluruh sesi brainstorming. Fokus saat ini: **all-in XAUUSD**, uji ke komunitas kecil/private dulu, baru expand kalau sudah terbukti stabil.
+Dokumen ini adalah arsip historis sesi brainstorming awal v1.0 (saat sistem masih berfokus tunggal pada XAUUSD). **Acuan arsitektur & produk aktif** kini mengikuti **Multi-Class AETERNA Quant Engine (`EURUSD`, `BTCUSD`, `NAS100`, `XAUUSD`)** pada `docs/architecture.md` (v2.0) dan `docs/PRD.md` (v2.0).
 
 ---
 
@@ -26,7 +26,7 @@ Dokumen ini menggantikan `ai-trading-project-reference.md` dan `ai-trading-dev-k
 
 ## 2. Roadmap & Fokus
 
-- All-in XAUUSD dulu. Expand ke pair lain (EURUSD, GBPUSD, USDJPY, USDCHF) atau aset lain hanya setelah XAUUSD terbukti stabil dan komunitas mulai ramai.
+- *(Catatan Historis v1.0 — superseded oleh v2.0 Multi-Class `XAUUSD`, `EURUSD`, `NAS100`, `BTCUSD`)*: Rancangan awal v1.0 sempat merencanakan fokus tunggal sebelum diperluas ke arsitektur multi-class 4 sektor.
 - Model bisnis: signal gratis → bangun trust/track record → EA/signal premium → porto MQL5 kalau sudah ada modal.
 
 ## 3. Legal & Compliance

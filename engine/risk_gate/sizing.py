@@ -1,4 +1,7 @@
-"""Financial position sizing engine enforcing strict risk invariant.
+"""DEPRECATED: Legacy XAUUSD-oriented position sizing helper.
+
+Superseded by `engine.risk_gate.universal_sizer.calculate_lot` for all multi-asset
+runtime paths. Retained solely for legacy unit tests in `tests/test_liquidity_sizing.py`.
 
 Enforces financial invariants:
 - REQ-RSK-003: Graduated liquidity sizing (scale before floor).

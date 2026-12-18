@@ -53,11 +53,14 @@ def _text(value: object) -> str:
 
 
 def _multiplier(value: object) -> Decimal | None:
+    dec: Decimal | None = None
     try:
-        dec = Decimal(str(value))
+        parsed = Decimal(str(value))
+        if parsed.is_finite() and parsed in _ALLOWED_MULTIPLIERS:
+            dec = parsed
     except (InvalidOperation, ValueError, TypeError):
-        return None
-    return dec if dec.is_finite() and dec in _ALLOWED_MULTIPLIERS else None
+        dec = None
+    return dec
 
 
 def _identity_ok(ev: ProbabilityEvidence) -> bool:

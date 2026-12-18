@@ -58,6 +58,8 @@ pub struct BacktestConfig {
     /// Used when per-candle spread is unavailable (ASUMSI-M2-07).
     pub default_spread_points: f64,
     pub max_holding_seconds: u64,
+    #[serde(default)]
+    pub is_24_7: bool,
 }
 
 impl Default for BacktestConfig {
@@ -71,6 +73,57 @@ impl Default for BacktestConfig {
             slippage_free_points: 15.0,
             default_spread_points: 20.0,
             max_holding_seconds: 7200,
+            is_24_7: false,
+        }
+    }
+}
+
+impl BacktestConfig {
+    /// 5-digit FX preset (EURUSDm: contract=100k, point=1e-5, pip=1e-4).
+    #[must_use]
+    pub const fn for_eurusd_5digit() -> Self {
+        Self {
+            contract_size: 100_000.0,
+            point_size: 0.00001,
+            pip_size: 0.0001,
+            leverage: 200.0,
+            stop_level_points: 0.0,
+            slippage_free_points: 10.0,
+            default_spread_points: 8.0,
+            max_holding_seconds: 14400,
+            is_24_7: false,
+        }
+    }
+
+    /// 24/7 Crypto preset (BTCUSDm: contract=1.0, continuous trading, no weekly gap rule).
+    #[must_use]
+    pub const fn for_btc_24_7() -> Self {
+        Self {
+            contract_size: 1.0,
+            point_size: 0.01,
+            pip_size: 0.10,
+            leverage: 200.0,
+            stop_level_points: 0.0,
+            slippage_free_points: 20.0,
+            default_spread_points: 640.0,
+            max_holding_seconds: 14400,
+            is_24_7: true,
+        }
+    }
+
+    /// US Index preset (USTECm/NAS100: contract=1.0, point=0.01, pip=0.10).
+    #[must_use]
+    pub const fn for_nas100() -> Self {
+        Self {
+            contract_size: 1.0,
+            point_size: 0.01,
+            pip_size: 0.10,
+            leverage: 200.0,
+            stop_level_points: 0.0,
+            slippage_free_points: 15.0,
+            default_spread_points: 120.0,
+            max_holding_seconds: 14400,
+            is_24_7: false,
         }
     }
 }

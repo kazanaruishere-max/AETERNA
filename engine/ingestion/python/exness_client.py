@@ -54,6 +54,16 @@ class ExnessClient:
     def get_lock(self) -> threading.RLock:
         """Helper to obtain MT5 mutual exclusion lock."""
         return self._lock
+
+    @staticmethod
+    def route_candidates(symbol: str) -> list[str]:
+        """Return ordered broker symbol candidates without mutating caller input."""
+        clean = symbol.strip()
+        if not clean:
+            return []
+        if clean.endswith(("m", "c")):
+            return [clean]
+        return [clean, f"{clean}m", f"{clean}c"]
     @property
     def connected(self) -> bool:
         """Return connection state to MT5 terminal."""
@@ -119,17 +129,12 @@ class ExnessClient:
 
             self._connected = True
 
-            # Auto-detect broker symbol suffix (e.g. XAUUSDm on Exness Standard)
-            if hasattr(self._mt5, "symbol_info"):
-                if self._mt5.symbol_info(self.symbol) is None:
-                    fallback_symbol = f"{self.symbol}m" if not self.symbol.endswith("m") else self.symbol[:-1]
-                    if self._mt5.symbol_info(fallback_symbol) is not None:
-                        logger.info(
-                            "Symbol '%s' not present in broker specifications; auto-detected '%s'",
-                            self.symbol,
-                            fallback_symbol,
-                        )
-                        self.symbol = fallback_symbol
+            if hasattr(self._mt5, "symbol_info") and self._mt5.symbol_info(self.symbol) is None:
+                logger.error(
+                    "Exact symbol '%s' not found on broker (fallback/auto-suffix forbidden per ADR-032/ADR-037)",
+                    self.symbol,
+                )
+                return False
 
             logger.info("Successfully connected to Exness MT5 (Symbol: %s)", self.symbol)
             return True
@@ -192,8 +197,10 @@ class ExnessClient:
             )
         return candles
 
-    def get_current_spread_pips(self) -> float:
-        """Retrieve real-time bid/ask and return spread in pips (0.10 USD = 1.0 pip for Gold)."""
+    def get_current_spread_pips(self, pip_size: float = 0.1) -> float:
+        """Retrieve real-time bid/ask and return spread normalized by pip_size."""
+        if pip_size <= 0.0:
+            raise ValueError(f"pip_size must be positive, got {pip_size}")
         with self._lock:
             if not self._connected or not self._mt5:
                 raise ExnessIngestionError("MT5 terminal is not connected.")
@@ -202,6 +209,5 @@ class ExnessClient:
             if tick is None:
                 raise ExnessIngestionError(f"Failed to fetch tick for {self.symbol}")
 
-            spread_usd = float(tick.ask - tick.bid)
-            # For XAUUSD, 1 standard pip = 0.10 USD (point = 0.01)
-            return round(spread_usd * 10.0, 2)
+            spread_price = float(tick.ask - tick.bid)
+            return round(spread_price / pip_size, 2)

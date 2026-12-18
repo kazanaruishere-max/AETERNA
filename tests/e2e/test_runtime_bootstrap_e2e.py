@@ -287,7 +287,7 @@ async def test_e2e_tick_to_observation_to_admin_publish(tmp_path: Any) -> None:
         assert b"IHDR" in photo_bytes
         assert b"IDAT" in photo_bytes
         assert b"IEND" in photo_bytes
-        assert b"XAUUSD OBSERVATION" in photo_bytes
+        assert b"XAUUSDM OBSERVATION" in photo_bytes
 
         text = str(payload.get("text", "")).lower()
         for token in PROHIBITED_TOKENS:
@@ -458,7 +458,7 @@ def test_e2e_news_source_is_explicit(caplog: pytest.LogCaptureFixture) -> None:
 def test_e2e_regime_source_is_explicit(
     caplog: pytest.LogCaptureFixture, tmp_path: Any
 ) -> None:
-    """Bootstrap must log REGIME_SOURCE=KRONOS_MEMO."""
+    """Bootstrap must log REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200."""
     exness = _make_mock_exness(BAR_TS)
     control_bot = _make_mock_control_bot([])
     with caplog.at_level(logging.INFO, logger="aeterna.runtime.bootstrap"):
@@ -470,7 +470,7 @@ def test_e2e_regime_source_is_explicit(
             symbol="XAUUSDm",
             strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
         )
-    assert "REGIME_SOURCE=KRONOS_MEMO" in caplog.text
+    assert "REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -929,3 +929,61 @@ async def test_e2e_position_manager_m15_event_loop_a_integration(
     stop_event.set()
     bundle.loop_a.m15_event.set()
     await asyncio.wait_for(pm_task, timeout=2.0)
+
+
+@pytest.mark.asyncio
+async def test_e2e_multiclass_eurusd_btcusd_nas100_wiring(tmp_path: Any) -> None:
+    """Verify multi-asset bootstrap wiring for EURUSD (5-digit), BTCUSD (24x7), and NAS100 (Index)."""
+    from engine.ingestion.python.exness_client import ExnessClient
+    from engine.models import InstrumentContext
+    from engine.runtime.chart_snapshot import render_ohlc_png
+    from engine.runtime.virtual_tracker import (
+        Crypto24x7SessionPolicy,
+        IndexSessionPolicy,
+        session_policy_for_instrument,
+    )
+
+    assert ExnessClient.route_candidates("EURUSD") == ["EURUSD", "EURUSDm", "EURUSDc"]
+    assert isinstance(session_policy_for_instrument("BTCUSD"), Crypto24x7SessionPolicy)
+    assert isinstance(session_policy_for_instrument("NAS100"), IndexSessionPolicy)
+
+    eur_ctx = InstrumentContext(
+        instrument_id="EURUSD",
+        venue_id="exness_mt5",
+        venue_symbol="EURUSDm",
+        display_name="EUR/USD",
+        strategy_id="eurusd_intraday_v1",
+        contract_size=100_000.0,
+        tick_size=0.00001,
+        tick_value=1.0,
+        min_lot=0.01,
+        lot_step=0.01,
+        pip_size=0.0001,
+        config_hash="0" * 64,
+    )
+    exness = _make_mock_exness(BAR_TS)
+    control_bot = _make_mock_control_bot([])
+    bundle = build_runtime_bundle(
+        exness_client=exness,
+        control_bot=control_bot,
+        admin_chat_id=ADMIN_CHAT_ID,
+        db_path=str(tmp_path / "eurusd.db"),
+        symbol="EURUSDm",
+        instrument=eur_ctx,
+        strategy_evaluator=_DeterministicEvaluator(SignalType.BUY),  # type: ignore[arg-type]
+    )
+    assert bundle.runtime.position_manager is not None
+    assert bundle.runtime.position_manager.price_digits == 5
+    candles: list[CandleDict] = [
+        {
+            "timestamp_utc": _iso_utc(BAR_TS + i * 900),
+            "open": 1.0850,
+            "high": 1.0860,
+            "low": 1.0840,
+            "close": 1.0855,
+            "tick_volume": 100,
+        }
+        for i in range(10)
+    ]
+    png = render_ohlc_png(candles, symbol="EURUSDm")
+    assert b"EURUSDM OBSERVATION" in png

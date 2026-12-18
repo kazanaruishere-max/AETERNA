@@ -123,6 +123,10 @@ class DatabaseManager:
                 conn.execute(
                     "ALTER TABLE signal_observations ADD COLUMN replay_id TEXT;"
                 )
+            if "regime" not in cols:
+                conn.execute(
+                    "ALTER TABLE signal_observations ADD COLUMN regime TEXT;"
+                )
 
         # 2. blocked_signals: origin DEFAULT 'LIVE', replay_id, idx_blocked_signals_dedup
         table_blocked = conn.execute(

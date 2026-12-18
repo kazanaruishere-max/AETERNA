@@ -57,11 +57,13 @@ class FastTickLoopA:
         self.state_machine = state_machine
         self.db_manager = db_manager
         self.m15_event = m15_event
+        self.extra_m15_events: list[asyncio.Event] = []
         self.instrument: InstrumentContext | None = instrument
         self.symbol: str = resolved_symbol
         self.pip_multiplier: float = pip_multiplier
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.last_bar_m15_ts: int | None = None
+        self.last_closed_bar_ts: int | None = None
 
     def _fetch_latest_tick(self) -> Any:
         """Read the newest tick under the shared MT5 RLock (runs off-loop)."""
@@ -148,8 +150,11 @@ class FastTickLoopA:
         """Set m15_event once per new M15 bar so Loop B runs on bar close."""
         bar_m15_ts = (tick_time_seconds // M15_SECONDS) * M15_SECONDS
         if self.last_bar_m15_ts is not None and bar_m15_ts > self.last_bar_m15_ts:
+            self.last_closed_bar_ts = self.last_bar_m15_ts
             logger.info("M15 bar closed at %d; waking Loop B", self.last_bar_m15_ts)
             self.m15_event.set()
+            for extra_ev in self.extra_m15_events:
+                extra_ev.set()
         self.last_bar_m15_ts = bar_m15_ts
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:

@@ -34,19 +34,20 @@ if ($engine) {
 
     $WatchdogDir = Join-Path $ProjectRoot "engine\watchdog"
     $WatchdogExe = Join-Path $WatchdogDir "watchdog.exe"
-    if (-not (Test-Path $WatchdogExe)) {
-        Write-Host "Compiling independent Go Risk Watchdog daemon..." -ForegroundColor Yellow
-        Push-Location $WatchdogDir
-        try {
-            & go build -o watchdog.exe .
-        } finally {
-            Pop-Location
-        }
-        Write-Host "Go Watchdog compiled successfully." -ForegroundColor Green
+    $DbPath = Join-Path $ProjectRoot "data\trading.db"
+    $PidFilePath = Join-Path $ProjectRoot "data\python_engine.pid"
+
+    Write-Host "Compiling independent Go Risk Watchdog daemon..." -ForegroundColor Yellow
+    Push-Location $WatchdogDir
+    try {
+        & go build -o watchdog.exe .
+    } finally {
+        Pop-Location
     }
+    Write-Host "Go Watchdog compiled successfully." -ForegroundColor Green
 
     Write-Host "Spawning Go Risk Watchdog Daemon on 127.0.0.1:20129..." -ForegroundColor Yellow
-    $WatchdogProcess = Start-Process -FilePath $WatchdogExe -WorkingDirectory $WatchdogDir -PassThru -WindowStyle Hidden
+    $WatchdogProcess = Start-Process -FilePath $WatchdogExe -WorkingDirectory $ProjectRoot -ArgumentList @("-db", $DbPath, "-pid-file", $PidFilePath) -PassThru -WindowStyle Hidden
     Write-Host "Go Watchdog running in background (PID: $($WatchdogProcess.Id))." -ForegroundColor Green
 
     $maxRetries = 10

@@ -57,6 +57,9 @@ fn parse_config(dict_opt: Option<&Bound<'_, PyDict>>) -> PyResult<BacktestConfig
     if let Some(item) = dict.get_item("max_holding_seconds")? {
         cfg.max_holding_seconds = item.extract::<u64>()?;
     }
+    if let Some(item) = dict.get_item("is_24_7")? {
+        cfg.is_24_7 = item.extract::<bool>()?;
+    }
     Ok(cfg)
 }
 

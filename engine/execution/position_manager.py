@@ -126,6 +126,11 @@ class PositionManager:
         be_trigger_r: float = 1.0,
         trailing_ratchet_r: float = 2.0,
         active_position: PositionState | None = None,
+        price_digits: int = 2,
+        min_lot: float = 0.01,
+        lot_step: float = 0.01,
+        pip_size: float = 0.1,
+        time_invalidation_bars: int = 8,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -134,6 +139,11 @@ class PositionManager:
         self.deadband_usd = deadband_usd
         self.be_trigger_r = float(be_trigger_r)
         self.trailing_ratchet_r = float(trailing_ratchet_r)
+        self.price_digits = int(price_digits)
+        self.min_lot = float(min_lot)
+        self.lot_step = float(lot_step)
+        self.pip_size = float(pip_size)
+        self.time_invalidation_bars = int(time_invalidation_bars)
         self.active_position = active_position
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
@@ -188,11 +198,16 @@ class PositionManager:
         return results
 
     def calculate_break_even_sl(self, pos: PositionState) -> float:
-        """Calculate break-even SL using absolute entry spread and slippage cushion."""
-        be_offset_usd = pos.spread_at_entry_usd + self.slippage_cushion_usd
+        """Calculate break-even SL using entry spread and pip-scaled slippage cushion."""
+        cushion = (
+            self.slippage_cushion_usd
+            if self.pip_size >= 0.01
+            else min(self.slippage_cushion_usd, 2.0 * self.pip_size)
+        )
+        be_offset_price = pos.spread_at_entry_usd + cushion
         if pos.direction == "BUY":
-            return round(pos.open_price + be_offset_usd, 2)
-        return round(pos.open_price - be_offset_usd, 2)
+            return round(pos.open_price + be_offset_price, self.price_digits)
+        return round(pos.open_price - be_offset_price, self.price_digits)
 
     def calculate_min_stop_distance_usd(
         self, current_tick: Any, symbol_info: Any
@@ -209,15 +224,19 @@ class PositionManager:
         return min_stop_distance_pts * point_size
 
     @staticmethod
-    def resolve_partial_close_lot(current_lot: float) -> tuple[float, float]:
-        """Calculate 50% partial close volume and remaining volume with 0.01 lot resolution.
-
-        # ponytail: static 50% scale-out; upgrade to dynamic tiered scale-out if multi-target exit is enabled.
-        """
-        if current_lot <= 0.01:
+    def resolve_partial_close_lot(
+        current_lot: float,
+        min_lot: float = 0.01,
+        lot_step: float = 0.01,
+    ) -> tuple[float, float]:
+        """Calculate 50% partial close volume and remaining volume using instrument lot_step."""
+        if current_lot <= min_lot or lot_step <= 0.0:
             return 0.0, round(current_lot, 2)
         raw_close = current_lot * 0.5
-        close_lot = math.floor(round(raw_close * 100.0, 8)) / 100.0
+        steps = math.floor(round(raw_close / lot_step, 8))
+        close_lot = round(steps * lot_step, 2)
+        if close_lot < min_lot:
+            return 0.0, round(current_lot, 2)
         remaining_lot = round(current_lot - close_lot, 2)
         return close_lot, remaining_lot
 
@@ -225,7 +244,9 @@ class PositionManager:
         self, pos: PositionState
     ) -> tuple[PositionState, PartialCloseResult]:
         """Execute 50% partial close deal and re-anchor new ticket via POSITION_IDENTIFIER."""
-        close_lot, expected_rem_lot = self.resolve_partial_close_lot(pos.current_lot)
+        close_lot, expected_rem_lot = self.resolve_partial_close_lot(
+            pos.current_lot, min_lot=self.min_lot, lot_step=self.lot_step
+        )
         close_res = self.bridge.close_partial_position(
             ticket=pos.ticket,
             position_identifier=pos.position_identifier,
@@ -291,10 +312,11 @@ class PositionManager:
             return dataclasses.replace(pos, last_modify_time_mono=now), mod_res, None
 
         pos = pos.with_break_even_sl(target_sl, now)
-        if pos.current_lot <= 0.01:
+        if pos.current_lot <= self.min_lot:
             logger.info(
-                "Partial close skipped for %s: lot <= 0.01 (SKIPPED_MIN_LOT)",
+                "Partial close skipped for %s: lot <= min_lot %.2f (SKIPPED_MIN_LOT)",
                 pos.ticket,
+                self.min_lot,
             )
             return pos, mod_res, None
 
@@ -313,7 +335,7 @@ class PositionManager:
         ask = float(current_tick.ask)
 
         if pos.direction == "BUY":
-            proposed_sl = round(bid - pos.initial_r_pts, 2)
+            proposed_sl = round(bid - pos.initial_r_pts, self.price_digits)
             if (
                 proposed_sl <= pos.current_sl
                 or (proposed_sl - pos.current_sl) < self.deadband_usd
@@ -321,7 +343,7 @@ class PositionManager:
                 return pos, None
             market_dist = bid - proposed_sl
         else:
-            proposed_sl = round(ask + pos.initial_r_pts, 2)
+            proposed_sl = round(ask + pos.initial_r_pts, self.price_digits)
             if (
                 proposed_sl >= pos.current_sl
                 or (pos.current_sl - proposed_sl) < self.deadband_usd
@@ -407,7 +429,7 @@ class PositionManager:
                 pos, current_tick, symbol_info, now
             )
 
-        if not pos.partial_closed and pos.current_lot > 0.01:
+        if not pos.partial_closed and pos.current_lot > self.min_lot:
             pos, close_res = self._execute_partial_close(pos)
             return pos, None, close_res
 
@@ -415,20 +437,36 @@ class PositionManager:
         return pos, mod_res, None
 
     @staticmethod
-    def is_time_invalidated(elapsed_bars_m15: int, current_r: float = 0.0) -> bool:
-        """Lapis 4 Time Invalidation: force close if market is stagnant for 8 closed M15 bars (2 hours)."""
-        return elapsed_bars_m15 >= 8
+    def is_time_invalidated(
+        elapsed_bars_m15: int,
+        current_r: float = 0.0,
+        max_bars: int = 8,
+    ) -> bool:
+        """Lapis 4 Time Invalidation: force close after max_bars (<=0 disables for H4 swing)."""
+        del current_r
+        if max_bars <= 0:
+            return False
+        return elapsed_bars_m15 >= max_bars
+
+    def is_position_time_invalidated(self, pos: PositionState, current_r: float = 0.0) -> bool:
+        """Evaluate instance-configured time invalidation horizon for a tracked position."""
+        return self.is_time_invalidated(
+            pos.elapsed_bars_m15,
+            current_r=current_r,
+            max_bars=self.time_invalidation_bars,
+        )
 
     @staticmethod
     def is_rollover_window(dt_utc: datetime) -> bool:
-        """Lapis 5 Pre-Rollover Force Close: 15 mins before daily break (20:44 UTC summer, 21:44 UTC winter)."""
-        return (dt_utc.hour == 20 and dt_utc.minute >= 44) or (
-            dt_utc.hour == 21 and dt_utc.minute >= 44
-        )
+        """Lapis 5 Pre-Rollover Force Close: DST-aware 15 mins before daily break."""
+        from engine.risk_gate.liquidity import RolloverFilter
+
+        return RolloverFilter.is_in_rollover_buffer(dt_utc)
 
     @staticmethod
     def is_regime_invalidated(direction: OrderDirection, current_regime: str) -> bool:
         """Lapis 5 Regime Invalidation: emergency exit if H4 macro trend flips contrary."""
-        if direction == "BUY" and current_regime == "BEARISH_TRENDING":
+        norm = str(current_regime).strip().upper()
+        if direction == "BUY" and norm in ("BEARISH_TRENDING", "TRENDING_BEARISH"):
             return True
-        return bool(direction == "SELL" and current_regime == "BULLISH_TRENDING")
+        return bool(direction == "SELL" and norm in ("BULLISH_TRENDING", "TRENDING_BULLISH"))
