@@ -16,7 +16,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
-import MetaTrader5 as mt5
+try:
+    import MetaTrader5 as mt5
+except ImportError:  # pragma: no cover - Windows-only MT5 package
+    mt5 = None  # type: ignore[assignment]
 
 SYMBOLS = ("XAUUSDm", "BTCUSDm")
 CANDIDATE_OFFSETS_H = (0, 2, 3, 7)

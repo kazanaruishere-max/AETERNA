@@ -17,7 +17,10 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import MetaTrader5 as mt5
+try:
+    import MetaTrader5 as mt5
+except ImportError:  # pragma: no cover - Windows-only MT5 package
+    mt5 = None  # type: ignore[assignment]
 import numpy as np
 import pandas as pd
 
