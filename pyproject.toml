@@ -42,13 +42,9 @@ target-version = "py312"
 exclude = [
     "docs",
     "engine/ingestion",
-    "engine/models",
-    "engine/shared",
-    "engine/telegram_bot",
     "instruments",
     "tests/test_database.py",
     "tests/test_ingestion.py",
-    "tests/test_telegram_templates.py",
 ]
 
 [build-system]

@@ -1,0 +1,83 @@
+# EURUSD Adapter Contract (Field-Evidence Updated - no runtime wiring)
+
+metadata:
+  instrument_id: EURUSD
+  venue_id: exness_standard_mt5_local
+  venue_symbol: EURUSDm
+  evidence_label: FACT  # symbol/contract fields verified read-only on local MT5; H4/H1 deep export FACT (2022-08-01..); M15 deep export BLOCKED (Invalid params); commission/slippage/ad-hoc holidays/full EUR calendar/walk-forward remain UNKNOWN
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  source_task: TASK-EURUSD-03A
+  date_utc: "2026-12-07"
+
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+  validation_rule: "Runtime must resolve only exact venue_symbol. If absent/mismatch -> NO_ENTRY and instrument state PAUSED. No silent substitution."
+
+contract_spec:
+  venue_symbol_expected: EURUSDm                 # FACT (exact match verified via MT5 symbol_info)
+  venue_symbol_verified: true                    # FACT (MT5 read-only symbol_info('EURUSDm'): visible=True, trade_mode=4)
+  contract_size: 100000.0                       # FACT canonical alias (same value as contract_size_units_per_lot)
+  contract_size_units_per_lot: 100000.0          # FACT (MT5 trade_contract_size=100000.0)
+  tick_size: 0.00001                             # FACT (MT5 trade_tick_size=1e-05)
+  tick_value: 1.0                                # FACT canonical alias (same value as tick_value_usd_per_lot_per_tick)
+  tick_value_usd_per_lot_per_tick: 1.0           # FACT (MT5 trade_tick_value=1.0)
+  min_lot: 0.01                                  # FACT (MT5 volume_min=0.01)
+  lot_step: 0.01                                 # FACT (MT5 volume_step=0.01)
+  max_lot: 200.0                                 # FACT (MT5 volume_max=200.0)
+  pip_size: 0.0001                               # FACT (EURUSD convention; 10 * point)
+  quote_currency: USD                            # FACT (MT5 currency_profit=USD)
+  base_currency: EUR                             # FACT (MT5 currency_base=EUR)
+  margin_currency: EUR                           # FACT (MT5 currency_margin=EUR)
+  pricing_decimals: 5                            # FACT (MT5 digits=5)
+
+session_rollover:
+  timezone: UTC
+  trading_window: "Mon-Fri continuous; US-ET aligned weekend close: Fri 21:00 UTC -> Sun 21:00 UTC (US DST/EDT), Fri 22:00 UTC -> Sun 22:00 UTC (US STD/EST)"  # FACT (MT5 M15 bars verified across 2026-03-06, 2026-07-10, 2026-10-23, 2026-10-30, 2026-11-27, 2026-12-04)
+  daily_rollover_policy_ref: "No intraday >15m break observed in 1000-bar winter or DST transition samples; swap_rollover3days=3 (Wed)"  # FACT (MT5 M15 + symbol_info)
+  rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md)
+  weekend_close_policy: "Close before Fri 20:45 UTC (US DST/EDT) or Fri 21:45 UTC (US STD/EST) — 15m before observed weekend close"  # FACT (DST shift verified via MT5 M15; 15m buffer is project invariant)
+  dst_holiday_policy: "US-ET DST verified (21:00 UTC EDT / 22:00 UTC EST); full-day closures observed Xmas 2025 (Dec 24 21:45 UTC -> Dec 25 22:00 UTC) and New Year 2026 (Dec 31 21:45 UTC -> Jan 1 22:00 UTC); Good Friday 2026 normal Fri close. Ad-hoc early-close holidays remain UNKNOWN."  # FACT (DST + Xmas/NY/Good Friday) / UNKNOWN (ad-hoc early-close holidays)
+  fail_closed_when_session_unverified: true
+
+cost_model_ref:
+  spread_float: true                             # FACT (MT5 spread_float=True)
+  observed_spread_pips_tick: 0.6                 # FACT (MT5 tick snapshot 2026-12-07T12:32:17+00:00)
+  observed_spread_pips_m15_p50: 0.8              # FACT (1000 M15 bars: min=0.5, p50=0.8, p90=0.8, max=6.3 pips)
+  observed_spread_pips_m15_max: 6.3              # FACT (1000 M15 bars)
+  swap_long_points: -5.8                         # FACT (MT5 swap_long=-5.8, triple swap Wednesday)
+  swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
+  commission_usd_per_lot: UNKNOWN                # UNKNOWN (HYPOTHESIS: 0 on Exness Standard; MT5 history_deals_get(*EURUSD*)=0 deals)
+  slippage_pips: UNKNOWN                         # UNKNOWN (0 EURUSDm deals in MT5 deal history; not measured from fills)
+
+risk_profile_ref:
+  risk_cap_pct: 0.005                        # FACT canonical alias (0.5%; invariant)
+  max_daily_loss_pct: 2.0                    # FACT canonical alias (invariant)
+  max_drawdown_pct: 10.0                     # FACT canonical alias (invariant)
+  max_positions: 1                           # FACT canonical alias (invariant)
+  max_trades_per_day: 5                      # FACT canonical alias (invariant)
+  max_spread_pips: UNKNOWN                       # UNKNOWN (p90=0.8 pips observed, max=6.3; EWMA calibration not yet run)
+  spread_baseline_method: ewma_alpha_0.08        # FACT (project method) - EURUSD calibration UNKNOWN
+  pause_zscore: 3.0                              # FACT (project invariant)
+  recovery_zscore: 1.5                           # FACT (project invariant)
+  min_rr: 2.0                                    # FACT (project invariant)
+
+news_mapping_ref:
+  currencies: [USD, EUR]                         # FACT
+  usd_events_in_snapshot: 11                     # FACT (data/calendar_snapshot.json after EURUSD-02C: TOTAL=12, USD=11, EUR=1)
+  eur_events_in_snapshot: 1                      # FACT (1 EUR event in data/calendar_snapshot.json; small coverage, not full EUR proof; runtime news_sources.py still USD-only)
+  eur_calendar_coverage: UNKNOWN                 # UNKNOWN (BLOCKED: EUR=1 is small coverage, not full EUR proof; runtime EUR news wiring not yet done)
+
+notes:
+  - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no canary, no live order."
+  - "FACT: EURUSDm exact symbol, contract size (100000), tick size (1e-05), tick value (1.0), swap (-5.8/0.0), US-ET DST session shift (21:00/22:00 UTC), Xmas/NY/Good Friday closures, and 1000-bar M15 spread (p50=0.8 pips) verified read-only via local MT5."
+  - "FACT: data/historical/ has shallow 5000-bar EURUSDm exports from EURUSD-02C (eurusdm_m15.parquet 2026-09-24..2026-12-07, eurusdm_h1.parquet 2026-02-18..2026-12-07, eurusdm_h4.parquet 2023-10-27..2026-12-07); MT5 terminal holds deeper history (M15 50k from 2024-12-02, H1/H4 from 2022-08-01)."
+  - "UNKNOWN / BLOCKED: Commission (0 EURUSD deals in 365d), slippage (0 fills), ad-hoc holiday early-closes, full EUR news calendar proof & runtime wiring, and 2022-2026 deep-range export + walk-forward backtest remain unresolved."
+  - "canary_blocked: true — fail-closed (NO_ENTRY / PAUSED) until cost model (commission/slippage), EUR news mapping, ad-hoc holiday handling, and 2022-2026 walk-forward evidence are resolved."
+  - "FACT (EURUSD-02E): Deep-range H4/H1 exports succeeded (H4 7009 bars 2022-08-01..2026-12-07; H1 27109 bars 2022-08-01..2026-12-07); M15 deep-range export failed Invalid params and retains shallow 5000-bar file; commission/slippage remain UNKNOWN (0 EURUSD deals/365d)."
+  - "FACT (EURUSD-03A): Chunked M15 deep export merged 100000 bars 2022-11-30..2026-12-07; H1/H4 deep exports FACT 2022-08-01..; commission/slippage remain UNKNOWN (0 EURUSD deals/365d); canary_blocked=true fail-closed."

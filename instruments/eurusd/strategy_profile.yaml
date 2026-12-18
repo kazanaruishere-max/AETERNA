@@ -1,0 +1,151 @@
+# EURUSD Strategy Profile (Field-Evidence Updated - no runtime wiring, no performance claim)
+
+metadata:
+  instrument_id: EURUSD
+  profile_version: "eurusd-v0-draft"
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  canary_eligibility: BLOCKED
+  evidence_label: HYPOTHESIS
+  source_task: TASK-EURUSD-05A
+  date_utc: "2026-12-08"
+
+selection_policy:
+  mode: single_baseline_first
+  max_active_strategy: 1
+  baseline_strategy_id: eurusd_london_momentum_v0
+  baseline_status: REJECT_BASELINE
+  active_research_candidate_id: eurusd_mean_reversion_v0
+  promotion_rule: "Promote only if expectancy improves after costs in walk-forward evidence; never by backtest-only."
+  fail_closed_when_evidence_missing: true
+
+baseline_strategy:
+  strategy_id: eurusd_london_momentum_v0
+  family: momentum_breakout_session
+  evidence_label: CONTRADICTED
+  status: REJECT_BASELINE
+  rationale: "FACT (EURUSD-03B): Rejected baseline across all cost scenarios (H1/H4 -0.0653R, M15 -0.1207R net S1; negative even gross). Do not tune or rescue."
+  timeframe:
+    regime_filter_tf: H4
+    setup_tf: H1
+    execution_tf: M15
+  entry:
+    direction_mode: long_or_short
+    trigger: "H1 range breakout aligned with H4 bias; M15 confirmation candle close"
+    requires_news_state: NORMAL
+    requires_spread_state: NORMAL
+  risk:
+    risk_per_trade_pct: 0.5      # FACT (project invariant)
+    max_daily_loss_pct: 2.0      # FACT
+    max_drawdown_pct: 10.0       # FACT
+    max_positions: 1             # FACT
+    max_trades_per_day: 5        # FACT
+    min_rr: 2.0                  # FACT
+    stop_method: atr             # HYPOTHESIS pending calibration
+    atr_period: 14               # HYPOTHESIS
+    sl_atr_mult: 1.5             # HYPOTHESIS
+    tp_rr: 2.0                   # FACT minimum
+  exits:
+    server_side_sl_tp_required: true   # FACT
+    trailing_after_r: 1.0              # FACT
+    partial_at_r: 1.0                  # FACT
+    time_invalidation_m15_bars: 8      # FACT
+    regime_invalidation: true          # FACT
+  evidence_status:
+    symbol_contract_spec: FACT         # MT5 read-only verified (EURUSDm)
+    spread_sample_winter: FACT         # 1000 M15 bars (p50=0.8 pips, max=6.3 pips)
+    swap_rates: FACT                   # MT5 symbol_info (-5.8 long / 0.0 short)
+    commission_and_slippage: UNKNOWN   # EURUSD deals in last 365d = 0; fill-based commission & slippage remain UNKNOWN/BLOCKED
+    session_dst_holiday: FACT          # US-ET DST (21:00/22:00 UTC) + Xmas/NY/Good Friday verified on MT5 M15; ad-hoc early-close UNKNOWN
+    eur_news_calendar: UNKNOWN         # data/calendar_snapshot.json has USD=11, EUR=1 (EURUSD-02C); small coverage, not full EUR proof; runtime news_sources.py still USD-only
+    macro_schema_decision: FACT        # EURUSD-04B: NEW_VERSIONED_CONTRACT, operational KEEP_UNKNOWN_PROVIDER (UnknownMacroFeatureProvider)
+    macro_source_pack: FACT            # EURUSD-04D: Fed/ECB CSV verified (41 rows, 2019-09-18..2026-09-17); broad USD OMITTED_UNVERIFIED
+    historical_backtest_data: FACT     # EURUSD-03A/03B: H4/H1 FACT (2022-08-01..2026-12-07); M15 chunked FACT (100000 bars 2022-11-30..2026-12-07)
+    walk_forward_evidence:
+      status: FACT_REJECTED_BASELINE
+      report_path: .handoff/research/EURUSD-03B-WALKFORWARD.md
+      conclusion: REJECT_BASELINE
+      stage_a_h1h4_trades: 807
+      stage_a_h1h4_primary_net_expectancy_r: -0.0653
+      stage_b_m15_trades: 964
+      stage_b_m15_primary_net_expectancy_r: -0.1207
+    candidate_hypothesis_05a:
+      strategy_id: eurusd_mean_reversion_v0
+      status: CONTRADICTED
+      walk_forward_status: REJECT_BASELINE # FACT (EURUSD-05B): 285 trades; S0=-0.0460R, S1=-0.1281R (PF 0.75, MaxDD 19.08%), S2=-0.1944R (PF 0.64, MaxDD 28.01%). Permanently retired; zero tuning.
+      report_path: .handoff/research/EURUSD-05B-WALKFORWARD.md
+      brief_path: .handoff/research/EURUSD-05A-HYPOTHESIS-BRIEF.md
+      walkforward_plan_path: .handoff/research/EURUSD-05A-WALKFORWARD-PLAN.md
+      trades: 285
+      s0_gross_expectancy_r: -0.0460
+      s0_gross_pf: 0.90
+      s1_net_expectancy_r: -0.1281
+      s1_net_pf: 0.75
+      s1_max_dd_pct_risk_units: 19.08
+      s2_net_expectancy_r: -0.1944
+      s2_net_pf: 0.64
+      s2_max_dd_pct_risk_units: 28.01
+  blocked_conditions:
+    - news_state_not_normal
+    - spread_state_not_normal
+    - ad_hoc_holiday_early_close_unknown
+    - cost_model_incomplete_commission_slippage_unknown
+    - eur_news_calendar_missing
+    - walk_forward_baseline_rejected_negative_expectancy
+    - candidate_05a_walkforward_rejected_baseline
+    - canary_blocked_fail_closed
+
+research_backlog_hypotheses:
+  - id: eurusd_mean_reversion_v0
+    status: REJECT_BASELINE
+    note: "FACT (EURUSD-05B): Rejected across S0..S4 (285 trades, S0=-0.0460R, S1=-0.1281R, S2=-0.1944R, 0/8 positive OOS windows). Retired without tuning; canary_blocked=true retained."
+  - id: eurusd_ny_reversal_v0
+    status: DEFERRED
+    note: "Not selected in TASK-EURUSD-05A (strict single-hypothesis scope)."
+
+claims:
+  performance_claim: NONE
+  live_readiness_claim: NONE
+  canary_eligibility: BLOCKED
+  note: "No Sharpe/win-rate/PF claimed. Rejected baseline eurusd_london_momentum_v0 is retired; eurusd_mean_reversion_v0 is a testable HYPOTHESIS pending costed walk-forward evidence (TASK-EURUSD-05B) and resolution of UNKNOWN items."
+
+oos_tier_b_3b_verdict:
+  source_task: TASK-M7-H4-REFINEMENT-03B
+  runtime_ready: false
+  references:
+    - "Hurst / Variance Ratio Regime Switching (arXiv)"
+    - "AQR & Man AHL Volatility Targeting"
+  daytrade_h1_the5ers_overlap_mr:
+    strategy_id: H1_Overlap_13_15UTC_mean_rev
+    trades: 95
+    trades_per_week: 0.42
+    mean_net_r_1x: -0.0155
+    mean_net_r_3x: -0.0675
+    net_profit_pct_1x: -0.85
+    max_dd_pct_1x: 5.03
+    verdict: RUN_EVIDENCE_REJECT_n_lt_100
+  daytrade_h1_the5ers_overlap_pullback:
+    strategy_id: H1_Overlap_13_15UTC_pullback
+    trades: 8
+    mean_net_r_1x: 0.2847
+    verdict: RUN_EVIDENCE_REJECT_n_lt_100
+
+calibration_task8:
+  source_task: TASK-M7-HISTDATA-EUR-NAS-08
+  data_span: "2016-2026 (HistData 2016-2022-07 NY_DST + MT5 EURUSDm H4, 17576 bars)"
+  parity_2023_passed: true
+  verdict: REJECT
+  stage1_winner:
+    family: EUR_RATE_PULLBACK_V1
+    exit_mode: FIXED
+    lookback: 16
+    sl_mult: 2.25
+    rr_target: 2.5
+    dev_1x_r: 0.1398
+    pre2020_1x_r: -0.1149
+    recency24_26_1x_r: -0.0093
+    passed: false
+  walkforward_oos_n: 157
+  walkforward_1x_r: 0.0500
+  walkforward_3x_r: 0.0326
+  note: "Fail-closed: failed Pre-2020 (-0.1149R), Recency (-0.0093R), and trade frequency (27.5/yr < 40/yr); keep runtime_ready=false."

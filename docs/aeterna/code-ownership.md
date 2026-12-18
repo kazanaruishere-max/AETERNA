@@ -25,6 +25,10 @@ Matriks kepemilikan kode untuk memastikan setiap direktori dan file memiliki **t
 | `engine/execution/emergency_handler.py` | Implementor konkret penanganan darurat (force-close, lockfile killswitch, repository state) | `aeterna-execution` | OMP | A | `tests/test_emergency_handler.py` |
 | `engine/telegram_bot/` | Interface admin, notifikasi alert, inline control 2-step | `aeterna-execution` | OMP | A | `TEST-TEL-*` |
 | `engine/shared/db/` | Shared SQLite WAL connection & repository IPC layer | `aeterna-architect` | OMP | A | `TEST-DB-*` |
+| `engine/models/` | Domain records (`InstrumentContext`, LEDGER), serta `kronos/` H4/multi-horizon regime inference | `aeterna-architect` | OMP | B | `tests/runtime/test_instrument_context.py`, `tests/analysis/test_kronos_engine.py`, `pyright` |
+| `engine/security/` | Windows DPAPI credential isolation, `LogSanitizer`, dan `acl.py` storage lockdown | `aeterna-security` | Lead / OMP | A | `tests/test_dpapi_security.py`, `tests/test_log_sanitizer_acl.py` |
+| `engine/runtime/instrument_registry.py` | Resolusi `InstrumentContext` & binding `StrategyEvaluator` per instrumen multi-aset | `aeterna-architect` | Lead | A | `tests/runtime/test_instrument_registry.py` |
+| `engine/runtime/restart_replay.py` | Pemulihan restart gap replay deterministik berbasis `InstrumentContext` | `aeterna-runtime` | Lead | A | `tests/runtime/test_restart_replay.py` |
 | `engine/runtime/loop_a.py` | Fast-tick 2s polling, spread guard, state IPC, dan event penutup M15 | `aeterna-risk` | OMP | A | `tests/runtime/test_loop_a.py` |
 | `engine/runtime/loop_b.py` | Evaluasi bar M15 tertutup menjadi observasi sinyal virtual deterministik | `aeterna-strategy` | OMP | A | `tests/runtime/test_loop_b.py` |
 | `engine/runtime/virtual_tracker.py` | Penilaian outcome virtual 5 lapis exit tanpa eksekusi dana riil | `aeterna-backtest` | OMP | A | `tests/runtime/test_virtual_tracker.py` |
@@ -37,14 +41,19 @@ Matriks kepemilikan kode untuk memastikan setiap direktori dan file memiliki **t
 | `tests/e2e/` | Smoke test integrasi end-to-end tri-loop runtime deterministik | `aeterna-verifier` | OMP | A | `uv run pytest tests/e2e/ -v` |
 | `engine/monitoring/` | Daily reporting metrics, audit trail, dump Parquet | `aeterna-architect` | OMP | B | `TEST-DB-*` |
 | `db/` | Canonical DDL SQLite WAL schema (SSoT untuk Python & Go) | `aeterna-architect` | Lead / OMP | A | `test_canonical_schema_file_on_disk` |
-| `instruments/xauusd/config/` | Starting parameters YAML XAUUSD v1.0 (read-only config) | `aeterna-strategy` | OMP | A | Schema validation test |
-| `instruments/xauusd/strategies/` | Logika 4 strategi spesifik XAUUSD (ATR Breakout, dll) | `aeterna-strategy` | OMP | B | Strategy unit tests |
-| `instruments/xauusd/macro_features/` | Kalkulasi variabel makro XAUUSD (US TIPS 10Y, DXY) | `aeterna-strategy` | OMP | B | Macro feature tests |
+| `instruments/xauusd/` | Adapter, `strategy_profile.yaml`, config, macro TIPS/DXY, & strategi spesifik XAUUSD | `aeterna-strategy` | Lead / OMP | A/B | Schema & strategy tests |
+| `instruments/eurusd/` | Adapter, `strategy_profile.yaml`, config, macro Fed-ECB, & strategi spesifik EURUSD | `aeterna-strategy` | Lead | A/B | Schema & strategy tests |
+| `instruments/nas100/` | Adapter, `strategy_profile.yaml`, & strategi spesifik NAS100 | `aeterna-strategy` | Lead | B | Schema & strategy tests |
+| `instruments/btcusd/` | Adapter, character profiler, & strategi spesifik BTCUSD (24/7) | `aeterna-strategy` | Lead | B | Schema & strategy tests |
+| `engine/risk_gate/probability_contract.py` | Fail-closed probability multiplier evidence validator (no calibration/runtime) | `aeterna-risk` | Lead | A | `tests/test_probability_contract.py` |
+| `scripts/validate_s1_capture.py` | Offline redacted S1 capture validator + manifest cost/slippage calculator | `aeterna-risk` | Lead | A | `tests/test_validate_s1_capture.py` |
 | `tests/` | Golden tests deterministik & suite pengujian otomatis | `aeterna-verifier` | OMP | A | `uv run pytest tests/ -v` |
 | `tests/test_emergency_handler.py` | Unit test deterministik untuk emergency handler, force close, lockfile, dan transisi state | `aeterna-verifier` | OMP | A | `uv run pytest tests/test_emergency_handler.py` |
 | `scripts/` | Skrip verifikasi ekosistem 5-pilar dan audit keamanan lokal (SCA) | `aeterna-security` | Lead / Verifier | A | `uv run python scripts/audit_security.py` |
 | `scripts/export_calendar_snapshot.py` | Export USD HIGH MQL5 calendar events via MQL5 web content endpoint | `aeterna-ingestion` | Lead | A | loader test + runtime `NEWS_SOURCE=MQL5_SNAPSHOT` |
 | `docs/` | Dokumentasi arsitektur, PRD, security, dan operasional | `aeterna-architect` | Lead / Manual | C | Doc review |
+| `docs/aeterna/OBSERVATION_CARD_TEMPLATE_XAUUSD.md` | Spec kartu observasi struktural XAUUSD + smoke sampel falsifikasi (internal, pending review kepatuhan) | `aeterna-lead` | Manual | C | Compliance grep + manual review |
+| `docs/aeterna/PAKET-UJI-COBA-INTERNAL.md` | Paket pertanyaan uji coba internal untuk penasihat hukum (artefak kebijakan, bukan nasihat hukum) | `aeterna-lead` | Manual | C | Doc review + gate status check |
 | `docs/aeterna/ea-development-and-optimization-guide.md` | Panduan teknik resmi optimasi MQL5 EA & multi-agent workflow | `aeterna-lead` | Lead | A | Invariant compliance audit |
 | `docs/aeterna/ea-testing-and-certification-protocol.md` | Protokol sertifikasi institusional 6-tahap & kriteria live ready | `aeterna-backtest` | Lead | A | Institutional testing audit |
 | `.handoff/research/` | Brief riset eksternal berlabel bukti (tanpa kode produksi) | `aeterna-research` | Lead | C | Review taksonomi bukti `agent-contract.md §8` |
@@ -59,14 +68,14 @@ Matriks kepemilikan kode untuk memastikan setiap direktori dan file memiliki **t
 ## 2. Klasifikasi Safety Tier
 
 ### Tier A — Safety-Critical & Financial Risk
-- **Modul**: `engine/main.py`, `engine/risk_gate/`, `engine/state_machine/`, `engine/execution/`, `engine/telegram_bot/`, `instruments/xauusd/config/`
+- **Modul**: `engine/main.py`, `engine/risk_gate/`, `engine/state_machine/`, `engine/execution/`, `engine/telegram_bot/`, `engine/security/`, `instruments/*/adapter.yaml`, `instruments/*/config/`
 - **Aturan**:
   - Wajib **Two-Key Review**: Dirancang oleh specialist terkait, di-red team oleh `aeterna-security` atau `aeterna-verifier`.
   - Wajib 100% deterministik golden test sebelum merge.
   - Wajib disetujui manual oleh Human Operator (Lead Architect) pada milestone gate terkait.
 
 ### Tier B — Core Engine & Modeling
-- **Modul**: `engine/ingestion/`, `engine/analysis_engine/`, `engine/monitoring/`, `instruments/xauusd/strategies/`
+- **Modul**: `engine/ingestion/python/`, `engine/analysis_engine/`, `engine/monitoring/`, `engine/models/`, `instruments/*/strategies/` *(Catatan: `engine/ingestion/go/` saat ini kosong / `.gitkeep` only)*
 - **Aturan**:
   - Wajib memenuhi test coverage critical path $\ge 80\%$.
   - Wajib lulus strict typing (`pyright`), linter Rust (`clippy`), atau Go (`go vet`).

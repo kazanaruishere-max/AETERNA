@@ -241,3 +241,44 @@ def test_main_wiring_no_prohibited_tokens_in_code_or_logs(
     main_source = Path(main_mod.__file__).read_text(encoding="utf-8")
     for token in forbidden:
         assert token not in main_source, f"Forbidden '{token}' in engine/main.py"
+
+
+@pytest.mark.asyncio
+async def test_main_wiring_daily_metrics_acl_and_pid_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify main_async wires DailyMetricsReporter, EmergencyHandler+DB, ACL lock, and PID cleanup."""
+    monkeypatch.chdir(tmp_path)
+    dummy_creds = _make_dummy_credentials()
+    mock_bundle = MagicMock()
+    mock_bundle.runtime.run_forever = AsyncMock()
+
+    mock_exness = MagicMock()
+    mock_exness.connected = True
+    mock_exness.connect.return_value = True
+
+    mock_bot = MagicMock()
+    mock_bot.send_initial_dashboard.return_value = True
+
+    pid_seen_during_run: list[bool] = []
+
+    async def _check_pid_and_stop(*_args: Any, **_kwargs: Any) -> None:
+        pid_seen_during_run.append((tmp_path / "data" / "python_engine.pid").is_file())
+
+    with (
+        patch("engine.main.load_trading_secrets_with_source", return_value=(dummy_creds, "ENV")),
+        patch("engine.main.ExnessClient", return_value=mock_exness),
+        patch("engine.main.TelegramControlBot", return_value=mock_bot),
+        patch("engine.main.build_runtime_bundle", return_value=mock_bundle),
+        patch("engine.main.run_trading_loop", side_effect=_check_pid_and_stop),
+        patch("engine.main.lock_application_storage") as mock_acl,
+        patch("engine.main.DailyMetricsReporter") as mock_reporter,
+        patch("engine.main.EmergencyHandler") as mock_handler,
+    ):
+        exit_code = await main_async()
+
+    assert exit_code == 0
+    mock_acl.assert_called_once()
+    mock_reporter.assert_called_once()
+    mock_handler.assert_called_once()
+    assert "db_manager" in mock_handler.call_args.kwargs
+    assert pid_seen_during_run == [True]
+    assert not (tmp_path / "data" / "python_engine.pid").exists()

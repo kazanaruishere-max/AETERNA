@@ -1,0 +1,104 @@
+# XAUUSD Adapter Contract (Evidence-First Draft — no runtime wiring)
+
+metadata:
+  instrument_id: XAUUSD
+  venue_id: exness_standard_mt5_local
+  venue_symbol: XAUUSDm
+  binding_status: OPERATOR_APPROVED_BY_EXISTING_CONFIG   # FACT (instruments/xauusd/config/parameters.yaml contract_size=100; MT5 symbol_info exact XAUUSDm)
+  runtime_status: BLOCKED
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  evidence_label: MIXED
+  source_task: TASK-XAUUSD-01
+  date_utc: "2026-12-11"
+  strategy_spec_path: docs/aeterna/proposals/SPEC-XAUUSD-INTRADAY-PULLBACK-V0.md
+
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  required_symbol: XAUUSDm
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+
+contract_spec:
+  venue_symbol_expected: XAUUSDm             # FACT (MT5 read-only symbol_info 2026-12-11)
+  path: "Standard\\Forex\\XAUUSDm"           # FACT
+  trade_mode: 4                             # FACT (full)
+  trade_calc_mode: 0                        # FACT
+  contract_size: 100.0                      # FACT canonical alias (same value as contract_size_oz_per_lot)
+  contract_size_oz_per_lot: 100.0            # FACT (MT5 + parameters.yaml)
+  tick_size: 0.001                          # FACT
+  tick_value: 0.1                           # FACT canonical alias (same value as tick_value_usd_per_lot_per_tick)
+  tick_value_usd_per_lot_per_tick: 0.1       # FACT (MT5 trade_tick_value)
+  digits: 3                                 # FACT
+  min_lot: 0.01                             # FACT canonical alias (same value as volume_min)
+  lot_step: 0.01                            # FACT canonical alias (same value as volume_step)
+  max_lot: 200.0                            # FACT canonical alias (same value as volume_max)
+  volume_min: 0.01                          # FACT
+  volume_step: 0.01                         # FACT
+  volume_max: 200.0                         # FACT
+  currency_base: XAU                        # FACT
+  currency_profit: USD                      # FACT
+  currency_margin: XAU                      # FACT
+
+session_rollover:
+  timezone: UTC
+  entry_window_candidate: "13:00-16:45 UTC (NY overlap candidate)"  # HYPOTHESIS (local M15 hourly TR/spread evidence; no official per-symbol pin)
+  no_new_entry_after_utc: "16:45"           # HYPOTHESIS (45m before 17:00 candidate close)
+  rollover_force_close_minutes: 15          # FACT (project invariant)
+  rollover_force_close_summer_utc: "20:44"  # FACT (project invariant / Exness policy)
+  rollover_force_close_winter_utc: "21:44"  # FACT (project invariant / Exness policy)
+  weekend_close_policy: "No weekend hold"  # FACT (project invariant)
+  dst_authority: "IANA tzdb America/New_York"  # FACT (Exness US DST policy for most instruments)
+  dst_version: "2026f"                      # FACT (IANA + local tzdata)
+  dst_release_sha256: "01B4A91CEC5167ED48C11E8AB78F2048CEAD78CE94B0CAFCAD0AE8C5A3044D3D"  # FACT
+  dst_policy_source_url: "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"  # FACT
+  dst_policy_snapshot_sha256: "9CA758D62F6239C74021B1699CB2C1AE8D5FB383FA90031B358B8E4D91736158"  # FACT (Exness article JSON 2026-12-11)
+  holiday_source_url: "https://get.exness.help/hc/en-us/articles/17923046759836-Holiday-trading-hours"  # FACT
+  holiday_snapshot_sha256: "88FC014166A29529306B287E010E386CD3B901F2BFD402BE03415227F9DA3168"  # FACT (Exness holiday JSON 2026-12-11)
+  widget_script_sha256: "0185774905194A587AAD064618D0A2BC5F96BA3D8BD3AA2B94B1EC0A748A56CE"  # FACT (dynamic schedule loader; no static XAUUSDm table pinned)
+  session_evidence_report_path: ".handoff/research/XAUUSD-SESSION-PIN.md"
+  session_pin_status: PARTIAL_PINNED_POLICY_AND_EMPIRICAL  # Exness policy/holiday/widget + local empirical pinned; official per-symbol holiday/session still incomplete
+  fail_closed_when_session_unverified: true
+
+cost_model_ref:
+  spread_float: true                        # FACT (MT5)
+  spread_snapshot_points: 200               # FACT (MT5 snapshot 2026-12-11)
+  spread_sample_m15_median_points: 200      # FACT (local M15 export)
+  spread_sample_m15_p90_points: 260         # FACT (local M15 export)
+  spread_sample_m15_max_points: 3352        # FACT (local M15 export, anomaly/rollover-sensitive)
+  commission_usd_per_lot: UNKNOWN           # BLOCKED (0 XAUUSDm deals in 365d local history)
+  slippage_points: UNKNOWN                  # BLOCKED (0 XAUUSDm deals in 365d local history)
+  swap_long: -477.8                         # FACT (MT5, not used by intraday lane)
+  swap_short: 0.0                           # FACT (MT5, not used by intraday lane)
+  swap_rollover3days: 3                     # FACT (MT5, not used by intraday lane)
+  fill_cost_capture_status: NEEDS_OPERATOR_APPROVAL
+
+data_evidence:
+  m15_path: data/historical/xauusdm_m15.parquet
+  m15_rows: 100036
+  m15_range_utc: "2022-09-16T14:00:00Z..2026-12-11T00:00:00Z"
+  m15_sha256: 54F17CA1C27966189A7275C9E6FD2F94227DAD5B3ACD891A3AB9E3381741588D
+  h4_path: data/historical/xauusdm_h4.parquet
+  h4_rows: 11109
+  h4_range_utc: "2020-01-02T00:00:00Z..2026-12-11T00:00:00Z"
+  h4_sha256: c5c47edd7b98054a41220e9db2905fcdfa7743b844dfc13485cf8430030f8481
+
+risk_profile_ref:
+  risk_cap_pct: 0.005                        # FACT canonical alias (0.5%)
+  risk_per_trade_pct_max: 0.5               # FACT invariant
+  max_daily_loss_pct: 2.0                   # FACT invariant
+  max_drawdown_pct: 10.0                    # FACT canonical alias (same value as max_drawdown_killswitch_pct)
+  max_drawdown_killswitch_pct: 10.0         # FACT invariant
+  max_positions: 1                          # FACT canonical alias (same value as max_concurrent_positions)
+  max_concurrent_positions: 1               # FACT invariant
+  max_trades_per_day: 5                     # FACT invariant
+  min_rr: 2.0                               # FACT invariant
+
+notes:
+  - "FACT: evidence-only artifact; no runtime wiring, canary, demo/live order."
+  - "UNKNOWN: S1 commission/slippage; demo round-trip requires explicit operator approval."
+  - "UNKNOWN: official per-symbol XAUUSDm holiday/session pin; current session window is HYPOTHESIS."
+  - "FAIL CLOSED: on symbol mismatch, missing session pin, invalid news/spread state -> NO_ENTRY / PAUSED."

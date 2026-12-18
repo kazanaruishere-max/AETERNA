@@ -22,11 +22,17 @@ import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from engine.analysis_engine.python.indicators import (
+    calculate_adx,
+    calculate_ema,
+    classify_h4_regime,
+)
 from engine.analysis_engine.python.interfaces import (
     KronosInferenceEngine,
     StrategyEvaluator,
@@ -35,8 +41,9 @@ from engine.analysis_engine.python.types import CandleDict
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.position_manager import PositionManager
 from engine.ingestion.python.exness_client import ExnessClient
+from engine.models import InstrumentContext
 from engine.models.kronos.inference import KronosH4RegimeEngine
-from engine.runtime.dashboard import SignalOnlyDashboard
+from engine.runtime.dashboard import PremiumCopyTradePublisher, SignalOnlyDashboard
 from engine.runtime.loop_a import FastTickLoopA
 from engine.runtime.loop_b import AnalysisLoopB
 from engine.runtime.news_sources import load_calendar_snapshot
@@ -52,19 +59,39 @@ from engine.state_machine.news_filter import NewsCalendarFilter
 from engine.state_machine.spread_filter import SpreadFilter
 from engine.state_machine.state_machine import NewsStateMachine
 from engine.telegram_bot.client import TelegramControlBot
-from instruments.xauusd.strategies.volatility_breakout import (
-    SignalType,
-    VolatilityBreakoutStrategy,
-)
 
 logger = logging.getLogger("aeterna.runtime.bootstrap")
 
 _REQUIRED_DF_COLUMNS = ["timestamp_utc", "open", "high", "low", "close", "tick_volume"]
 _SPREAD_FILTER_MIN_STD_DEV = 0.5  # ADR-016
+_SPREAD_FILTER_FX_MIN_STD_DEV = 0.1
 _REGIME_NORMALIZATION: dict[str, str] = {
     "BULLISH_TRENDING": "TRENDING_BULLISH",
     "BEARISH_TRENDING": "TRENDING_BEARISH",
 }
+
+
+def _resolve_spread_min_std_dev(
+    instrument: InstrumentContext | None, symbol: str
+) -> float:
+    """Resolve Z-score spread floor per instrument class (FX vs Metals/Index/Crypto)."""
+    if instrument is not None:
+        return (
+            _SPREAD_FILTER_FX_MIN_STD_DEV
+            if instrument.pip_size < 0.01
+            else _SPREAD_FILTER_MIN_STD_DEV
+        )
+    if "EUR" in symbol.upper():
+        return _SPREAD_FILTER_FX_MIN_STD_DEV
+    return _SPREAD_FILTER_MIN_STD_DEV
+
+
+def _resolve_price_digits(tick_size: float) -> int:
+    """Derive decimal price precision from instrument tick_size."""
+    exp = Decimal(str(tick_size)).normalize().as_tuple().exponent
+    if isinstance(exp, int) and exp < 0:
+        return -exp
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -72,11 +99,11 @@ _REGIME_NORMALIZATION: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-class _VolatilityBreakoutAdapter:
-    """Adapts CandleDict lists to VolatilityBreakoutStrategy.evaluate_signal(DataFrame)."""
+class DataFrameStrategyAdapter:
+    """Adapts CandleDict lists to a DataFrame-based strategy.evaluate_signal()."""
 
-    def __init__(self) -> None:
-        self._strategy = VolatilityBreakoutStrategy()
+    def __init__(self, strategy: Any) -> None:
+        self._strategy = strategy
 
     def evaluate_signals(
         self,
@@ -85,12 +112,14 @@ class _VolatilityBreakoutAdapter:
         macro: Any = None,
         sentiment: Any = None,
     ) -> list[Any]:
-        """Convert CandleDict → DataFrame, call evaluate_signal, filter NO_SIGNAL."""
+        """Convert CandleDict -> DataFrame, call evaluate_signal, filter NO_SIGNAL."""
         try:
             m15_df = _candle_dicts_to_df(m15_candles)
             h4_df = _candle_dicts_to_df(h4_candles)
             signal = self._strategy.evaluate_signal(m15_df, h4_df)
-            if signal.signal_type is SignalType.NO_SIGNAL:
+            signal_type = getattr(signal, "signal_type", None)
+            signal_value = getattr(signal_type, "value", signal_type)
+            if signal_value == "NO_SIGNAL":
                 return []
             return [signal]
         except Exception:
@@ -299,6 +328,7 @@ class RuntimeBundle:
     db_manager: DatabaseManager
     state_machine: NewsStateMachine
     news_filter: NewsCalendarFilter
+    instrument: InstrumentContext | None = None
     position_manager: PositionManager | None = None
     execution_enabled: bool = False
     replay_engine: RestartReplayEngine | None = None
@@ -310,6 +340,55 @@ class RuntimeBundle:
 # ---------------------------------------------------------------------------
 
 
+class _DeterministicH4RegimeMemo:
+    """Deterministic H4 ADX(14)[3] + EMA50/200 regime provider for VirtualSignalTracker.
+
+    Deprecates KronosH4RegimeEngine from VirtualSignalTracker exit decisions until
+    Kronos is retrained on true ADX labels and calibrated without <0.60 RANGING skew.
+    """
+
+    def __init__(
+        self,
+        inner: _KronosRegimeMemoWrapper,
+        initial_regime: str = "RANGING",
+    ) -> None:
+        self._inner = inner
+        self._last_regime: str = initial_regime
+
+    def get_regime(self) -> str:
+        return self._last_regime
+
+    def infer_regime(self, context_candles: list[CandleDict]) -> Any:
+        result = self._inner.infer_regime(context_candles)
+        self._last_regime = self._classify_deterministic(context_candles)
+        return result
+
+    def _classify_deterministic(self, candles: list[CandleDict]) -> str:
+        if len(candles) < 200 or not all(
+            "high" in c and "low" in c and "close" in c for c in candles
+        ):
+            return self._inner.get_regime()
+        highs = pd.Series([float(c["high"]) for c in candles], dtype=float)
+        lows = pd.Series([float(c["low"]) for c in candles], dtype=float)
+        closes = pd.Series([float(c["close"]) for c in candles], dtype=float)
+        _, _, _, adx_series = calculate_adx(highs, lows, closes, period=14)
+        ema50 = calculate_ema(closes, period=50)
+        ema200 = calculate_ema(closes, period=200)
+        adx_val = float(adx_series.iloc[-1])
+        ef_val = float(ema50.iloc[-1])
+        es_val = float(ema200.iloc[-1])
+        if any(pd.isna(v) for v in (adx_val, ef_val, es_val)):
+            return self._inner.get_regime()
+        regime = classify_h4_regime(adx=adx_val, ema_fast=ef_val, ema_slow=es_val).value
+        return _REGIME_NORMALIZATION.get(regime, regime)
+
+    def validate_context_window(self, candles: list[CandleDict]) -> bool:
+        return self._inner.validate_context_window(candles)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 def _build_loops_and_tracker(
     exness_client: ExnessClient,
     state_machine: NewsStateMachine,
@@ -318,13 +397,17 @@ def _build_loops_and_tracker(
     effective_evaluator: StrategyEvaluator,
     symbol: str,
     poll_interval_seconds: float,
+    instrument: InstrumentContext | None = None,
     replay_engine: RestartReplayEngine | None = None,
     replay_gate: asyncio.Event | None = None,
+    regime_memo: _DeterministicH4RegimeMemo | None = None,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
-    kronos_memo = _KronosRegimeMemoWrapper(effective_kronos)
-    logger.info("REGIME_SOURCE=KRONOS_MEMO")
+    if regime_memo is None:
+        kronos_memo = _KronosRegimeMemoWrapper(effective_kronos)
+        regime_memo = _DeterministicH4RegimeMemo(kronos_memo)
+        logger.info("REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200")
 
     loop_a = ReplayGatedLoopA(
         exness_client=exness_client,
@@ -333,24 +416,28 @@ def _build_loops_and_tracker(
         m15_event=m15_event,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
+        instrument=instrument,
         replay_gate=replay_gate,
     )
     loop_b = ReplayGatedLoopB(
         exness_client=exness_client,
-        kronos_engine=kronos_memo,
+        kronos_engine=regime_memo,
         strategy_evaluator=effective_evaluator,
         state_machine=state_machine,
         db_manager=db_manager,
         symbol=symbol,
+        instrument=instrument,
         replay_engine=replay_engine,
         replay_gate=replay_gate,
     )
+    loop_b.last_closed_bar_ts_provider = lambda: loop_a.last_closed_bar_ts
     tracker = VirtualSignalTracker(
         exness_client=exness_client,
         db_manager=db_manager,
-        regime_provider=kronos_memo.get_regime,
+        regime_provider=regime_memo.get_regime,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
+        instrument=instrument,
     )
     return loop_a, loop_b, tracker
 
@@ -364,7 +451,7 @@ def build_runtime_bundle(
     control_bot: TelegramControlBot,
     admin_chat_id: int,
     db_path: str = "data/trading.db",
-    symbol: str = "XAUUSDm",
+    symbol: str | None = None,
     model_path: str = "data/models/kronos_h4.onnx",
     poll_interval_seconds: float = 2.0,
     publish_interval_seconds: float = 5.0,
@@ -372,18 +459,33 @@ def build_runtime_bundle(
     calendar_snapshot_path: str | None = None,
     reasoning_enabled: bool = True,
     strategy_evaluator: StrategyEvaluator | None = None,
+    strategy_factory: Callable[[], StrategyEvaluator] | None = None,
     kronos_engine: KronosInferenceEngine | None = None,
     chart_candle_provider: Callable[[int], list[CandleDict]] | None = _DEFAULT_PROVIDER,
     position_manager: PositionManager | None = None,
     execution_enabled: bool = False,
     replay_config: RestartReplayConfig | None = None,
     replay_engine: RestartReplayEngine | None = None,
+    instrument: InstrumentContext | None = None,
+    execution_pipeline: Any | None = None,
+    premium_publisher: PremiumCopyTradePublisher | None = None,
+    ledger_provider: Callable[[], Any] | None = None,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
     All dependencies are injected; tests can pass mocks for every component.
     No real order is ever sent; mode is strictly SIGNAL_ONLY.
     """
+    if instrument is not None:
+        symbol = instrument.venue_symbol
+    elif symbol is not None and symbol.strip():
+        symbol = symbol.strip()
+    else:
+        client_symbol = getattr(exness_client, "symbol", None)
+        if not isinstance(client_symbol, str) or not client_symbol.strip():
+            raise ValueError("instrument, symbol, or client symbol is required")
+        symbol = client_symbol.strip()
+
     logger.info(
         "POSITION_MANAGER_WIRING=%s",
         "ENABLED" if execution_enabled else "DISABLED",
@@ -392,7 +494,9 @@ def build_runtime_bundle(
         events=news_events,
         calendar_snapshot_path=calendar_snapshot_path,
     )
-    spread_filter = SpreadFilter(min_std_dev=_SPREAD_FILTER_MIN_STD_DEV)
+    spread_filter = SpreadFilter(
+        min_std_dev=_resolve_spread_min_std_dev(instrument, symbol)
+    )
     db_manager = DatabaseManager(db_path=db_path)
     db_manager.init_db()
 
@@ -402,10 +506,14 @@ def build_runtime_bundle(
         db_manager=db_manager,
     )
     effective_kronos = _build_kronos(kronos_engine, model_path)
-    effective_evaluator: StrategyEvaluator = (
-        strategy_evaluator
-        if strategy_evaluator is not None
-        else _VolatilityBreakoutAdapter()  # type: ignore[assignment]
+    kronos_memo = _KronosRegimeMemoWrapper(effective_kronos)
+    regime_memo = _DeterministicH4RegimeMemo(kronos_memo)
+    logger.info("REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200")
+    effective_evaluator = _resolve_strategy_evaluator(
+        strategy_evaluator=strategy_evaluator,
+        strategy_factory=strategy_factory,
+        instrument=instrument,
+        symbol=symbol,
     )
 
     effective_replay_engine = replay_engine
@@ -414,13 +522,21 @@ def build_runtime_bundle(
         if cfg is None and "RESTART_REPLAY_MODE" in os.environ:
             cfg = RestartReplayConfig.from_env()
         if cfg is not None:
+            adapter_cfg_path: Path | None = None
+            if instrument is not None:
+                candidate_path = Path(
+                    f"instruments/{instrument.instrument_id.lower()}/adapter.yaml"
+                )
+                if candidate_path.is_file():
+                    adapter_cfg_path = candidate_path
             effective_replay_engine = RestartReplayEngine(
                 exness_client=exness_client,
                 db_manager=db_manager,
-                kronos_engine=effective_kronos,
+                kronos_engine=regime_memo,
                 strategy_evaluator=effective_evaluator,
                 config=cfg,
                 symbol=symbol,
+                config_path=adapter_cfg_path,
             )
 
     replay_gate = asyncio.Event() if effective_replay_engine is not None else None
@@ -433,8 +549,10 @@ def build_runtime_bundle(
         effective_evaluator=effective_evaluator,
         symbol=symbol,
         poll_interval_seconds=poll_interval_seconds,
+        instrument=instrument,
         replay_engine=effective_replay_engine,
         replay_gate=replay_gate,
+        regime_memo=regime_memo,
     )
 
     dashboard = SignalOnlyDashboard(
@@ -456,7 +574,15 @@ def build_runtime_bundle(
         effective_position_manager = position_manager
     else:
         bridge = ExnessBrokerBridge(client=exness_client)
-        effective_position_manager = PositionManager(bridge=bridge)
+        if instrument is not None:
+            effective_position_manager = PositionManager(
+                bridge=bridge,
+                price_digits=_resolve_price_digits(instrument.tick_size),
+                min_lot=instrument.min_lot,
+                lot_step=instrument.lot_step,
+            )
+        else:
+            effective_position_manager = PositionManager(bridge=bridge)
 
     runtime = RuntimeService(
         loop_a=loop_a,
@@ -469,6 +595,10 @@ def build_runtime_bundle(
         chart_candle_provider=effective_candle_provider,
         position_manager=effective_position_manager,
         execution_enabled=execution_enabled,
+        instrument=instrument,
+        execution_pipeline=execution_pipeline,
+        premium_publisher=premium_publisher,
+        ledger_provider=ledger_provider,
     )
 
     return RuntimeBundle(
@@ -480,6 +610,7 @@ def build_runtime_bundle(
         db_manager=db_manager,
         state_machine=state_machine,
         news_filter=news_filter,
+        instrument=instrument,
         position_manager=effective_position_manager,
         execution_enabled=execution_enabled,
         replay_engine=effective_replay_engine,
@@ -498,6 +629,27 @@ def run_restart_recovery(
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+
+def _resolve_strategy_evaluator(
+    *,
+    strategy_evaluator: StrategyEvaluator | None,
+    strategy_factory: Callable[[], StrategyEvaluator] | None,
+    instrument: InstrumentContext | None,
+    symbol: str,
+) -> StrategyEvaluator:
+    """Resolve explicit evaluator/factory, failing closed when binding is missing."""
+    if strategy_evaluator is not None:
+        return strategy_evaluator
+    if strategy_factory is not None:
+        return strategy_factory()
+    if instrument is not None:
+        raise ValueError(
+            "strategy_evaluator or strategy_factory is required when instrument is provided"
+        )
+    raise ValueError(
+        f"strategy_evaluator or strategy_factory is required for symbol={symbol!r}"
+    )
 
 
 def _build_news_filter(

@@ -48,7 +48,7 @@ Melindungi kredensial trading bernilai tinggi (Exness Master Password, Telegram 
 5. **Incident Response Readiness**: Pastikan alur mitigasi kebocoran kredensial (< 2 menit containment) terdokumentasi dan siap dieksekusi.
 
 ## OUTPUT CONTRACT
-Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan daftar temuan keamanan berbobot P0–P3, mitigasi konkrit, dan status clearance keamanan: `SEC_APPROVED` atau `SEC_BLOCKED`.
+Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan daftar temuan keamanan berbobot P0–P3, mitigasi konkrit, dan status clearance keamanan: `SEC_APPROVED` atau `SEC_BLOCKED`. Wajib memuat `aeterna_relevance` sesuai `aeterna-invariants §10`.
 
 ## SELF-CHECK
 1. [ ] Apakah `.gitignore` secara fisik memblokir file `.env`, `*.db`, dan `logs/`?

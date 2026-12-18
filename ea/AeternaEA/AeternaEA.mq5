@@ -93,6 +93,8 @@ int OnInit()
    g_risk.Init();
    g_state_machine.Init();
    g_calendar.Init();
+   int loaded_events = g_calendar.LoadFromMql5Calendar(72);
+   PrintFormat("[INIT] MQL5 Calendar events loaded: %d", loaded_events);
 
    if(!g_regime_detector.Init())
    {
@@ -153,7 +155,8 @@ void OnTick()
 
    // 1. Tick Data and Spread Calculation
    double spread_pts = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
-   bool in_news_blackout = g_calendar.IsInNewsBlackout(now);
+   bool in_news_blackout = g_calendar.IsInNewsBlackout(now) ||
+                           g_calendar.IsInThe5ersNewsWindow(TimeGMT(), THE5ERS_NEWS_BUFFER_SEC);
 
    // Update Spread EWMA State Machine
    ENUM_SYSTEM_STATE sys_state = g_state_machine.Update(spread_pts, now, in_news_blackout);

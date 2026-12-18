@@ -1,23 +1,18 @@
 ---
-state_version: 32
-updated_utc: "2026-11-23"
+state_version: 200
+state_version_policy: "FROZEN_NO_INCREMENT"
+updated_utc: "2026-12-16"
 project: "AETERNA Quant"
-phase: "P1 Journal"
+phase: "P1 (Multi-Class Foundation)"
 mode: "SIGNAL_ONLY"
 active_role: "aeterna-lead"
 audit_protocol: "AUDIT_BY_EXCEPTION"
 verification_protocol: "BUILDER_SELF_VERIFY_FIRST"
-active_task: "TASK-M7-RESTART-GAP-REPLAY-DATA-A"
-task_packet: ".handoff/tasks/TASK-M7-RESTART-GAP-REPLAY-DATA-A.md"
-branch: "main"
-authored_from_head: "4597586"
+active_task: null
+task_packet: null
+branch: "feat/m7-mechanism-census"
 base_ref: "main"
-base_commit: "4597586"
-main_head: "4597586"
-allowed_paths:
-  - "db/schema.sql"
-  - "engine/models/__init__.py"
-  - "tests/test_database.py"
+allowed_paths: []
 gate_status:
   GATE-RUNTIME-LOOP-B: "PASSED"
   GATE-RUNTIME-VIRTUAL-TRACKER: "PASSED"
@@ -25,7 +20,8 @@ gate_status:
   GATE-E2E-RUNTIME: "PASSED"
   GATE-M4: "PASSED"
   GATE-M5: "PENDING_HUMAN_AUDIT"
-  GATE-VIRTUAL-JOURNAL: "QUEUED"
+  GATE-VIRTUAL-JOURNAL: "PASSED_INTERNAL_ONLY"
+  GATE-VIRTUAL-JOURNAL-SIGNATURE: "BATCH_APPROVED | Operator AETERNA | 2026-12-16 | hash BC159BFDD6C52736C3597D071477FAD75CC19D2D4F3BAC224B07F43166F56A64 | audit 10/10 PASS | internal only, publication blocked pending legal opinion"
   GATE-P1-E2E-OBSERVER_WRITE: "CODE_PASS_LIVE_BLOCKED"
   GATE-P1-E2E-PUBLISHER_ADMIN: "CODE_PASS_LIVE_BLOCKED"
   GATE-PROD-NEWS-SNAPSHOT: "SNAPSHOT_ACTIVE_WEB_ADAPTER"
@@ -33,13 +29,16 @@ gate_status:
   GATE-P1-E2E-SPREAD_ZSCORE: "CODE_PASS_LIVE_BLOCKED"
   GATE-PUBLIC-RELEASE: "RELEASE_OPENAETERNA_BETA_DEV_AETERNA"
   GATE-RESTART-GAP-REPLAY-CONTRACT: "PASSED"
-  GATE-RESTART-GAP-REPLAY: "QUEUED"
-next_action: "Operator approved REQ-RUNTIME-011. Execute TASK-M7-RESTART-GAP-REPLAY-DATA-A only, with allowed_paths db/schema.sql, engine/models/__init__.py, tests/test_database.py. Base commit 4597586. No DATA-B/ENGINE/E2E, runtime adapter, PSAR EA, k8s, weekly-only news, or user telemetry before gates."
+  GATE-RESTART-GAP-REPLAY: "PASSED"
+  GATE-ASSET-ADAPTER-WORKFLOW: "PASSED"
+  GATE-ASSET-ADAPTER-PORTABILITY: "PASSED"
+  GATE-ASSET-ADAPTER-SPEC: "IN_PROGRESS"
+next_action: "P1 SIGNAL_ONLY. GATE-VIRTUAL-JOURNAL PASSED_INTERNAL_ONLY (operator batch signature 2026-12-16, hash BC159BFD..., audit 10/10 PASS); publication remains BLOCKED pending written legal opinion; P2 publisher stays CODE_PASS_LIVE_BLOCKED. Alpha track closed on current data; funded declined. Gates not passed: M5, ASSET-ADAPTER-SPEC, STRATEGY-SPEC, PROBABILITY-LOT-SIZING (+ P1 publisher = LIVE_BLOCKED). ETHUSD held. No buy/order/live code, no publication."
 ---
 
 # AETERNA Agent State
 ## 1. What this is
-AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase aktif P1 Journal, mode SIGNAL_ONLY, tanpa modal riil. LLM/AI CLI hanya developer tooling offline; produksi tidak boleh memakai LLM.
+AETERNA Quant adalah platform riset dan eksekusi **multi-asset deterministik** (`XAUUSD`, `EURUSD`, `NAS100`, `BTCUSD`). Fase aktif P1 (Multi-Class Foundation), mode SIGNAL_ONLY, tanpa modal riil. LLM/AI CLI hanya developer tooling offline; produksi tidak boleh memakai LLM.
 
 ## 2. Read map
 - `engine/runtime/` -> Loop A/B, virtual tracker, dashboard, service, bootstrap, news loader, chart snapshot
@@ -54,7 +53,7 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 2. Jika `active_task` tidak null, baca `task_packet`.
 3. Baca `docs/aeterna/invariant-cheatsheet.md`.
 4. Jangan baca seluruh repo; gunakan read map di atas.
-5. Cek `git merge-base --is-ancestor <base_commit> HEAD`; jika gagal, laporkan `BLOCKED`.
+5. Baca `base_commit` dari `task_packet` (satu-satunya sumber kebenaran), lalu cek `git merge-base --is-ancestor <base_commit> HEAD`; jika gagal, laporkan `BLOCKED`.
 6. Sentuh hanya `allowed_paths`; jalankan command task packet; output envelope; stop setelah PR.
 
 ## 4. Guardrails
@@ -68,7 +67,8 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 ## 5. Stop conditions
 - `active_task` null: jangan menulis kode.
 - `allowed_paths` kosong: hanya audit read-only, jangan edit.
-- `base_commit` bukan ancestor dari HEAD: laporkan `BLOCKED`.
+- `base_commit` di task packet bukan ancestor dari HEAD: laporkan `BLOCKED`.
+- `state_version` dinaikkan tanpa perubahan perilaku terverifikasi: tolak; policy `FROZEN_NO_INCREMENT`.
 - File di luar `allowed_paths`: stop.
 - Gate yang dibutuhkan task belum PASSED: laporkan `BLOCKED`.
 - Konteks bertentangan atau klaim tidak bisa diverifikasi: laporkan `NEEDS_DECISION`.
@@ -86,5 +86,6 @@ AETERNA Quant adalah platform riset dan eksekusi XAUUSD deterministik. Fase akti
 - PLAN-05 Floating/spike/leverage/margin: ACCEPTED_PHASED_DEFENSE | `.handoff/plans/PLAN-05-MARGIN-SPIKE-DEFENSE.md`
 - PLAN-06 User forward-test telemetry: CONDITIONAL_INTERNAL_ONLY | `.handoff/plans/PLAN-06-USER-FORWARD-TELEMETRY.md`
 - PLAN-07 Instrument adapter workflow: ACCEPTED_AS_WORKFLOW_ONLY | contract-first + XAUUSD focus | `.handoff/plans/PLAN-07-INSTRUMENT-ADAPTER-WORKFLOW.md`
-- PLAN-08 Restart gap replay: CONTRACT_MERGED | `c726cbf` | `docs/aeterna/restart-gap-replay-contract.md`
+- PLAN-08 Restart gap replay: GATE_PASSED | DATA-A..E2E merged through `dfe0540` | `.handoff/plans/PLAN-08-RESTART-GAP-REPLAY.md`
+- PLAN-09 Asset-class adapter workflow: DRAFT_HARDENING / NOT_ACCEPTED | red-team score 33/100 | `.handoff/plans/PLAN-09-ASSET-CLASS-ADAPTER-WORKFLOW.md`
 - Register: `.handoff/plans/PLAN-REGISTER-2026-11-22.md`; full ledger: `.handoff/2026-11-22.md` / `.handoff/latest.md`.

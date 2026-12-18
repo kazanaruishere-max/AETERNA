@@ -18,7 +18,11 @@ import pytest
 
 from engine.ingestion.python.exness_client import ExnessClient
 from engine.models import SignalObservationRecord
-from engine.runtime.virtual_tracker import VirtualSignalTracker
+from engine.runtime.virtual_tracker import (
+    BE_ARMED_NET_R,
+    BE_FLOOR_R,
+    VirtualSignalTracker,
+)
 from engine.shared.db.database import DatabaseManager
 
 BAR_TS = 1_699_963_200  # 2023-11-14T12:00:00Z, far outside any rollover buffer
@@ -105,7 +109,7 @@ def test_virtual_tracker_closes_long_at_stop_loss(tmp_path: Path) -> None:
 def test_virtual_tracker_closes_short_at_take_profit_with_spread_cost(
     tmp_path: Path,
 ) -> None:
-    """A short TP beyond 2R realizes 2.05 net R after the 0.20 spread."""
+    """A short TP closing at ask=2745.7 realizes 2.15 net R (ask already includes spread)."""
     db = _db(tmp_path)
     signal = _signal(order_type="SELL")
 
@@ -113,7 +117,7 @@ def test_virtual_tracker_closes_short_at_take_profit_with_spread_cost(
 
     state, r_net, exit_reason = _read(db, signal.signal_id)
     assert (state, exit_reason) == ("CLOSED_TP", "tp_hit")
-    assert r_net == pytest.approx(2.15 - 0.20 / RISK_DISTANCE)
+    assert r_net == pytest.approx(2.15)
 
 
 def test_virtual_tracker_time_invalidation_after_eight_m15_bars(
@@ -203,22 +207,45 @@ def test_virtual_tracker_rollover_outside_buffer_does_not_close(
     assert (state, exit_reason) == ("OPEN", None)
 
 
+def test_virtual_tracker_exit_geometry_matches_adr_026() -> None:
+    """ADR-026 SSOT: BE/trailing arms at +1.0R and floors at +0.10R."""
+    assert BE_ARMED_NET_R == 1.0
+    assert BE_FLOOR_R == 0.10
+
+
 def test_virtual_tracker_arms_be_at_threshold(tmp_path: Path) -> None:
     db = _db(tmp_path)
-    signal = _signal()
+    signal = _signal(lot_virtual=0.02)
 
-    assert _mark(db, signal, _tick(2753.0, 2753.0)) is True
+    assert _mark(db, signal, _tick(2752.0, 2752.0)) is True
+
+    assert _read(db, signal.signal_id) == ("BE_ARMED", 0.10, None)
+
+
+def test_virtual_tracker_arms_be_at_threshold_for_sell(tmp_path: Path) -> None:
+    db = _db(tmp_path)
+    signal = _signal(order_type="SELL", lot_virtual=0.02)
+
+    assert (
+        _mark(
+            db,
+            signal,
+            _tick(2748.0, 2748.0),
+            regime="TRENDING_BEARISH",
+        )
+        is True
+    )
 
     assert _read(db, signal.signal_id) == ("BE_ARMED", 0.10, None)
 
 
 def test_virtual_tracker_does_not_arm_be_below_threshold(tmp_path: Path) -> None:
     db = _db(tmp_path)
-    signal = _signal()
+    signal = _signal(lot_virtual=0.02)
 
-    assert _mark(db, signal, _tick(2752.98, 2752.98)) is True
+    assert _mark(db, signal, _tick(2751.98, 2751.98)) is False
 
-    assert _read(db, signal.signal_id) == ("PARTIAL_SKIPPED_MIN_LOT", 0.0, None)
+    assert _read(db, signal.signal_id) == ("OPEN", 0.0, None)
 
 
 def test_virtual_tracker_closes_be_armed_at_floor(tmp_path: Path) -> None:

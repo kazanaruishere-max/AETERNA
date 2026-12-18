@@ -1,0 +1,84 @@
+# BTCUSD Strategy Profile (Task Packet #3 OOS Tier B Honest Verdict)
+
+metadata:
+  instrument_id: BTCUSD
+  profile_version: "btcusd-v1-oos-audited"
+  status: HYPOTHESIS_ONLY_NOT_RUNTIME_READY
+  runtime_ready: false
+  source_task: TASK-M7-QUANT-STRATEGIES-03
+  date_utc: "2026-12-16"
+
+selection_policy:
+  mode: single_baseline_first
+  max_active_strategy: 1
+  baseline_strategy_id: btcusd_quant_24x7_breakout_v1
+  promotion_rule: "Fail-closed runtime_ready=false until OOS Tier B passes 1x + 3x spread stress and >= 70% annual positive."
+
+oos_tier_b_verdict:
+  strategy_id: btcusd_quant_24x7_breakout_v1
+  trades: 355
+  mean_net_r_1x: 0.0125
+  mean_net_r_3x: -0.0937
+  control_mean_r: -0.0432
+  annual_pos_frac: 0.3333
+  uplift_ci95_low: -0.0967
+  verdict: REJECT
+
+calibration_task6:
+  source_task: TASK-M7-CALIBRATION-XAU-BTC-06
+  data_span: "2017-2026 (Binance BTCUSDT 4h, 20430 bars)"
+  verdict: REJECT
+  canonical_plateau_config:
+    lookback_dc: 28
+    sl_mult: 2.0
+    rr_target: 3.5
+    exit_mode: FIXED
+    max_hold: 32
+    hurst_min: 0.54
+    strict_plateau_passed: true
+  holdout_pre2020_mean_r: 0.3286
+  holdout_recency24_26_mean_r: 0.0565
+  walkforward_matrix_n: 289
+  walkforward_matrix_1x_r: -0.0313
+  walkforward_matrix_3x_r: -0.0491
+  funded_recommended_risk_pct: 0.0
+  note: "Fail-closed: rolling walk-forward across 648 exit/parameter variants degraded OOS (-0.0313R) vs simpler Packet #5 baseline (+0.0592R); keep runtime_ready=false."
+
+alpha_task7:
+  source_task: TASK-M7-BTCUSD-ALPHA-BACKTEST-07
+  data_span: "2017-2026 (Binance BTCUSDT 4h, 20430 bars, proportional 10bps/30bps cost)"
+  verdict: REJECT
+  stage1_winner:
+    family: BTC_SQUEEZE_EXPANSION_V1
+    exit_mode: FIXED
+    dev_1x_r: 0.2765
+    dev_3x_r: 0.1981
+    pre2020_1x_r: 0.2712
+    recency24_26_1x_r: 0.1776
+    passed: true
+  stage2_sensitivity:
+    neighbors: 8
+    positive_1x_frac: 1.0
+    mean_3x_r: 0.1019
+    passed: true
+  stage3_walkforward:
+    n_oos: 191
+    trades_per_year: 32.3
+    wf_1x_r: 0.1389
+    wf_3x_r: 0.0575
+    annual_pos_frac: 0.67
+    passed: false
+  stage4_monte_carlo:
+    p95_max_dd_at_0_25pct: 7.72
+    p95_max_consec_losses: 16
+    passed: false
+  note: "Fail-closed: Stage 1 & Stage 2 passed strongly (100% neighbor robustness), but Stage 3 missed n>=200 / >=40 trades/yr / 0.70 annual_pos and Stage 4 p95 DD=7.72% at 0.25% risk."
+  h1_squeeze_fixed_check:
+    data_span: "2017-2026 (Binance BTCUSDT 1h, 81685 bars, proportional 10bps/30bps cost)"
+    verdict: REJECT
+    n_oos: 530
+    trades_per_year: 89.2
+    wf_1x_r: 0.0063
+    wf_3x_r: -0.1076
+    p95_max_consec_losses: 21
+    note: "H1 ATR is too tight relative to 10bps/30bps CFD proportional cost; 3x stress goes negative (-0.1076R)."

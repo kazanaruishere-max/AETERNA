@@ -1,6 +1,6 @@
-# Technical Architecture Specification — AI Trading XAUUSD (v1.0)
+# Technical Architecture Specification — AETERNA Quant Engine (Multi-Class v2.0)
 
-Dokumen ini merupakan spesifikasi teknis resmi yang diturunkan dari `ai-trading-master-reference.md` (§4–11, §14) serta kesepakatan desain teknis planning. Dokumen ini menjadi acuan utama implementasi perangkat lunak.
+Dokumen ini merupakan spesifikasi teknis resmi sistem **AETERNA Quant Engine** — platform AI trading & mesin alpha **multi-asset class** yang mencakup 4 sektor inti: **Commodities (`XAUUSD`)**, **Forex (`EURUSD`)**, **Stock Index (`NAS100`)**, dan **Cryptocurrency (`BTCUSD`)**. Dokumen ini memutakhirkan rancangan awal v1.0 (`ai-trading-master-reference.md`) dengan memisahkan secara tegas arsitektur **Quant Engine (Otak / Multi-Horizon Intelligence)** dan **Algo Engine (Tangan / Risk & Execution)** yang agnostik terhadap instrumen (`InstrumentContext`-driven).
 
 ---
 
@@ -42,7 +42,7 @@ Arsitektur sistem dibangun dalam 4 fase modular yang beroperasi secara asinkron 
   - *Financial Modeling Prep (FMP)*: Endpoint `/stable/economic-calendar` berstatus **HTTP 402 Payment Required** (`Restricted Endpoint`); free tier FMP tidak mencakup rilis NFP/CPI/PMI.
   - *Solusi Resmi & 100% Free*: Menggunakan **FRED API (`fredapi`)** dari Federal Reserve Bank of St. Louis. Endpoint `release/dates` FRED menyediakan jadwal resmi publikasi ekonomi AS jauh hari sebelumnya (`release_id=10` untuk CPI, `release_id=50` untuk Employment/NFP, `release_id=53` untuk GDP, `release_id=82` untuk PCE) dengan kuota 120 req/menit.
   - *Mekanisme Polling Kalender vs Live Spread*: Kalender blackout (Layer 1) **TIDAK di-poll per detik**; data ditarik 1x per hari saat engine booting / pembukaan sesi. Yang di-poll per detik saat `PRE_NEWS_WATCH` / `PAUSED` adalah **Z-score spread real-time (Layer 2) dari streaming quote MT5**, sehingga konsumsi API eksternal mendekati nol.
-- **Larangan Keras Provider Harga Pihak Ketiga**: Dilarang keras menambahkan library data pasar eksternal seperti `yfinance`, `twelvedata`, `polygon-api-client`, `ib_insync`, `alpaca-trade-api`, `tradier`, `marketstack`, atau `tiingo`. Seluruh data harga XAUUSD (M1 OHLCV, tick volume, streaming quote) **100% dipasok oleh OANDA v20 REST (scanning) dan Exness MT5 (eksekusi)**. Provider lain redundan dan berisiko latensi/inkonsistensi spread.
+- **Larangan Keras Provider Harga Pihak Ketiga**: Dilarang keras menambahkan library data pasar eksternal berbayar/terfragmentasi seperti `yfinance`, `twelvedata`, `polygon-api-client`, `ib_insync`, `alpaca-trade-api`, `tradier`, `marketstack`, atau `tiingo`. Seluruh data harga eksekusi & streaming quote multi-aset (`XAUUSDm`, `EURUSDm`, `USTECm`, `BTCUSDm`) **dipasok oleh Exness MT5** (eksekusi & live feed), didukung oleh **OANDA v20 REST** (opsional/riset positioning FX & metals) serta **Binance Vision / Market Data** (riset historis kripto). Provider lain redundan dan berisiko inkonsistensi kontrak/spread.
 
 ### Mekanisme IPC (Inter-Process Communication) MVP
 Sesuai prinsip kesederhanaan, komunikasi antar-service memanfaatkan **Shared SQLite dengan mode WAL (Write-Ahead Logging)**.
@@ -57,55 +57,58 @@ Sesuai prinsip kesederhanaan, komunikasi antar-service memanfaatkan **Shared SQL
 Struktur direktori dirancang dengan prinsip modularitas tinggi, memisahkan secara ketat antara **logika engine inti yang agnostik terhadap instrumen** dengan **konfigurasi/strategi spesifik per instrumen pasar**:
 
 ```
-ai-trading-xauusd/
+AETERNA/
 ├── docs/
 │   ├── PRD.md
 │   ├── architecture.md
 │   ├── security.md
-│   └── agents.md
+│   ├── agents.md
+│   └── aeterna/
 ├── engine/
 │   ├── ingestion/
-│   │   ├── python/
-│   │   └── go/
+│   │   └── python/
+│   ├── models/
+│   │   └── kronos/
 │   ├── state_machine/
 │   ├── analysis_engine/
 │   │   ├── rust/
 │   │   └── python/
 │   ├── risk_gate/
 │   ├── execution/
+│   ├── runtime/
+│   ├── security/
+│   ├── shared/db/
 │   ├── telegram_bot/
-│   └── monitoring/
+│   ├── monitoring/
+│   └── watchdog/
 ├── instruments/
-│   └── xauusd/
-│       ├── config/
-│       │   └── parameters.yaml
-│       ├── strategies/
-│       │   ├── volatility_breakout.py
-│       │   ├── positioning_contrarian.py
-│       │   ├── intermarket_correlation.py
-│       │   └── mean_reversion.py
-│       └── macro_features/
+│   ├── xauusd/          # Commodities (adapter.yaml, strategy_profile.yaml, config/, strategies/, macro_features/)
+│   ├── eurusd/          # Forex (adapter.yaml, strategy_profile.yaml, config/, strategies/, macro_features/)
+│   ├── nas100/          # Stock Index (adapter.yaml, strategy_profile.yaml, strategies/)
+│   └── btcusd/          # Cryptocurrency (adapter.yaml, strategies/, instrument_character.py)
 ├── data/
 ├── tests/
-├── .worktrees/
-├── go.mod
+├── go.mod / engine/watchdog/go.mod
 └── pyproject.toml
 ```
 
 ### Rasional & Prinsip Desain Direktori
-1. **Pemisahan `engine/` (Shared, Asset-Agnostic) vs `instruments/` (Pair-Specific)**:
-   - Direktori `engine/` memuat komponen inti yang berlaku universal untuk instrumen apa pun: watchdog, state machine, analysis engine runtime, risk gate, execution bridge MT5, bot Telegram, dan monitoring.
-   - Mengikuti prinsip *Separation of Concerns* (§1), engine didesain *config-driven*. Saat sistem diekspansi ke pair baru di masa depan (misal: EURUSD, GBPUSD sesuai PRD §2 Fase 3), pengembang **hanya perlu menambah folder instrumen baru** di bawah `instruments/` (misal `instruments/eurusd/`). Seluruh kode di `engine/` **tidak perlu diduplikasi atau diubah**.
+1. **Pemisahan `engine/` (Shared, Asset-Agnostic) vs `instruments/` (Asset-Specific)**:
+   - Direktori `engine/` memuat komponen inti yang **100% agnostik terhadap aset** (*config-driven* melalui `InstrumentContext` & `adapter.yaml`): Go watchdog, state machine, Quant Engine (`H4/D1/W1`), Algo Engine & `UniversalSizer`, `route_candidates()` arbitrator, execution bridge MT5 (`ExnessClient` shared `RLock`), Telegram 2-tier publisher, dan monitoring.
+   - Ekspansi ke instrumen/sektor baru dilakukan **hanya** dengan menambahkan folder di bawah `instruments/<instrument_id>/` (`adapter.yaml`, `strategy_profile.yaml`, `strategies/`, dan fitur makro spesifik sektor tersebut) serta mendaftarkannya di `instrument_registry.py`, tanpa menduplikasi atau meng-hardcode kode di `engine/`.
+2. **Arsitektur 2-Mesin (`Quant Engine` -> `Algo Engine`) & Distribusi 2-Tier**:
+   - **Quant Engine**: Membaca konteks pasar multi-horizon (`H4/D1/W1`), rezim deterministik (`ADX`/`EMA`), kalender blackout multi-mata uang (`USD`/`EUR`), dan fitur makro/intermarket.
+   - **Algo Engine**: Memilih strategi adaptif sesuai kondisi pasar dari Quant, menghitung lot berbasis spesifikasi kontrak masing-masing aset (`contract_size`, `tick_size`, `tick_value`, `min_lot`), menjaga DD ketat (`<= 2%` harian / target `>= 2R`), mengeksekusi via MT5 + Go Watchdog, merekonsiliasi ke SQLite `trades`, dan mengirim output ke **Channel Gratis (Intelijen Zona & Arah)** serta **Channel Copy Trade Berbayar** (terpisah dari jalur **Dual-Track EA MQL5**).
 2. **Dokumentasi Terpusat di `docs/`**:
    - Seluruh dokumen acuan proyek (`PRD.md`, `architecture.md`, `security.md`, `agents.md`) berada di root direktori `docs/` karena aturan operasional dan arsitektur berlaku untuk keseluruhan proyek, bukan terbatas pada satu pair tertentu.
-3. **Konfigurasi `instruments/xauusd/config/parameters.yaml`**:
-   - File konfigurasi ini merujuk langsung ke *Starting Parameters YAML* yang telah dispesifikasikan di §9 dokumen ini. Parameter tidak di-hardcode ke dalam kode sumber, melainkan dimuat secara dinamis saat startup.
-4. **Strategi Modular di `instruments/xauusd/strategies/`**:
-   - Mengisolasi 4 kategori strategi XAUUSD dari §4.1 ke dalam modul terpisah (`volatility_breakout.py`, `positioning_contrarian.py`, `intermarket_correlation.py`, `mean_reversion.py`). Masing-masing strategi mengimplementasikan interface standar yang dievaluasi oleh engine.
-5. **Riset Penggerak Makro di `instruments/xauusd/macro_features/`**:
-   - Khusus memuat modul kalkulasi variabel makro spesifik XAUUSD (US Real Yield / TIPS 10Y, DXY, pembelian bank sentral) sesuai rancangan §4. Fitur ini diisolasi karena dinamika makro emas berbeda dari pasangan mata uang konvensional.
-6. **Penamaan Flat `instruments/xauusd/`**:
-   - Penamaan sengaja dibuat flat per-pair (bukan `forex/xauusd/` atau `commodities/xauusd/`) karena secara klasifikasi kontrak broker Exness, XAUUSD masuk kategori *Metals/Commodities*, bukan *Forex*. Jika di masa depan diperlukan pengelompokan kelas aset multi-level, strukturnya akan diperluas secara paralel (`instruments/metals/xauusd/`, `instruments/forex/eurusd/`), bukan bersarang (*nested*). Untuk rilis v1.0, struktur flat adalah pilihan paling sederhana dan efisien.
+3. **Konfigurasi per Instrumen (`instruments/<id>/adapter.yaml` & `strategy_profile.yaml`)**:
+   - Spesifikasi kontrak broker (`contract_size`, `tick_size`, `tick_value`, `digits`, `min_lot`, `lot_step`, `max_lot`), jadwal sesi/rollover, dan model biaya `S1` didefinisikan eksplisit per instrumen di `adapter.yaml` (bukan di-hardcode di Python, Go, atau Rust). Parameter strategi riset masing-masing instrumen dikelola melalui `strategy_profile.yaml` / `config/parameters.yaml`.
+4. **Strategi Modular & Adaptif Kondisi Market (`instruments/<id>/strategies/`)**:
+   - Setiap instrumen memiliki modul strategi spesifik yang **mengikuti jalur market** (*regime-conditional playbook*) melalui interface `StrategyEvaluator` standar, tanpa copy-paste parameter antar sektor.
+5. **Riset Penggerak Makro per Sektor (`instruments/<id>/macro_features/`)**:
+   - Memuat modul variabel makro relevan per kelas aset (mis. US Real Yield TIPS 10Y & DXY untuk `XAUUSD`; diferensial suku bunga Fed-ECB & DXY untuk `EURUSD`; likuiditas & kalender US untuk `NAS100`; metrik on-chain/funding untuk `BTCUSD`).
+6. **Penamaan Flat `instruments/<instrument_id>/`**:
+   - Penamaan flat per instrumen (`xauusd/`, `eurusd/`, `nas100/`, `btcusd/`) memudahkan resolusi runtime lewat `instrument_registry.py` sambil tetap memisahkan batas risiko & sesi tiap sektor.
 7. **Isolasi Data & Worktree di `.gitignore`**:
    - Direktori `data/` (penyimpanan database lokal SQLite WAL dan cache Parquet) serta `.worktrees/` (lingkungan kerja terisolasi sub-agent Orca) **wajib terdaftar di `.gitignore`** untuk mencegah kebocoran data historis berukuran besar atau konflik branch antar-agent.
 
@@ -121,9 +124,10 @@ Sistem memisahkan peran broker secara ketat untuk mencegah kontaminasi eksekusi:
 ### 3.1.1 Leverage Isolation Guard & Margin Calculation
 1. **OANDA Leverage Irrelevance**:
    - OANDA berstatus *scanning-only*. Pembatasan leverage pada akun OANDA (misal regulasi 1:20 ESMA/FCA) **TIDAK RELEVAN DAN DILARANG KERAS DIGUNAKAN** sebagai parameter apa pun di backtest engine maupun margin simulation.
-2. **Peran Leverage di Exness Standard**:
+2. **Peran Leverage di Exness Standard (Multi-Asset)**:
    - Leverage broker **TIDAK MEMPENGARUHI** kalkulasi PnL per trade:
-     $$\text{PnL} = \text{Lot Size} \times \Delta\text{Price} \times \text{Contract Size (100 oz)}$$
+     $$\text{PnL} = \frac{\Delta\text{Price}}{\text{Tick Size}} \times \text{Tick Value} \times \text{Lot Size}$$
+     *(Untuk instrumen ber-quote USD seperti `XAUUSD`, `EURUSD`, `NAS100`, `BTCUSD`, ekuivalen dengan $\text{Lot Size} \times \Delta\text{Price} \times \text{Contract Size}$ sesuai `adapter.yaml` masing-masing aset).*
    - Leverage akun Exness Standard (dikonfigurasi eksplisit di `parameters.yaml` sebagai placeholder, misal `account_leverage: 200 # TODO: placeholder - update after verification from own Standard account`) HANYA digunakan untuk:
      a. *Margin Availability Check*: Memastikan Free Margin akun mencukupi sebelum order dikirim:
         $$\text{Margin Required} = \frac{\text{Lot Size} \times \text{Contract Size} \times \text{Entry Price}}{\text{Account Leverage}}$$
@@ -166,19 +170,11 @@ NORMAL ◄────── (Stabil M menit) ◄────── RECOVERY_CHE
    - Boundary sesi perdagangan (London Open, NY Open, overlap London-NY) **DILARANG DI-HARDCODE SEBAGAI OFFSET UTC STATIS**.
    - Inggris (GMT ↔ BST) dan Amerika Serikat (EST ↔ EDT) berganti Daylight Saving Time pada tanggal yang berbeda (terdapat jeda disinkronisasi 1–2 minggu pada Maret dan Oktober/November). Offset statis akan membuat scheduler meleset 1 jam dari pembukaan market aktual 2 kali setahun.
    - *Implementasi Wajib*: Scheduler menggunakan modul native Python `zoneinfo.ZoneInfo("Europe/London")` dan `zoneinfo.ZoneInfo("America/New_York")` untuk menghitung jam buka/tutup sesi secara dinamis setiap hari.
-3. **Cakupan Jam Operasional (~12 Jam: 13:00 – 01:00 WIB)**:
-   - Window operasional mencakup London Open (~14:00/15:00 WIB), overlap London-NY (jam likuiditas tertinggi), hingga pertengahan sesi NY (~01:00 WIB).
-   - Ekor sesi NY sore (01:00 – 05:00 WIB) **sengaja dikecualikan secara sadar**: likuiditas emas menipis drastis pasca London close, pergerakan cenderung *choppy/drift*, dan mendekati jendela *daily break* Exness.
-4. **Verifikasi Resmi Exness: Jam Daily Break & Rollover XAUUSD**:
-   - *Sumber Resmi*: [Exness Help Center: Instrument trading hours (Article 4405235684498)](https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours) dan [Exness Contract Specifications](https://www.exness.com/contract-specifications/).
-   - *Kutipan Resmi*:
-     > *"Exness's trading servers follow the UTC+0 timezone, so every time in MetaTrader and in Exness's schedules is shown in UTC+0... Many CFDs at Exness pause for a short daily break when the underlying market closes or rolls over, which is when the 'Trading is Closed' message appears... Swaps charged: 21:00 GMT+0 (summer) or 22:00 (winter)... Gold and silver: Weekdays with a daily break."*
-   - *Jadwal Daily Trading Break XAUUSD Exness (Server Time UTC+0)*:
-     | Periode Musim | Jam Trading Break Harian (UTC+0) | Konversi Jam WIB (UTC+7) | Waktu Force Close (15 Min Buffer) |
-     | :--- | :---: | :---: | :---: |
-     | **Summer (US DST: EDT)** | `20:59 – 22:01 UTC` | `03:59 – 05:01 WIB` | **20:44 UTC (03:44 WIB)** |
-     | **Winter (US non-DST: EST)** | `21:59 – 23:01 UTC` | `04:59 – 06:01 WIB` | **21:44 UTC (04:44 WIB)** |
-   - *Buffer Rule*: Seluruh posisi terbuka **WAJIB ditutup paksa tepat 15 menit sebelum daily break** sesuai status musim aktif (`20:44 UTC` saat US DST atau `21:44 UTC` saat US non-DST).
+3. **Cakupan Jam Operasional & Rollover Berbasis `SessionPolicy` per Kelas Aset**:
+   - Setiap instrumen memiliki profil likuiditas dan jam break masing-masing yang dimodelkan melalui `SessionPolicy` pada `InstrumentContext` (tidak lagi memaksa 1 jadwal XAUUSD ke seluruh aset):
+     - **FX & Commodities (`XAUUSDm`, `EURUSDm`)**: Mengikuti sesi London/NY dengan daily trading break Exness (Summer EDT: `20:59–22:01 UTC`, force close `20:44 UTC`; Winter EST: `21:59–23:01 UTC`, force close `21:44 UTC` per [Exness Help Center](https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours)).
+     - **Stock Index (`USTECm`)**: Mengikuti jadwal sesi indeks AS (`America/New_York` DST-aware) + kalender hari libur / early-close bursa AS.
+     - **Cryptocurrency (`BTCUSDm`)**: Perdagangan kontinu `24/7` tanpa daily rollover break tradisional (kecuali maintenance terjadwal bursa/broker).
 
 ### 3.4 Aturan Eksekusi Spesifik Exness
 Engine backtest wajib memodelkan perilaku kontrak Exness:
@@ -215,12 +211,9 @@ Quant Feature Engineering (Rust)
   → Monte Carlo (1000 iterasi) & Walk-Forward Gate 
   → Validated Strategy Pool
 ```
-- **Kategori Strategi XAUUSD**:
-  1. *Volatility Breakout*: Ekspansi ATR dan penetrasi level kunci.
-  2. *Positioning Contrarian*: Ekstremitas OANDA Order/Position Book ratio.
-  3. *Intermarket/Correlation*: Sinyal US Real Yield (TIPS 10Y) dan DXY sebagai filter arah makro.
-  4. *Mean-Reversion*: Volatility band adaptif khusus saat terkonfirmasi regime ranging.
-- **Siklus Retraining**: Re-kalibrasi ringan tiap 14 hari, re-validasi penuh portofolio strategi tiap 30 hari.
+- **Regime-Conditional Strategy Library (Multi-Asset)**:
+  Setiap instrumen merancang indikator dan strategi yang lahir dari karakter mikrostruktur & horizon alaminya (`M15/H1/H4/D1/W1`), dipetakan ke kondisi pasar yang jelas (kapan trend-following, kapan mean-reversion, kapan *cash/no-entry*), seluruhnya dengan target asimetris **>= 2.0R**.
+- **Siklus Evaluasi**: Re-audit berkala berbasis *walk-forward* out-of-sample dan biaya `S1` nyata per instrumen (bukan optimasi parameter buta).
 
 ### 4.2 Mesin 2: Live Inference (Per Siklus M15)
 ```
@@ -279,7 +272,7 @@ Semua posisi yang terbuka dilindungi oleh sistem proteksi berlapis berikut:
 CREATE TABLE trades (
     trade_id TEXT PRIMARY KEY,
     timestamp DATETIME NOT NULL,
-    pair TEXT DEFAULT 'XAUUSD',
+    pair TEXT NOT NULL, -- Resolusi dari InstrumentContext (XAUUSDm, EURUSDm, USTECm, BTCUSDm)
     data_tag TEXT NOT NULL, -- training, validation, forward_test, live_production
     state_machine_state TEXT NOT NULL,
     regime_detected TEXT NOT NULL,
@@ -301,7 +294,7 @@ CREATE TABLE trades (
 CREATE TABLE blocked_signals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp DATETIME NOT NULL,
-    pair TEXT DEFAULT 'XAUUSD',
+    pair TEXT NOT NULL, -- Resolusi dari InstrumentContext (XAUUSDm, EURUSDm, USTECm, BTCUSDm)
     reason_blocked TEXT NOT NULL, -- risk_gate_dd, circuit_breaker, state_machine_paused, low_liquidity
     confidence_at_time REAL,
     would_be_entry_price REAL
@@ -341,7 +334,7 @@ Sistem komunikasi Telegram memanfaatkan 2 stream pesan terpisah yang membaca lan
 - **Frekuensi**: Dikirim seketika saat sinyal valid terbentuk dan lolos seluruh lapis risk gate.
 - **Format Teks Terstruktur (Wajib Menyertakan Chart OHLCV)**:
 ```
-⚡ SIGNAL — XAUUSD {strategy_timeframe}
+⚡ SIGNAL — {instrument_id} {strategy_timeframe}
 ━━━━━━━━━━━━━━━━━━━━━━
 📈 Direction: {LONG/SHORT}
 🎯 Entry Zone: {entry_low} – {entry_high}
@@ -405,13 +398,14 @@ Konfigurasi berikut merupakan parameter dasar resmi yang diimpor langsung oleh e
 
 ```yaml
 # ====================================================================
-# AI Trading System - XAUUSD Starting Configuration (v1.0)
-# Sumber: ai-trading-master-reference.md §14 & architecture.md §3
+# AETERNA Quant System - Contoh Profil Risiko & Adapter Multi-Asset
+# Sumber: instruments/<instrument_id>/adapter.yaml & invariant-cheatsheet.md
 # ====================================================================
 
 broker:
-  account_leverage: 200            # TODO: placeholder - update after verification from own Standard account
-  contract_size: 100               # 100 oz per 1.0 lot XAUUSD
+  account_leverage: 200            # Diverifikasi dari akun Demo/Funded Exness aktif
+  # contract_size, tick_size, tick_value, digits, min_lot didefinisikan per aset di instruments/<id>/adapter.yaml
+  # contoh: XAUUSD=100, EURUSD=100000, NAS100=1, BTCUSD=1
 
 scheduling:
   timezone_storage: "UTC"
@@ -495,7 +489,8 @@ engine/state_machine/                      @lead-architect
 engine/analysis_engine/rust/               @lead-architect
 engine/execution/                          @lead-architect
 engine/telegram_bot/                       @lead-architect
-instruments/xauusd/config/parameters.yaml  @lead-architect
+instruments/*/adapter.yaml                 @lead-architect
+instruments/*/config/*.yaml                @lead-architect
 ```
 PR yang menyentuh direktori/file di atas **wajib mendapatkan review dan persetujuan manual (approval)** dari Lead Architect sebelum dapat di-merge ke branch `main`. Merge otomatis (auto-merge) dilarang keras untuk seluruh area tersebut.
 

@@ -335,3 +335,59 @@ class SignalOnlyDashboard:
             return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
         except (ValueError, TypeError, OSError):
             return datetime.now(tz=UTC)
+
+
+@dataclass(frozen=True)
+class CopyTradeSignalCard:
+    """Premium copy-trade signal payload with explicit ToS disclaimer."""
+
+    symbol: str
+    direction: str
+    entry_price: float
+    stop_loss: float
+    take_profit: float
+    rr_ratio: float
+    strategy_id: str
+    regime: str
+    timestamp_utc: str
+
+
+class PremiumCopyTradePublisher:
+    """Paid-tier Telegram publisher separate from Free SignalOnlyDashboard."""
+
+    DEFAULT_TOS = (
+        "ToS: Sinyal copy-trade bersifat informasional dengan risiko pasar; "
+        "eksekusi akun pribadi sepenuhnya tanggung jawab pengguna."
+    )
+
+    def __init__(
+        self,
+        *,
+        client: TelegramTransport | None,
+        premium_chat_id: int,
+        copytrade_enabled: bool = False,
+        tos_notice: str = DEFAULT_TOS,
+    ) -> None:
+        self.client = client
+        self.premium_chat_id = int(premium_chat_id)
+        self.copytrade_enabled = bool(copytrade_enabled)
+        self.tos_notice = tos_notice
+
+    def format_message(self, card: CopyTradeSignalCard) -> str:
+        """Render copy-trade format with explicit SL/TP/R:R and ToS notice."""
+        return (
+            f"[AETERNA PREMIUM COPY-TRADE]\n"
+            f"Pair: {card.symbol} | Action: {card.direction}\n"
+            f"Entry: {card.entry_price:.5f} | SL: {card.stop_loss:.5f} | TP: {card.take_profit:.5f}\n"
+            f"R:R: {card.rr_ratio:.2f} | Regime: {card.regime}\n"
+            f"Strategy: {card.strategy_id} | UTC: {card.timestamp_utc}\n"
+            f"{self.tos_notice}"
+        )
+
+    def publish(self, card: CopyTradeSignalCard) -> bool:
+        """Publish premium copy-trade card only when copytrade_enabled=True."""
+        if not self.copytrade_enabled or self.client is None or self.premium_chat_id <= 0:
+            return False
+        return self.client.send(
+            {"chat_id": self.premium_chat_id, "text": self.format_message(card)}
+        )

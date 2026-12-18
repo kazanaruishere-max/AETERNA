@@ -9,7 +9,8 @@ State Machine States:
    stable reads (Z < 1.5). Reverts to PAUSED if Z >= 1.5 during M=300s window.
    Transitions to NORMAL once 300s of stability is verified.
 
-Synchronizes state transitions with SQLite singleton 'system_state' table.
+Computes state transitions only; spread/session persistence is owned by Loop A
+per ``instrument_state`` (not singleton ``system_state``).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Protocol
 
-from engine.models import StateMachineState, SystemStateRecord
+from engine.models import StateMachineState
 from engine.state_machine.news_filter import NewsCalendarFilter
 from engine.state_machine.spread_filter import SpreadFilter
 
@@ -46,7 +47,9 @@ class NewsStateMachine:
         if k_stable_reads <= 0:
             raise ValueError(f"k_stable_reads must be positive, got {k_stable_reads}")
         if m_stability_seconds <= 0:
-            raise ValueError(f"m_stability_seconds must be positive, got {m_stability_seconds}")
+            raise ValueError(
+                f"m_stability_seconds must be positive, got {m_stability_seconds}"
+            )
         if z_threshold_pause <= z_threshold_resume:
             raise ValueError(
                 f"z_threshold_pause ({z_threshold_pause}) must exceed z_threshold_resume ({z_threshold_resume})"
@@ -115,10 +118,12 @@ class NewsStateMachine:
             if spread_provider is not None:
                 current_spread_pips = spread_provider.get_current_spread_pips()
             else:
-                raise ValueError("Must provide either current_spread_pips or spread_provider")
+                raise ValueError(
+                    "Must provide either current_spread_pips or spread_provider"
+                )
 
         self._current_spread = float(current_spread_pips)
-        baseline, _, z_score = self.spread_filter.update(self._current_spread)
+        _baseline, _, z_score = self.spread_filter.update(self._current_spread)
 
         is_blackout = self.news_filter.is_in_news_blackout(current_utc)
         is_pre_news = self.news_filter.is_in_pre_news_window(current_utc)
@@ -141,7 +146,11 @@ class NewsStateMachine:
         elif old_state == "PAUSED":
             # In PAUSED, if blackout is over and spread is calm (Z < 1.5)
             # Accumulate K consecutive calm reads
-            if (not is_blackout) and (z_score is not None) and (z_score < self.z_threshold_resume):
+            if (
+                (not is_blackout)
+                and (z_score is not None)
+                and (z_score < self.z_threshold_resume)
+            ):
                 self._k_counter += 1
                 if self._k_counter >= self.k_stable_reads:
                     new_state = "RECOVERY_CHECK"
@@ -151,7 +160,9 @@ class NewsStateMachine:
                 self._k_counter = 0
         elif old_state == "RECOVERY_CHECK":
             # Anomaly check: elevated spread (Z >= 1.5) or blackout sends back to PAUSED
-            if (z_score is not None and z_score >= self.z_threshold_resume) or is_blackout:
+            if (
+                z_score is not None and z_score >= self.z_threshold_resume
+            ) or is_blackout:
                 new_state = "PAUSED"
                 self._recovery_start_time = None
                 self._k_counter = 0
@@ -169,61 +180,4 @@ class NewsStateMachine:
 
         self._state = new_state
 
-        if new_state != old_state:
-            self._persist_system_state(
-                new_state=new_state,
-                current_spread=self._current_spread,
-                baseline=baseline,
-                z_score=z_score,
-                current_utc=current_utc,
-            )
-
         return new_state
-
-    def _persist_system_state(
-        self,
-        new_state: StateMachineState,
-        current_spread: float,
-        baseline: float,
-        z_score: float | None,
-        current_utc: datetime,
-    ) -> None:
-        """Synchronize state transition with SQLite system_state singleton table."""
-        if self.db_manager is None:
-            return
-
-        # 1. Custom update_system_state method on db_manager (e.g. mock or dedicated adapter)
-        if hasattr(self.db_manager, "update_system_state"):
-            try:
-                self.db_manager.update_system_state(
-                    state=new_state,
-                    current_spread=current_spread,
-                    spread_baseline=baseline,
-                    spread_z_score=z_score if z_score is not None else 0.0,
-                    last_updated_utc=current_utc.isoformat(),
-                )
-                return
-            except TypeError:
-                self.db_manager.update_system_state(state=new_state)
-                return
-
-        # 2. Canonical DatabaseManager interface via set_system_state
-        if hasattr(self.db_manager, "set_system_state"):
-            existing = None
-            if hasattr(self.db_manager, "get_system_state"):
-                existing = self.db_manager.get_system_state()
-
-            record = SystemStateRecord(
-                id=1,
-                state=new_state,
-                current_spread=current_spread,
-                spread_baseline=baseline,
-                spread_z_score=z_score if z_score is not None else 0.0,
-                active_positions_count=existing.active_positions_count if existing else 0,
-                equity_usd=existing.equity_usd if existing else 0.0,
-                daily_pnl_usd=existing.daily_pnl_usd if existing else 0.0,
-                trades_today_count=existing.trades_today_count if existing else 0,
-                last_news_event=existing.last_news_event if existing else None,
-                last_updated_utc=current_utc.isoformat(),
-            )
-            self.db_manager.set_system_state(record)

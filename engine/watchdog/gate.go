@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,9 @@ type OrderRequest struct {
 	EntryPrice    float64 `json:"entry_price"`
 	SLPrice       float64 `json:"sl_price"`
 	AccountEquity float64 `json:"account_equity"`
+	ContractSize  float64 `json:"contract_size"`
+	TickSize      float64 `json:"tick_size"`
+	TickValue     float64 `json:"tick_value"`
 }
 
 // OrderResponse conveys the risk gate evaluation result.
@@ -110,14 +114,40 @@ func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*Order
 		return &OrderResponse{Allowed: false, Reason: "max_daily_trades_exceeded"}, nil
 	}
 
-	if req.AccountEquity <= 0.0 {
+	if req.AccountEquity <= 0.0 || math.IsNaN(req.AccountEquity) || math.IsInf(req.AccountEquity, 0) {
 		return &OrderResponse{Allowed: false, Reason: "account_bankrupt"}, nil
 	}
 
 	if req.LotSize <= 0.0 || req.EntryPrice <= 0.0 || req.SLPrice <= 0.0 || req.EntryPrice == req.SLPrice {
 		return &OrderResponse{Allowed: false, Reason: "invalid_order_parameters"}, nil
 	}
-	riskUSD := math.Abs(req.EntryPrice-req.SLPrice) * req.LotSize * 100.0
+
+	if strings.TrimSpace(req.Pair) == "" {
+		return &OrderResponse{Allowed: false, Reason: "missing_pair"}, nil
+	}
+
+	dir := strings.ToUpper(strings.TrimSpace(req.Direction))
+	switch dir {
+	case "LONG", "BUY":
+		if req.SLPrice >= req.EntryPrice {
+			return &OrderResponse{Allowed: false, Reason: "invalid_bracket"}, nil
+		}
+	case "SHORT", "SELL":
+		if req.SLPrice <= req.EntryPrice {
+			return &OrderResponse{Allowed: false, Reason: "invalid_bracket"}, nil
+		}
+	default:
+		return &OrderResponse{Allowed: false, Reason: "invalid_direction"}, nil
+	}
+
+	var riskUSD float64
+	if req.TickSize > 0.0 && req.TickValue > 0.0 {
+		riskUSD = (math.Abs(req.EntryPrice-req.SLPrice) / req.TickSize) * req.TickValue * req.LotSize
+	} else if req.ContractSize > 0.0 {
+		riskUSD = math.Abs(req.EntryPrice-req.SLPrice) * req.LotSize * req.ContractSize
+	} else {
+		return &OrderResponse{Allowed: false, Reason: "missing_contract_spec"}, nil
+	}
 	riskPct := riskUSD / req.AccountEquity
 	if riskPct > g.cfg.RiskLimitEpsilon {
 		return &OrderResponse{Allowed: false, Reason: "risk_limit_exceeded", RiskUSD: riskUSD, RiskPct: riskPct}, nil

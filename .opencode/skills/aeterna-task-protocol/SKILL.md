@@ -58,6 +58,28 @@ fallback_docs_read:
   - "VERIFY.md"
 ```
 
+Untuk task yang membaca data (DB/parquet/CSV), `context_manifest` **wajib** memuat blok GIGO ini sebelum penalaran apa pun. Gagal satu field → `BLOCKED_UNTIL` + `research_ticket` (§4b1), tidak ada inferensi dan tidak ada pembersihan diam-diam:
+
+```yaml
+input_validation:
+  source: "<path DB/parquet/CSV>"
+  sha256: "<digest terhitung, bandingkan manifest bila ada>"
+  row_count: <int>
+  ts_min: "<ISO-8601 UTC>"
+  ts_max: "<ISO-8601 UTC>"
+  duplicate_count: <int hitungan ts duplikat>   # drop_duplicates tanpa log = GIGO
+  gap_count: <int hitungan gap di atas ambang TF>
+  gap_policy: CRYPTO_24_7 | VENUE_CALENDAR
+  gap_threshold_seconds: <int; crypto M1=60, XAUUSD dalam sesi=900>
+  expected_calendar: "24_7 | Exness instrument hours (weekend/holiday excluded)"
+  command: "<perintah audit nyata>"
+  raw_output_attached: true
+```
+
+`gap_policy` wajib eksplisit: `CRYPTO_24_7` menghitung setiap menit hilang sebagai gap; `VENUE_CALENDAR` mengecualikan weekend/holiday/rollover sesuai venue brief, dan hanya menghitung gap **di dalam sesi**. Angka `900` untuk XAUUSD adalah `[ASSUMPTION]` sampai venue brief resmi dipin; jangan dipakai untuk klaim kualitas data final.
+
+`duplicate_count > 0` atau `gap_count > ambang` hanya boleh lanjut jika aturan penanganan ditulis eksplisit (`{rule, dropped_n, sha_after}`) — tidak dengan dedup senyap. Task tanpa data membaca data → blok ini `input_validation: NOT_APPLICABLE`.
+
 ## 4. Definition of Ready (DoR)
 
 Sebuah task packet dinyatakan `READY` hanya jika semua berikut terpenuhi:
@@ -77,6 +99,74 @@ Sebuah task packet dinyatakan `READY` hanya jika semua berikut terpenuhi:
 13. Verification mandate menuntut raw output + `Verification Audit Report`.
 14. Tidak ada kredensial, token, account ID, server broker, atau data pribadi di packet.
 15. `next_action` menyebut phase aktif, gate yang belum lulus, dan uji termurah berikutnya bila packet berupa diskusi/perencanaan.
+
+### 4a. Pre-flight Feasibility Gate (Tier B deskriptif saja)
+
+Sebelum packet berstatus `READY`, falsifier/deskriptif wajib melampirkan blok `preflight:` dengan angka dari data aktual (perintah nyata + raw output ref):
+
+```yaml
+preflight:
+  window_days: <int>
+  generated_events: <int dari script>
+  gate_n: <int>
+  max_n_possible: <int, tanpa kuota live>
+  median_cost_r_fee_only: <float>
+  cost_floor_threshold: 0.20
+  command: "<perintah nyata>"
+```
+
+Syarat: `max_n_possible >= gate_n` DAN `median_cost_r_fee_only <= 0.20`. Gagal salah satu → status `DRAFT_NOT_READY`; dilarang memakai `REJECT_HYPOTHESIS` atau kalimat "hipotesis terbantahkan". Hanya `REJECT_DESIGN` (konfigurasi uji) yang boleh.
+
+`Cost_R = roundtrip_bps/10000 × price / (1.5 × ATR)`. Fee-only adalah floor optimistis; spread/slippage riil hanya memperburuk. Kuota live (5 trade/hari, 1 posisi) adalah batas modal riil — **tidak boleh dipakai sebagai sampler** falsifier deskriptif.
+
+Berlaku hanya untuk Tier B (offline/deskriptif/riset). Tier A (risk gate, state machine, eksekusi, sizing) tetap `FAIL_CLOSED` penuh (§5 invariants).
+
+### 4b. Verdict Taxonomy — jangan campur desain dan pasar
+
+| Vonis | Syarat | Boleh dikatakan | Dilarang |
+|---|---|---|---|
+| `REJECT_DESIGN` | Pre-flight gagal / constraint uji memotong n atau cost | "uji ini tidak berdaya; hipotesis belum diuji" | "hipotesis terbantahkan", klaim edge pasar |
+| `REJECT_HYPOTHESIS` | Pre-flight PASS + n >= gate_n + treatment vs kontrol same-hour + cost layak | "konfigurasi ini terfalsifikasi pada dataset ini" | generalisasi lintas venue/waktu |
+| `BLOCKED_UNTIL` | Gate/konflik belum valid | alasan + `unblock_condition` (satu kalimat terverifikasi) | parkir permanen tanpa exit condition |
+
+`REJECT_DESIGN` maksimal **2× per hipotesis yang sama**. Yang ke-3 wajib review operator sebelum packet berikutnya. `BLOCKED` tanpa `unblock_condition` tidak sah.
+
+### 4b1. Stuck = Research Ticket, Bukan Berhenti (Tier B)
+
+Sub-agent yang terhalang upstream (`BLOCKED_UNTIL`) **tidak berhenti**. Ia wajib mengeluarkan satu tiket riset 1 layar dan melanjutkan jalur yang masih bisa diukur:
+
+```yaml
+research_ticket:
+  blocked_question: "satu pertanyaan yang bisa dijawab feasibel/tidak"
+  cheapest_probe: "<1-5 baris perintah lokal ATAU URL + pertanyaan spesifik untuk aeterna-research>"
+  passes_if: "<angka/syarat yang mengubah BLOCKED_UNTIL -> boleh lanjut>"
+  parallel_safe: true   # probe deskriptif tidak menyentuh modal; Tier A dilarang
+```
+
+`parallel_safe: true` hanya untuk probe informasional (fee floor, event count, tautan dokumen). Probing yang menyentuh modal/order/sizing = `parallel_safe: false`, tetap `BLOCKED_UNTIL`.
+
+Output sub-agent yang berakhir `BLOCKED`/`REJECT_*` **tanpa** `next_testable_path` (satu langkah berikutnya yang mengubah persis satu variabel, dengan kriteria numerik) dianggap **tidak lengkap** — lead mengembalikannya, bukan mengarsipkannya sebagai selesai. Inilah yang membedakan "jalan baru untuk solusi" dari "jalan baru untuk buntu": jalur baru wajib membawa variabel, angka, dan ambang gagal; tanpa itu namanya vonis baru atas buntu lama.
+
+### 4c. Research Generik = Hypothesis Generator
+
+Klaim eksternal/literatur/anomali generik tidak dibuang dan tidak jadi spesifikasi. Wajib lolos §10 invariants (Relevance Gate), label `[HYPOTHESIS]`, dan dalam packet yang sama memuat:
+
+```yaml
+research_seed:
+  source: "URL/file + tanggal akses"
+  evidence_label: HYPOTHESIS
+  aeterna_relevance: <§10>
+  cheapest_local_test: "<uji lokal termurah pada data kita>"
+  falsifies_if: "<kondisi numerik pengubah status>"
+```
+
+Tanpa `cheapest_local_test` → `CONTEXT_ONLY` (dicatat, tidak memblokir, tidak masuk desain). Perbedaan venue/sesi/biaya adalah alasan uji lokal, bukan alasan penolakan.
+
+### 4d. Anti-Drift & Repository Hygiene
+
+- `state_version` di `agent-state.md` **dibekukan** (`state_version_policy: FROZEN_NO_INCREMENT`). Jangan naik tanpa perubahan perilaku agent yang terverifikasi.
+- `base_commit` dan `authored_from_head` **hanya di task packet** (satu-satunya sumber kebenaran). `agent-state.md` tidak menduplikasinya; boot membaca dari packet.
+- File terminal (`CLOSED*`/`COMPLETED*`/`SUPERSEDED*`, research tidak tereferensi & lama) diarsipkan ke `.handoff/archive/{tasks,research}/` dengan manifest `old->new`. Jangan arsipkan packet aktif atau yang direferensikan state aktif.
 
 ## 5. Numeric & Safety Budgets
 
@@ -137,6 +227,7 @@ context_manifest:
   skills_loaded: [...]
   fallback_docs_read: [...]
   builder_harness: <harness>
+  input_validation: {sha256, row_count, ts_min, ts_max, duplicate_count, gap_count, command, raw_output_attached} | NOT_APPLICABLE
 task_packet:
   path: .handoff/tasks/TASK-M<X>-<YY>.md
   status: READY | DRAFT | BLOCKED

@@ -1,0 +1,113 @@
+# NAS100 Adapter Contract (Field-Evidence Package - no runtime wiring)
+
+metadata:
+  instrument_id: NAS100
+  venue_id: exness_standard_mt5_local
+  venue_symbol: USTECm
+  binding_status: OPERATOR_APPROVED              # FACT (docs/aeterna/ADR-032-NAS100-ADAPTER-BINDING.md, 2026-11-27)
+  runtime_status: BLOCKED                        # BLOCKED (ADR-032 + TASK-NASDAQ-01; no runtime wiring)
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  evidence_label: FACT                           # FACT for symbol/contract/session/spread/swap/deep export; UNKNOWN/BLOCKED for ad-hoc holidays, commission, slippage, calendar blackout, walk-forward
+  source_task: TASK-NASDAQ-06B
+  date_utc: "2026-12-10"
+  prerequisites_report_path: ".handoff/research/NASDAQ-06A-PREREQUISITES.md"
+  dst_pin_report_path: ".handoff/research/NASDAQ-06B-DST-SOURCE-PIN.md"
+  prerequisites_status: BLOCKED                    # BLOCKED for walk-forward; NEEDS_OPERATOR_APPROVAL for demo fill-cost capture
+
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  rejected_symbols:
+    - USTEC_x100m                                # FACT (separate 100x amplified contract; NEVER fallback/alias)
+  rejected_match_patterns:
+    - "prefix:USTEC*"
+    - "description:US Tech 100 Index"
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+  validation_rule: "Runtime must resolve only exact venue_symbol=USTECm. If absent or spec mismatches -> NO_ENTRY and instrument state PAUSED. No silent substitution or fallback to USTEC_x100m."
+
+contract_spec:
+  venue_symbol_expected: USTECm                  # FACT (ADR-032 + MT5 symbol_info('USTECm'))
+  venue_symbol_verified: true                    # FACT (MT5 read-only symbol_info('USTECm'): visible=true, select=true, trade_mode=4)
+  venue_path: "Standard\\Indices\\USTECm"        # FACT (MT5 symbol_info.path)
+  trade_mode: 4                                  # FACT (MT5 trade_mode=4 Full)
+  trade_calc_mode: 4                             # FACT (MT5 trade_calc_mode=4 CFD Index)
+  contract_size: 1.0                             # FACT canonical alias (same value as contract_size_units_per_lot)
+  contract_size_units_per_lot: 1.0               # FACT (MT5 trade_contract_size=1.0; vs USTEC_x100m=100.0)
+  tick_size: 0.01                                # FACT (MT5 trade_tick_size=0.01, point=0.01)
+  tick_value: 0.01                               # FACT canonical alias (same value as tick_value_usd_per_lot_per_tick)
+  tick_value_usd_per_lot_per_tick: 0.01          # FACT (MT5 trade_tick_value=0.01; vs USTEC_x100m=1.0)
+  min_lot: 0.05                                  # FACT (MT5 volume_min=0.05)
+  lot_step: 0.01                                 # FACT (MT5 volume_step=0.01)
+  max_lot: 500.0                                 # FACT (MT5 volume_max=500.0; nighttime cap 200 in external brief remains UNKNOWN)
+  quote_currency: USD                            # FACT (MT5 currency_profit=USD)
+  base_currency: USD                             # FACT (MT5 currency_base=USD)
+  margin_currency: USD                           # FACT (MT5 currency_margin=USD)
+  pricing_decimals: 2                            # FACT (MT5 digits=2)
+
+session_rollover:
+  timezone: UTC
+  trading_window_mon_thu: "Winter: Mon-Thu 00:00-22:00 & 23:00-24:00 UTC (break 22:00-23:00); Summer: Mon-Thu 00:00-21:00 & 22:00-24:00 UTC (break 21:00-22:00)"  # HYPOTHESIS (NASDAQ-02 M15 gap audit 2025-12..2026-12; per-symbol Exness schedule not machine-pinned)
+  trading_window_thu_fri_standard: "Thu: same as Mon-Thu; Fri winter close 22:00 UTC; Fri summer close 21:00 UTC"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; observed non-holiday samples)
+  daily_rollover_break_utc: "Winter 22:00-23:00; Summer 21:00-22:00"  # HYPOTHESIS (NASDAQ-02 M15 gap audit; Exness policy states 'usually' 21:00/22:00 UTC summer/winter)
+  rollover_buffer_minutes: 15                    # FACT (project invariant from invariant-cheatsheet.md -> 21:45 UTC Mon-Wed)
+  weekend_close_policy: "Fri close 22:00 UTC winter / 21:00 UTC summer; 15m force-close before close"  # HYPOTHESIS (NASDAQ-02 M15 gap audit)
+  dst_authority: "IANA tzdb America/New_York"  # FACT (TASK-NASDAQ-06B)
+  dst_version: "2026f"                          # FACT (tzdata.IANA_VERSION + IANA tzdata2026f.tar.gz)
+  dst_release_sha256: "01B4A91CEC5167ED48C11E8AB78F2048CEAD78CE94B0CAFCAD0AE8C5A3044D3D"  # FACT (IANA tzdata2026f.tar.gz)
+  dst_source_accessed_utc: "2026-12-10"
+  dst_policy_source_url: "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+  dst_policy_snapshot_sha256: "9CA758D62F6239C74021B1699CB2C1AE8D5FB383FA90031B358B8E4D91736158"  # FACT (Exness article JSON snapshot 2026-12-10)
+  holiday_source_url: "https://get.exness.help/hc/en-us/articles/17923046759836-Holiday-trading-hours"
+  holiday_snapshot_sha256: "88FC014166A29529306B287E010E386CD3B901F2BFD402BE03415227F9DA3168"     # FACT (Exness holiday JSON snapshot 2026-12-10)
+  empirical_calendar_path: "data/calendar_archive/ustecm_empirical_session_calendar_2022_2026.json"  # gitignored artifact
+  empirical_calendar_sha256: "8f1562765a462cedcd50b1c1c91033027e8f520ad4ac7ea8be465c796cd691bc"       # FACT (M15-derived 2026-12-10)
+  empirical_calendar_report_path: ".handoff/research/NASDAQ-06B-EMPIRICAL-SESSION-CALENDAR.md"
+  empirical_calendar_summary: "1140 VERIFIED_SESSION, 231 VERIFIED_CLOSED, 455 UNKNOWN_SESSION (of 1826 requested dates 2022-01-01..2026-12-31; dataset 2022-08-01..2026-12-09)"  # FACT (empirical, conservative)
+  dst_holiday_policy: "DST authority PINNED (IANA tzdb 2026f, America/New_York). Exness policy snapshots pinned (UTC+0, US DST, rollover usually 21:00 summer/22:00 winter; ad-hoc holidays). Empirical USTECm session calendar pinned (M15 bars, conservative VERIFIED/UNKNOWN). Complete official per-symbol 2022-2026 holiday attribution remains BLOCKED (dynamic widget, symbol-name mismatch USTECH!=USTECm). Observed early closes: 2025-12-24 18:15, 2026-01-19 18:00, 2026-07-03 17:00, 2026-11-27 18:15 UTC; attribution UNKNOWN."  # FACT+BLOCKED
+  dst_source_pin_status: PARTIAL_PINNED_DST_AUTHORITY_AND_EMPIRICAL_CALENDAR  # FACT DST/policy + empirical calendar pinned; BLOCKED official per-symbol 2022-2026 attribution
+  force_close_winter_utc: "21:45"             # FACT (15m before 22:00 winter daily break)
+  force_close_summer_utc: "20:45"             # FACT (15m before 21:00 summer daily break)
+  fail_closed_when_session_unverified: true
+
+cost_model_ref:
+  spread_float: true                             # FACT (MT5 spread_float=True)
+  observed_spread_points_tick: 90                # FACT (MT5 live snapshot 2026-12-09: bid=26468.75, ask=26469.65, spread=90 points = 0.90)
+  observed_spread_points_m15_min: 90             # FACT (recent 1000 M15 bars 2026-11-24..2026-12-09; full export min includes 0-valued source rows)
+  observed_spread_points_m15_p50: 112            # FACT (recent 1000 M15 bars; full export p50=325 points, calibration not run)
+  observed_spread_points_m15_p90: 112            # FACT (recent 1000 M15 bars; full export p90=528 points)
+  observed_spread_points_m15_max: 112            # FACT (recent 1000 M15 bars; full export max=1638 points)
+  swap_long_points: -583.2                       # FACT (MT5 swap_long=-583.2, swap_rollover3days=5 Friday)
+  swap_short_points: 0.0                         # FACT (MT5 swap_short=0.0)
+  commission_usd_per_lot: UNKNOWN                # BLOCKED / NEEDS_OPERATOR_APPROVAL (NASDAQ-03: 0 USTECm fills in 365d; demo round-trip capture designed in NASDAQ-06A)
+  slippage_points: UNKNOWN                       # BLOCKED / NEEDS_OPERATOR_APPROVAL (NASDAQ-03: 0 USTECm fills in 365d; demo round-trip capture designed in NASDAQ-06A)
+  fill_cost_capture_status: NEEDS_OPERATOR_APPROVAL  # Requires explicit operator approval before any demo order (minimum 1 round-trip = 2+ deal rows on USTECm)
+
+risk_profile_ref:
+  risk_cap_pct: 0.005                        # FACT canonical alias (0.5%; invariant)
+  max_positions: 1                           # FACT canonical alias (invariant)
+  max_trades_per_day: 5                      # FACT canonical alias (invariant)
+  max_spread_points: UNKNOWN                     # UNKNOWN (EWMA baseline calibration not yet run on NAS100)
+  spread_baseline_method: ewma_alpha_0.08        # FACT (project invariant)
+  pause_zscore: 3.0                              # FACT (project invariant)
+  recovery_zscore: 1.5                           # FACT (project invariant)
+  min_rr: 2.0                                    # FACT (project invariant)
+
+news_mapping_ref:
+  currencies: [USD]                              # FACT (USTECm is USD-denominated US Tech 100 Index)
+  usd_events_in_snapshot: 15                     # FACT (NASDAQ-03 USD-only refresh: TOTAL=15, USD=15)
+  historical_archive_status: OFFICIAL_PARTIAL_ARCHIVE_ONLY  # FACT (TASK-NASDAQ-04A: 916 rows 2022-2026 from FOMC+BLS+BEA2026; impact=UNKNOWN / OFFICIAL_SCHEDULE_NO_IMPACT_LABEL; 20/20 falsifier PASS; BEA 2022-2025 & Census 2022-2026 gaps)
+  historical_archive_path: data/calendar_archive/usd_official_schedule_2022_2026.csv
+  allowlist_report_path: .handoff/research/NASDAQ-04B-EVENT-ALLOWLIST.md
+  allowlist_status: INTERNAL_RESEARCH_ONLY       # HYPOTHESIS (TASK-NASDAQ-04B: 390/916 BLACKOUT_CANDIDATE_RESEARCH_ONLY, 526/916 NO_MATCH, FOMC 40/40)
+  impact_claim_status: BLOCKED                   # BLOCKED (TASK-NASDAQ-04B/06A: impact-tier claim & production blackout BLOCKED; UNKNOWN => NO_ENTRY / PAUSED; canary_blocked remains true)
+  nas100_specific_calendar_coverage: UNKNOWN     # BLOCKED (current USD snapshot is FACT; official 2022-2026 schedule is OFFICIAL_PARTIAL_ARCHIVE_ONLY without impact labels; earnings/index blackout taxonomy still UNKNOWN)
+
+notes:
+  - "FACT: This file is a contract/evidence artifact only; no runtime wiring, no strategy code, no canary, no live/demo order."
+  - "FACT: Exact binding NAS100 -> USTECm is locked by ADR-032. USTEC_x100m (contract_size=100, tick_value=1.0) is a separate amplified contract and MUST NOT be used as fallback or alias."
+  - "UNKNOWN / BLOCKED: Standard non-holiday Thu/Fri sessions, summer EDT session schedule, US market holiday early-closes, commission/slippage from fills, EWMA spread calibration, and 2022-2026 historical/walk-forward evidence remain unresolved."
+  - "canary_blocked: true — fail-closed (NO_ENTRY / PAUSED) until session/DST/holiday, cost model, and walk-forward evidence are resolved."

@@ -34,12 +34,16 @@ Merumuskan strategi yang dapat diuji dan difalsifikasi, memisahkan tegas **entry
 1. `docs/AGENTS.local.md`
 2. `docs/aeterna/agent-contract.md`
 3. `docs/aeterna/invariant-cheatsheet.md`
-4. `docs/aeterna/ea-development-and-optimization-guide.md`
-5. `instruments/xauusd/config/parameters.yaml`
-6. `.handoff/research/BRIEF-*.md` (brief riset yang menjadi dasar desain)
+4. `docs/aeterna/strategy-spec-gate.md`
+5. `docs/aeterna/ea-development-and-optimization-guide.md`
+6. `instruments/<instrument_id>/config/parameters.yaml` (XAUUSD sebagai adapter pertama)
+7. `.handoff/research/BRIEF-*.md` (brief riset yang menjadi dasar desain)
+8. `docs/aeterna/ASSET_CLASS_ADAPTER_WORKFLOW.md`
 
 ## FORBIDDEN CONTEXT
 - Dilarang merancang strategi tanpa brief riset berlabel atau tanpa hipotesis eksplisit.
+- Dilarang menyerahkan `test_spec` walk-forward/optimasi sebelum `strategy-spec-gate` PASS; jika field wajib hilang, output `BLOCKED` dengan `missing_fields` dan uji termurah.
+- Dilarang membiarkan `trading_style` ambigu; scalp/intraday/swing wajib dipilih beserta holding time, session, dan ekspektasi frekuensi.
 - Dilarang mengedit file di dalam `ea/AeternaEA/` (Golden Baseline beku per ADR-009). Seluruh modifikasi eksperimen wajib ditujukan ke `ea/experiments/<nama_eksperimen>/`.
 - Dilarang mencampur fungsi: filter tidak boleh dipakai sebagai pemicu entry, dan entry engine tidak boleh dipakai sebagai filter arah.
 - Dilarang merancang trailing stop yang mencekik trade di bawah 1.0x ATR atau memangkas payoff di bawah $B < 1.4$.
@@ -47,22 +51,25 @@ Merumuskan strategi yang dapat diuji dan difalsifikasi, memisahkan tegas **entry
 - Dilarang mengubah parameter invariant; semua parameter dimuat dari YAML/Inputs, bukan hardcode.
 
 ## PROCEDURE
-1. **Scope & Archetype** — nyatakan instrumen dan arketipenya (likuiditas dalam / tren momentum / risk-sensitive / 24-7) beserta alasan strukturalnya.
+1. **Scope, Archetype & Style** — nyatakan instrumen, arketipe (likuiditas dalam / tren momentum / risk-sensitive / 24-7), `trading_style` (scalp/intraday/swing), holding time, session UTC, dan ekspektasi frekuensi. Jika style tidak terpilih, berhenti `BLOCKED`.
 2. **Role Assignment** — tetapkan strategi ini sebagai entry engine atau filter, dan horizon-nya (H4 filter, H1 setup, M15 trigger).
 3. **Rule Formalism** — tuliskan kondisi masuk/keluar sebagai ekspresi matematis yang deterministik: input bar yang dipakai, ambang, dan urutan evaluasi.
 4. **Hypothesis Labeling** — tandai setiap klaim desain: `EVIDENCE` (dengan sumber) atau `HYPOTHESIS` (dengan kriteria gagal).
 5. **Failure Modes** — sebutkan minimal 3 mode kegagalan yang paling mungkin (false breakout saat kompresi, tertabrak saat transisi rezim, biaya menggerus edge) dan cara mendeteksinya.
-6. **Test Spec** — serahkan spesifikasi uji ke `aeterna-backtest`; sebutkan data, periode, dan metrik yang harus dilaporkan per rezim.
+6. **Test Spec (gated)** — hanya jika `strategy-spec-gate=PASS`, serahkan spesifikasi uji ke `aeterna-backtest` (data, periode, metrik per rezim). Jika belum PASS, keluarkan `BLOCKED` + `missing_fields` + satu uji termurah (smoke/falsifier), bukan walk-forward.
 
 ## OUTPUT CONTRACT
 Amplop baku `docs/aeterna/agent-contract.md §7`, ditambah:
+- `strategy_spec_gate`: {status: PASS | BLOCKED, trading_style: scalp | intraday | swing | MISSING, missing_fields: []}
 - `strategy_role`: ENTRY_ENGINE | FILTER
 - `archetype`: likuiditas_dalam | tren_momentum | risk_sensitive | 24_7
 - `hypotheses[]`: klaim + label + kriteria gagal
 - `failure_modes[]`: mode + deteksi
 - `test_spec`: data, periode, metrik per rezim
+- `aeterna_relevance`: wajib sesuai `aeterna-invariants §10`
 
 ## SELF-CHECK
+0. [ ] Apakah `strategy-spec-gate` sudah PASS (style, edge payer, setup/trigger, invalidation, cost S1, falsifier)?
 1. [ ] Apakah R:R minimum 2.0 dan ATR(14) x 1.5 tertulis eksplisit?
 2. [ ] Apakah peran strategi (entry vs filter) dinyatakan tunggal dan konsisten?
 3. [ ] Apakah setiap klaim punya label bukti/hipotesis?

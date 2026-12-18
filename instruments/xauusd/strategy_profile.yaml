@@ -1,0 +1,154 @@
+# XAUUSD Strategy Profile (Evidence-First Draft - no runtime wiring, no performance claim)
+
+metadata:
+  instrument_id: XAUUSD
+  profile_version: "xauusd-v0-draft"
+  status: DRAFT_NOT_RUNTIME_WIRED
+  runtime_status: PARTIAL_RUNTIME_READY_REGISTRY_ONLY
+  canary_blocked: true
+  canary_eligibility: BLOCKED
+  evidence_label: MIXED
+  source_task: TASK-INSTRUMENT-PROFILE-01
+  date_utc: "2026-12-13"
+
+selection_policy:
+  mode: single_baseline_first
+  max_active_strategy: 1
+  active_strategy_count: 1
+  baseline_strategy_id: volatility_breakout_v1
+  baseline_status: WIRED_IN_REGISTRY_STRATEGY_GATE_BLOCKED
+  active_research_candidate_id: xauusd_day_trade_pullback_v1
+  promotion_rule: "No evaluator/runtime promotion until strategy-spec gate PASS, S1 pinned, and costed evidence closes; never by smoke/backtest-only."
+  fail_closed_when_evidence_missing: true
+
+baseline_strategy:
+  strategy_id: volatility_breakout_v1
+  family: volatility_breakout_atr
+  evidence_label: FACT_IMPLEMENTED_HYPOTHESIS_EDGE
+  status: WIRED_IN_REGISTRY_STRATEGY_GATE_BLOCKED
+  rationale: "FACT: wired in engine/runtime/instrument_registry.py as XAUUSD default runtime-ready binding (TASK-INSTRUMENT-MATURITY-01). HYPOTHESIS: edge/robustness not proven by costed walk-forward; day-trade candidate exists but not wired. Keep no canary/live claim."
+  timeframe:
+    regime_filter_tf: H4
+    setup_tf: H1
+    execution_tf: M15
+  entry:
+    direction_mode: long_or_short
+    trigger: "As implemented in instruments/xauusd/strategies/volatility_breakout.py (ATR breakout + H4 regime filter)."
+    requires_news_state: NORMAL
+    requires_spread_state: NORMAL
+  risk:
+    risk_per_trade_pct: 0.5
+    max_daily_loss_pct: 2.0
+    max_drawdown_pct: 10.0
+    max_positions: 1
+    max_trades_per_day: 5
+    min_rr: 2.0
+    stop_method: atr
+    atr_period: 14
+    sl_atr_mult: 1.5
+    tp_rr: 2.0
+  exits:
+    server_side_sl_tp_required: true
+    trailing_after_r: 1.0
+    partial_at_r: 1.0
+    time_invalidation_m15_bars: 8
+    regime_invalidation: true
+    rollover_buffer_minutes: 15
+  evidence_status:
+    symbol_contract_spec: FACT
+    session_dst_holiday: PARTIAL
+    cost_model_s1: PARTIAL
+    historical_backtest_data: PARTIAL
+    walk_forward_evidence: BLOCKED
+    strategy_spec_gate: BLOCKED
+  blocked_conditions:
+    - news_state_not_normal
+    - spread_state_not_normal
+    - s1_slippage_distribution_unknown
+    - official_session_pin_incomplete
+    - strategy_spec_gate_not_passed
+    - walk_forward_not_authorized
+    - canary_blocked_fail_closed
+
+research_backlog_hypotheses:
+  - id: xauusd_day_trade_pullback_v1
+    status: SMOKE_ONLY_SPEC_BLOCKED
+    evidence_label: HYPOTHESIS
+    runtime_status: NOT_WIRED
+    canary_blocked: true
+    performance_claim: NONE
+    spec_path: docs/aeterna/proposals/SPEC-XAUUSD-DAY-TRADE-V1.md
+    smoke_test_path: tests/test_xauusd_day_trade_smoke.py
+    note: "Deterministic day-smoke candidate exists (H4/H1/M15, entry next M15 open). BLOCKED by S1/session/edge payer; no walk-forward/canary/runtime wiring."
+  - id: xauusd_intraday_pullback_v0
+    status: SUPERSEDED
+    evidence_label: HYPOTHESIS
+    note: "Superseded by day-trade spec v1; retained for history only."
+  - id: xauusd_mean_reversion_v0
+    status: UNVERIFIED
+    note: "Code exists; no current costed evidence or gate pass."
+  - id: xauusd_intermarket_correlation_v0
+    status: UNVERIFIED
+    note: "Code exists; no current costed evidence or gate pass."
+  - id: xauusd_positioning_contrarian_v0
+    status: UNVERIFIED
+    note: "Code exists; no current costed evidence or gate pass."
+
+claims:
+  performance_claim: NONE
+  live_readiness_claim: NONE
+  canary_eligibility: BLOCKED
+  note: "No Sharpe/win-rate/PF claimed. Registry wiring is not proof of edge. Strategy follows market only after measured regime + costed gate PASS; no discretionary/LLM behavior."
+
+oos_tier_b_3b_verdict:
+  source_task: TASK-M7-H4-REFINEMENT-03B
+  references:
+    - "Moskowitz, Ooi & Pedersen (2012, JFE) Time Series Momentum"
+    - "LeBeau Chandelier Exit + Donchian/Keltner Breakout (SSRN TSMOM)"
+  swing_h4_the5ers_raw_comm:
+    strategy_id: H4_Donchian20_BO_2.5R_The5ers
+    trades: 218
+    trades_per_week: 0.60
+    mean_net_r_1x: 0.1279
+    mean_net_r_3x: 0.0959
+    net_profit_pct_1x: 14.32
+    max_dd_pct_1x: 7.09
+    annual_pos_frac: 0.7143
+    ci95_low: -0.1753
+    verdict: REJECT_CI95_CONTROL
+  swing_h4_chandelier_the5ers:
+    strategy_id: H4_Donchian20_Chandelier2.8_The5ers
+    trades: 211
+    trades_per_week: 0.58
+    mean_net_r_1x: 0.1613
+    mean_net_r_3x: 0.1293
+    net_profit_pct_1x: 17.63
+    max_dd_pct_1x: 6.87
+    verdict: REJECT_ANNUAL_AND_CI95
+  daytrade_h1_the5ers_overlap:
+    strategy_id: H1_Overlap_13_15UTC_mean_rev
+    trades: 94
+    mean_net_r_1x: -0.1203
+    verdict: RUN_EVIDENCE_REJECT_n_lt_100
+
+calibration_task6:
+  source_task: TASK-M7-CALIBRATION-XAU-BTC-06
+  data_span: "2015-2026 (MT5 XAUUSDm H4, 16296 bars)"
+  verdict: CALIBRATED_PASS
+  canonical_plateau_config:
+    lookback_dc: 16
+    sl_mult: 2.25
+    rr_target: 3.0
+    exit_mode: BE_TRAIL_1_5
+    max_hold: 48
+    strict_plateau_passed: true
+  holdout_pre2020_mean_r: 0.0348
+  holdout_recency24_26_mean_r: 0.2296
+  walkforward_matrix_n: 337
+  walkforward_matrix_1x_r: 0.1296
+  walkforward_matrix_3x_r: 0.1047
+  funded_recommended_risk_pct: 0.25
+  funded_p95_max_dd_pct: 5.37
+  decay_baseline:
+    mu_bt: 0.1296
+    sigma_bt: 1.1125
