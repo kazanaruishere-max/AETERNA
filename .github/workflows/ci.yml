@@ -116,6 +116,9 @@ jobs:
       - name: Run Pyright (Strict Mode)
         run: uv run pyright
 
+      - name: Verify .opencode and .agents Sync Parity
+        run: uv run python scripts/sync_agents.py --check
+
       - name: Run 5-Pillar Ecosystem Safety & Invariant Audit
         if: hashFiles('scripts/verify_ecosystem.py') != ''
         run: uv run python scripts/verify_ecosystem.py --safety
