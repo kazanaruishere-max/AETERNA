@@ -183,7 +183,8 @@ async def main_async() -> int:
     db_manager = DatabaseManager("data/trading.db")
     db_manager.init_db()
 
-    pid_path = Path("data/python_engine.pid")
+    pid_file_env = os.getenv("AETERNA_PID_FILE", "").strip()
+    pid_path = Path(pid_file_env) if pid_file_env else Path("data/python_engine.pid")
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
 
@@ -192,6 +193,9 @@ async def main_async() -> int:
     control_bot: TelegramControlBot | None = None
     store: InMemoryEphemeralStore | None = None
 
+    telegram_polling_enabled = os.getenv(
+        "AETERNA_TELEGRAM_POLLING", "true"
+    ).strip().lower() in ("1", "true", "yes")
     if tg_token and tg_admin_id:
         store = InMemoryEphemeralStore()
         auth = TelegramAdminAuthenticator(admin_id=tg_admin_id)
@@ -217,17 +221,20 @@ async def main_async() -> int:
             "Telegram Control Panel initialized for Administrator ID: %d",
             tg_admin_id,
         )
-        # Proactively push the initial Control Panel dashboard to the Operator
-        logger.info("Sending initial Control Panel dashboard to Admin Telegram...")
-        if control_bot.send_initial_dashboard(tg_admin_id):
-            logger.info(
-                "Control Panel dashboard delivered to Telegram admin successfully!"
-            )
+        # Proactively push the initial Control Panel dashboard only from primary polling worker
+        if telegram_polling_enabled:
+            logger.info("Sending initial Control Panel dashboard to Admin Telegram...")
+            if control_bot.send_initial_dashboard(tg_admin_id):
+                logger.info(
+                    "Control Panel dashboard delivered to Telegram admin successfully!"
+                )
+            else:
+                logger.warning(
+                    "Startup dashboard push failed; open the bot and send /menu. "
+                    "Verify the bot token and that this Telegram account has started the bot."
+                )
         else:
-            logger.warning(
-                "Startup dashboard push failed; open the bot and send /menu. "
-                "Verify the bot token and that this Telegram account has started the bot."
-            )
+            logger.info("Telegram polling disabled for secondary worker (AETERNA_TELEGRAM_POLLING=false)")
     else:
         logger.warning(
             "Telegram credentials missing or invalid; Control Panel disabled. "
@@ -301,16 +308,17 @@ async def main_async() -> int:
 
     try:
         if runtime_bundle is not None:
-            # 7. Run RuntimeService + Telegram polling concurrently
+            # 7. Run RuntimeService (+ Telegram polling on primary worker) concurrently
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(
                     runtime_bundle.runtime.run_forever(stop_event),
                     name="runtime-service",
                 )
-                tg.create_task(
-                    run_trading_loop(exness, control_bot, stop_event, store=store),
-                    name="telegram-polling",
-                )
+                if telegram_polling_enabled:
+                    tg.create_task(
+                        run_trading_loop(exness, control_bot, stop_event, store=store),
+                        name="telegram-polling",
+                    )
         else:
             await run_trading_loop(exness, control_bot, stop_event, store=store)
     finally:
