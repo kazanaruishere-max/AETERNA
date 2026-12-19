@@ -5,8 +5,8 @@ metadata:
   venue_id: exness_standard_mt5_local
   venue_symbol: XAUUSDm
   binding_status: OPERATOR_APPROVED_BY_EXISTING_CONFIG   # FACT (instruments/xauusd/config/parameters.yaml contract_size=100; MT5 symbol_info exact XAUUSDm)
-  runtime_status: BLOCKED
-  status: DRAFT_NOT_RUNTIME_WIRED
+  runtime_status: DEMO_DRY_RUN_READY
+  status: RUNTIME_WIRED_CALIBRATED_DEMO
   canary_blocked: true
   evidence_label: MIXED
   source_task: TASK-XAUUSD-01

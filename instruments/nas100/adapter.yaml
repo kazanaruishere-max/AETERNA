@@ -5,8 +5,8 @@ metadata:
   venue_id: exness_standard_mt5_local
   venue_symbol: USTECm
   binding_status: OPERATOR_APPROVED              # FACT (docs/aeterna/ADR-032-NAS100-ADAPTER-BINDING.md, 2026-11-27)
-  runtime_status: BLOCKED                        # BLOCKED (ADR-032 + TASK-NASDAQ-01; no runtime wiring)
-  status: DRAFT_NOT_RUNTIME_WIRED
+  runtime_status: DEMO_DRY_RUN_READY             # Calibrated H1 NY Donchian-20 wired in instrument_registry.py for Demo E2E; live fill cost pending
+  status: RUNTIME_WIRED_CALIBRATED_DEMO
   canary_blocked: true
   evidence_label: FACT                           # FACT for symbol/contract/session/spread/swap/deep export; UNKNOWN/BLOCKED for ad-hoc holidays, commission, slippage, calendar blackout, walk-forward
   source_task: TASK-NASDAQ-06B

@@ -100,6 +100,9 @@ _XAUUSD_CONTEXT = InstrumentContext(
     lot_step=0.01,
     pip_size=0.1,
     config_hash="sha256:xauusd_h4_calibrated_v1",
+    exit_mode="BE_TRAIL_1_5",
+    trail_atr_mult=1.5,
+    time_invalidation_bars=192,
 )
 
 _NAS100_CONTEXT = InstrumentContext(
@@ -115,6 +118,9 @@ _NAS100_CONTEXT = InstrumentContext(
     lot_step=0.01,
     pip_size=0.1,
     config_hash="sha256:nas100_ustecm_calibrated_v1",
+    exit_mode="BE_TRAIL_1_5",
+    trail_atr_mult=1.5,
+    time_invalidation_bars=144,
 )
 
 _BTCUSD_CONTEXT = InstrumentContext(
