@@ -19,12 +19,15 @@ import logging
 import os
 import signal
 import sys
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.emergency_handler import EmergencyHandler
 from engine.ingestion.python.exness_client import ExnessClient
 from engine.monitoring.reporter import DailyMetricsReporter
+from engine.risk_gate.universal_sizer import LedgerSnapshot
 from engine.runtime.bootstrap import build_runtime_bundle
 from engine.runtime.dashboard import PremiumCopyTradePublisher
 from engine.runtime.instrument_registry import resolve_instrument_binding
@@ -85,6 +88,77 @@ def resolve_calendar_snapshot_path(
     if raw is not None and raw.strip():
         return raw.strip()
     return DEFAULT_CALENDAR_SNAPSHOT_PATH
+
+def build_ledger_snapshot(
+    account_info: Any,
+    open_positions: list[Any],
+    *,
+    trades_today: int = 0,
+    realized_loss_usd_today: Decimal = Decimal(0),
+    unrealized_loss_usd: Decimal = Decimal(0),
+    day_open_equity_usd: Decimal | None = None,
+) -> LedgerSnapshot:
+    """Build a fail-closed risk ledger from live MT5 account state.
+
+    Positions are counted account-wide (all symbols), matching the absolute
+    ``max_concurrent_positions = 1`` invariant shared by every worker.
+
+    ``day_open_equity_usd`` is derived as ``equity - daily_pnl`` when not given;
+    ``drawdown_pct`` is therefore a conservative intraday proxy only - the
+    authoritative 10% peak-equity killswitch lives in the Go watchdog, since
+    ``system_state`` does not persist peak equity.
+    """
+    if account_info is None:
+        return LedgerSnapshot(equity_usd=None, day_open_equity_usd=None)
+    equity = Decimal(str(getattr(account_info, "equity", 0.0) or 0.0))
+    if equity <= Decimal(0):
+        # Zero fake equity: the sizer must reject this ledger (`ledger_invalid`).
+        return LedgerSnapshot(equity_usd=None, day_open_equity_usd=None)
+    daily_pnl = Decimal(str(getattr(account_info, "profit", 0.0) or 0.0))
+    day_open = (
+        day_open_equity_usd
+        if day_open_equity_usd is not None
+        else equity - daily_pnl
+    )
+    drawdown_pct = (
+        max(Decimal(0), (day_open - equity) / day_open * Decimal(100))
+        if day_open > Decimal(0)
+        else Decimal(0)
+    )
+    return LedgerSnapshot(
+        equity_usd=equity,
+        day_open_equity_usd=day_open,
+        realized_loss_usd_today=realized_loss_usd_today,
+        unrealized_loss_usd=unrealized_loss_usd,
+        active_positions=len(open_positions),
+        trades_today=trades_today,
+        drawdown_pct=drawdown_pct,
+    )
+
+def make_ledger_provider(
+    exness: ExnessClient,
+    db_manager: DatabaseManager,
+) -> Any:
+    """Return a callable producing a live ``LedgerSnapshot`` for the execution pipeline."""
+
+    def _provider() -> LedgerSnapshot:
+        mt5 = getattr(exness, "mt5", None)
+        account_info = mt5.account_info() if mt5 is not None and hasattr(mt5, "account_info") else None
+        positions = (
+            list(mt5.positions_get() or [])
+            if mt5 is not None and hasattr(mt5, "positions_get")
+            else []
+        )
+        state = db_manager.get_system_state()
+        daily_pnl = Decimal(str(state.daily_pnl_usd)) if state is not None else Decimal(0)
+        return build_ledger_snapshot(
+            account_info,
+            positions,
+            trades_today=int(state.trades_today_count) if state is not None else 0,
+            realized_loss_usd_today=max(Decimal(0), -daily_pnl),
+        )
+
+    return _provider
 
 
 async def run_trading_loop(
@@ -295,6 +369,7 @@ async def main_async() -> int:
                 instrument=instrument_context,
                 execution_enabled=execution_enabled,
                 premium_publisher=premium_pub,
+                ledger_provider=make_ledger_provider(exness, db_manager),
             )
             logger.info(
                 "RuntimeBundle built for symbol=%s",
