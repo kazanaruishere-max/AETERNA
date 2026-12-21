@@ -223,9 +223,6 @@ class InstrumentContext:
     lot_step: float
     pip_size: float
     config_hash: str
-    exit_mode: str = "LEGACY_PARTIAL"
-    trail_atr_mult: float = 1.5
-    time_invalidation_bars: int = 8
 
     def __post_init__(self) -> None:
         """Validate non-empty string identities and positive finite numeric specs."""

@@ -154,6 +154,15 @@ class PositionManager:
         if active_position is not None:
             self.active_positions[active_position.ticket] = active_position
 
+    @staticmethod
+    def resolve_exit_profile(strategy_id: str) -> tuple[str, float, int]:
+        """Resolve (exit_mode, trail_atr_mult, time_invalidation_bars) by strategy_id."""
+        profiles: dict[str, tuple[str, float, int]] = {
+            "xauusd_h4_donchian16_be_trail_v1": ("BE_TRAIL_1_5", 1.5, 192),
+            "nas100_h1_donchian20_ny_be_trail_v1": ("BE_TRAIL_1_5", 1.5, 144),
+        }
+        return profiles.get(strategy_id.strip(), ("LEGACY_PARTIAL", 1.5, 8))
+
     def track_position(self, pos: PositionState) -> None:
         """Register or update an active position in memory."""
         self.active_position = pos
