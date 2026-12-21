@@ -575,11 +575,18 @@ def build_runtime_bundle(
     else:
         bridge = ExnessBrokerBridge(client=exness_client)
         if instrument is not None:
+            exit_mode, trail_atr_mult, max_hold_m15 = (
+                PositionManager.resolve_exit_profile(instrument.strategy_id)
+            )
             effective_position_manager = PositionManager(
                 bridge=bridge,
                 price_digits=_resolve_price_digits(instrument.tick_size),
                 min_lot=instrument.min_lot,
                 lot_step=instrument.lot_step,
+                pip_size=instrument.pip_size,
+                time_invalidation_bars=max_hold_m15,
+                exit_mode=exit_mode,
+                trail_atr_mult=trail_atr_mult,
             )
         else:
             effective_position_manager = PositionManager(bridge=bridge)

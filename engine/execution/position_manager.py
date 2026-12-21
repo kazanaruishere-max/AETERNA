@@ -14,6 +14,7 @@ import dataclasses
 import logging
 import math
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -131,6 +132,8 @@ class PositionManager:
         lot_step: float = 0.01,
         pip_size: float = 0.1,
         time_invalidation_bars: int = 8,
+        exit_mode: str = "LEGACY_PARTIAL",
+        trail_atr_mult: float = 1.5,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -144,10 +147,21 @@ class PositionManager:
         self.lot_step = float(lot_step)
         self.pip_size = float(pip_size)
         self.time_invalidation_bars = int(time_invalidation_bars)
+        self.exit_mode = str(exit_mode).strip().upper()
+        self.trail_atr_mult = float(trail_atr_mult)
         self.active_position = active_position
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
             self.active_positions[active_position.ticket] = active_position
+
+    @staticmethod
+    def resolve_exit_profile(strategy_id: str) -> tuple[str, float, int]:
+        """Resolve (exit_mode, trail_atr_mult, time_invalidation_bars) by strategy_id."""
+        profiles: dict[str, tuple[str, float, int]] = {
+            "xauusd_h4_donchian16_be_trail_v1": ("BE_TRAIL_1_5", 1.5, 192),
+            "nas100_h1_donchian20_ny_be_trail_v1": ("BE_TRAIL_1_5", 1.5, 144),
+        }
+        return profiles.get(strategy_id.strip(), ("LEGACY_PARTIAL", 1.5, 8))
 
     def track_position(self, pos: PositionState) -> None:
         """Register or update an active position in memory."""
@@ -168,11 +182,149 @@ class PositionManager:
             return [self.active_position]
         return []
 
+    @staticmethod
+    def _lookup_open_trade_metadata(
+        db_manager: Any | None,
+        ticket: int,
+        position_identifier: int,
+    ) -> tuple[float | None, float | None]:
+        """Fetch (initial_sl, spread_at_entry) from SQLite `trades` if recorded."""
+        if db_manager is None or not hasattr(db_manager, "get_connection"):
+            return None, None
+        candidate_ids = (f"MT5-{position_identifier}", f"MT5-{ticket}")
+        with db_manager.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT sl, spread_at_entry
+                FROM trades
+                WHERE trade_id IN (?, ?)
+                ORDER BY CASE WHEN trade_id = ? THEN 0 ELSE 1 END
+                LIMIT 1
+                """,
+                (candidate_ids[0], candidate_ids[1], candidate_ids[0]),
+            ).fetchone()
+        if row is None:
+            return None, None
+        sl_val = float(row["sl"]) if row["sl"] is not None else None
+        spread_val = (
+            float(row["spread_at_entry"])
+            if row["spread_at_entry"] is not None
+            else None
+        )
+        return sl_val, spread_val
+
+    def sync_open_positions(
+        self,
+        mt5_positions: Iterable[Any] | None,
+        *,
+        db_manager: Any | None = None,
+        now_utc_ts: float | None = None,
+    ) -> tuple[int, int]:
+        """Rehydrate missing open MT5 positions and untrack positions already closed at broker."""
+        if mt5_positions is None:
+            return 0, 0
+
+        live_list = list(mt5_positions)
+        live_tickets: set[int] = set()
+        live_identifiers: set[int] = set()
+        for mpos in live_list:
+            t_id = int(mpos.ticket)
+            p_id = int(getattr(mpos, "identifier", t_id) or t_id)
+            live_tickets.add(t_id)
+            live_identifiers.add(p_id)
+
+        untracked_count = 0
+        for tracked in list(self.get_active_positions()):
+            if (
+                tracked.ticket not in live_tickets
+                and tracked.position_identifier not in live_identifiers
+            ):
+                self.untrack_position(tracked.ticket)
+                untracked_count += 1
+
+        now_ts = time.time() if now_utc_ts is None else float(now_utc_ts)
+        tracked_tickets = {p.ticket for p in self.get_active_positions()}
+        tracked_ids = {p.position_identifier for p in self.get_active_positions()}
+        rehydrated_count = 0
+
+        for mpos in live_list:
+            ticket = int(mpos.ticket)
+            pos_id = int(getattr(mpos, "identifier", ticket) or ticket)
+            if ticket in tracked_tickets or pos_id in tracked_ids:
+                continue
+
+            direction: OrderDirection = "BUY" if int(getattr(mpos, "type", 0)) == 0 else "SELL"
+            open_px = float(mpos.price_open)
+            cur_lot = float(mpos.volume)
+            cur_sl = float(getattr(mpos, "sl", 0.0) or 0.0)
+            tp_px = float(getattr(mpos, "tp", 0.0) or 0.0)
+
+            db_sl, db_spread = self._lookup_open_trade_metadata(
+                db_manager, ticket, pos_id
+            )
+            if db_sl is not None and db_sl > 0.0:
+                initial_sl = db_sl
+            elif (direction == "BUY" and 0.0 < cur_sl < open_px) or (
+                direction == "SELL" and cur_sl > open_px
+            ):
+                initial_sl = cur_sl
+            elif tp_px > 0.0:
+                r_est = abs(tp_px - open_px) / 3.0
+                initial_sl = open_px - r_est if direction == "BUY" else open_px + r_est
+            else:
+                continue
+
+            initial_r_pts = abs(open_px - initial_sl)
+            if initial_r_pts <= 0.0 or cur_lot <= 0.0:
+                continue
+
+            be_active = (
+                (cur_sl >= open_px and cur_sl > 0.0)
+                if direction == "BUY"
+                else (0.0 < cur_sl <= open_px)
+            )
+            open_time_s = float(getattr(mpos, "time", now_ts) or now_ts)
+            elapsed_m15 = max(0, int((now_ts - open_time_s) // 900.0))
+            spread_usd = (
+                db_spread
+                if db_spread is not None and db_spread >= 0.0
+                else self.pip_size
+            )
+
+            self.track_position(
+                PositionState(
+                    ticket=ticket,
+                    position_identifier=pos_id,
+                    symbol=str(getattr(mpos, "symbol", "")),
+                    direction=direction,
+                    open_price=open_px,
+                    current_lot=cur_lot,
+                    initial_sl=initial_sl,
+                    current_sl=cur_sl,
+                    tp=tp_px,
+                    initial_r_pts=initial_r_pts,
+                    spread_at_entry_usd=spread_usd,
+                    be_sl_modified=be_active,
+                    partial_closed=False,
+                    elapsed_bars_m15=elapsed_m15,
+                )
+            )
+            rehydrated_count += 1
+
+        if rehydrated_count or untracked_count:
+            logger.info(
+                "PositionManager sync complete: rehydrated=%d untracked=%d",
+                rehydrated_count,
+                untracked_count,
+            )
+        return rehydrated_count, untracked_count
+
     def evaluate_bar_closed(
         self,
         current_tick: Any,
         symbol_info: Any,
         now_mono: float | None = None,
+        current_atr: float | None = None,
     ) -> list[tuple[PositionState, ModifyResult | None, PartialCloseResult | None]]:
         """Evaluate active positions on M15 close with bar_closed=True (exactly once per closed bar)."""
         results: list[
@@ -186,6 +338,7 @@ class PositionManager:
                 symbol_info=symbol_info,
                 now_mono=now_mono,
                 bar_closed=True,
+                current_atr=current_atr,
             )
             if res_pos.current_lot <= 0.0:
                 self.untrack_position(pos.ticket)
@@ -212,14 +365,16 @@ class PositionManager:
     def calculate_min_stop_distance_usd(
         self, current_tick: Any, symbol_info: Any
     ) -> float:
-        """Calculate spread-aware minimum stop distance in USD to prevent Error 10016 TOO_CLOSE."""
-        stops_level_pts = float(getattr(symbol_info, "trade_stops_level", 0.0))
+        """Calculate spread/stops/freeze-aware minimum stop distance to prevent broker rejections."""
+        stops_level_pts = float(getattr(symbol_info, "trade_stops_level", 0.0) or 0.0)
+        freeze_level_pts = float(getattr(symbol_info, "trade_freeze_level", 0.0) or 0.0)
         point_size = float(getattr(symbol_info, "point", 0.01))
         current_spread_pts = (
             float(current_tick.ask) - float(current_tick.bid)
         ) / point_size
         min_stop_distance_pts = (
-            max(stops_level_pts, current_spread_pts) + self.stops_level_buffer_pts
+            max(stops_level_pts, freeze_level_pts, current_spread_pts)
+            + self.stops_level_buffer_pts
         )
         return min_stop_distance_pts * point_size
 
@@ -312,6 +467,8 @@ class PositionManager:
             return dataclasses.replace(pos, last_modify_time_mono=now), mod_res, None
 
         pos = pos.with_break_even_sl(target_sl, now)
+        if self.exit_mode == "BE_TRAIL_1_5":
+            return pos, mod_res, None
         if pos.current_lot <= self.min_lot:
             logger.info(
                 "Partial close skipped for %s: lot <= min_lot %.2f (SKIPPED_MIN_LOT)",
@@ -329,13 +486,21 @@ class PositionManager:
         current_tick: Any,
         symbol_info: Any,
         now: float,
+        current_atr: float | None = None,
     ) -> tuple[PositionState, ModifyResult | None]:
         """Advance SL strictly in profit direction once break-even is active."""
         bid = float(current_tick.bid)
         ask = float(current_tick.ask)
+        if self.exit_mode == "BE_TRAIL_1_5":
+            if current_atr is not None and math.isfinite(current_atr) and current_atr > 0.0:
+                trail_dist = float(current_atr) * self.trail_atr_mult
+            else:
+                trail_dist = pos.initial_r_pts
+        else:
+            trail_dist = pos.initial_r_pts
 
         if pos.direction == "BUY":
-            proposed_sl = round(bid - pos.initial_r_pts, self.price_digits)
+            proposed_sl = round(bid - trail_dist, self.price_digits)
             if (
                 proposed_sl <= pos.current_sl
                 or (proposed_sl - pos.current_sl) < self.deadband_usd
@@ -343,7 +508,7 @@ class PositionManager:
                 return pos, None
             market_dist = bid - proposed_sl
         else:
-            proposed_sl = round(ask + pos.initial_r_pts, self.price_digits)
+            proposed_sl = round(ask + trail_dist, self.price_digits)
             if (
                 proposed_sl >= pos.current_sl
                 or (pos.current_sl - proposed_sl) < self.deadband_usd
@@ -385,7 +550,7 @@ class PositionManager:
         if bar_closed:
             pos = pos.with_elapsed_bar(1)
         bars = pos.elapsed_bars_m15 if elapsed_bars_m15 is None else elapsed_bars_m15
-        if self.is_time_invalidated(bars):
+        if self.is_time_invalidated(bars, max_bars=self.time_invalidation_bars):
             logger.info(
                 "Lapis 4 Time Invalidation triggered for ticket %s (%d bars M15). Liquidating position.",
                 pos.ticket,
@@ -411,6 +576,7 @@ class PositionManager:
         now_mono: float | None = None,
         elapsed_bars_m15: int | None = None,
         bar_closed: bool = False,
+        current_atr: float | None = None,
     ) -> tuple[PositionState, ModifyResult | None, PartialCloseResult | None]:
         """Evaluate active position against +1.0R threshold, dynamic stop guard, and trailing logic."""
         pos, time_inv_res = self.evaluate_time_invalidation(
@@ -429,11 +595,17 @@ class PositionManager:
                 pos, current_tick, symbol_info, now
             )
 
-        if not pos.partial_closed and pos.current_lot > self.min_lot:
+        if (
+            self.exit_mode != "BE_TRAIL_1_5"
+            and not pos.partial_closed
+            and pos.current_lot > self.min_lot
+        ):
             pos, close_res = self._execute_partial_close(pos)
             return pos, None, close_res
 
-        pos, mod_res = self._evaluate_trailing_stop(pos, current_tick, symbol_info, now)
+        pos, mod_res = self._evaluate_trailing_stop(
+            pos, current_tick, symbol_info, now, current_atr=current_atr
+        )
         return pos, mod_res, None
 
     @staticmethod
