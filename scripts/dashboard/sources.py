@@ -599,7 +599,31 @@ def _pct_change(base: float | None, new: float | None) -> float | None:
     return (new - base) / abs(base) * 100.0
 
 
-def _swap_state(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+def _swap_state(root: Path, selector: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    ssot_path = root / "config" / "cost_models.yaml"
+    if ssot_path.is_file():
+        try:
+            import yaml
+
+            doc: Any = yaml.safe_load(ssot_path.read_text(encoding="utf-8"))
+            inst_raw = _dig(doc, "instruments", selector)
+            if isinstance(inst_raw, dict):
+                inst = cast(dict[str, Any], inst_raw)
+                swap_src = str(inst.get("swap_source") or "")
+                if swap_src and not swap_src.upper().startswith("UNVERIFIED"):
+                    return {
+                        "status": "VERIFIED",
+                        "source": f"config/cost_models.yaml#instruments.{selector} ({swap_src})",
+                        "swap_long_bps_per_night": _num(inst.get("swap_long_bps_per_night")),
+                        "swap_short_bps_per_night": _num(inst.get("swap_short_bps_per_night")),
+                        "swap_triple_day": _num(inst.get("swap_triple_day")),
+                    }
+                return {
+                    "status": "UNKNOWN",
+                    "reason": swap_src or f"swap unverified in config/cost_models.yaml for {selector}",
+                }
+        except (OSError, ValueError):
+            pass
     evidence_rel = cfg.get("swap_evidence")
     if not evidence_rel:
         return {
@@ -874,7 +898,7 @@ def build_instrument(
             profile = profile_doc
     core = _profile_extract(str(cfg["profile_kind"]), profile)
     drop = _drop_info(core)
-    swap = _swap_state(root, cfg)
+    swap = _swap_state(root, selector, cfg)
 
     report_rel = cfg.get("primary_report")
     report: dict[str, Any]
