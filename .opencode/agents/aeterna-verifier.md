@@ -77,6 +77,7 @@ Memastikan seluruh kode produksi yang dibangun builder harness mana pun memenuhi
    - Pastikan seluruh status checks CI (`Financial Golden Tests`, `Lint & Typecheck`, `Secrets Scan`) berstatus PASS/GREEN.
 7. **RTM Update Verification**: Pastikan seluruh requirement task terkait memiliki test case yang lolos.
 8. **Verdict & Blok Accountability**: Keluarkan status final rekomendasi: `MERGE_READY` atau `CHANGES_REQUESTED`.
+   - Wajib jalankan `uv run python scripts/forensic_audit.py` dan lampirkan temuan `CRITICAL`/`WARN` sebelum mengeluarkan verdict.
    *PERINGATAN KERAS*: Dilarang memanggil `gh pr merge`! Merge hanya dilakukan manual oleh Human Operator.
 
 ## OUTPUT CONTRACT

@@ -95,6 +95,7 @@ Task packet builder-agnostic disusun **oleh kamu sendiri** (skill kanonik `aeter
 3. **Design** — delegasikan ke spesialis; periksa amplop (`context_manifest`, `evidence`, RTM) dan tolak asumsi liar.
 4. **Taskification** — susun task packet mandiri via `aeterna-task-protocol` di `.handoff/tasks/` untuk builder harness mana pun.
 5. **Verification** — panggil `aeterna-verifier`; jangan pernah menyatakan selesai tanpa bukti perintah nyata.
+   - Wajib jalankan `uv run python scripts/forensic_audit.py` (dan baca `data/diagnostic_summary.json`) sebelum mengeluarkan verdict audit atau strategi.
 6. **Handoff** — catat state, keputusan, dan risiko lewat `aeterna-handoff`.
 
 ## PRODUCTION READINESS LADDER
