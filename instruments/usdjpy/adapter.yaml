@@ -1,0 +1,62 @@
+# USDJPY Adapter Contract (Read-Only MT5 Exness Probe — no runtime wiring)
+# Generated: 2026-12-22T14:30:15Z
+
+metadata:
+  instrument_id: USDJPY
+  venue_id: exness_standard_mt5_local
+  venue_symbol: USDJPYm
+  evidence_label: FACT
+  status: DRAFT_NOT_RUNTIME_WIRED
+  canary_blocked: true
+  source_task: FX-MAJORS-MT5-PROBE
+  date_utc: '2026-12-22'
+binding:
+  exact_symbol_match_required: true
+  alias_allowed: false
+  prefix_match_allowed: false
+  description_match_allowed: false
+  fallback_symbol_allowed: false
+  on_symbol_missing_or_mismatch: FAIL_CLOSED_NO_ENTRY_PAUSED
+contract_spec:
+  venue_symbol_expected: USDJPYm
+  venue_symbol_verified: true
+  contract_size: 100000.0
+  contract_size_units_per_lot: 100000.0
+  point: 0.001
+  tick_size: 0.001
+  tick_value: 0.6185822095756527
+  tick_value_usd_per_lot_per_tick: 0.6185822095756527
+  min_lot: 0.01
+  lot_step: 0.01
+  max_lot: 300.0
+  trade_stops_level: 0
+  pip_size: 0.01
+  base_currency: USD
+  quote_currency: JPY
+  margin_currency: USD
+  pricing_decimals: 3
+cost_model_ref:
+  spread_float: true
+  spread_sample_source: MT5_COPY_TICKS_FROM
+  spread_sample_count: 10000
+  observed_spread_pts_median: 10.0
+  observed_spread_pts_p90: 26.0
+  observed_spread_pips_median: 1.0
+  observed_spread_pips_p90: 2.6
+  observed_spread_pips_max: 35.0
+  ref_bid_price: 161.65
+  swap_mode: 1
+  swap_long_points: 0.0
+  swap_short_points: -14.3
+  swap_rollover3days: 3
+  swap_long_bps_per_night: 0.0
+  swap_short_bps_per_night: -0.8846
+  swap_bps_method: MT5_POINTS_PROPORTIONAL_BPS
+  commission_usd_per_lot: UNKNOWN
+  slippage_pips: UNKNOWN
+notes:
+- Probed read-only via scripts/probe_pull_fx_majors.py (0 orders sent).
+- Non-USD quote pairs MUST use live MT5 tick_value/tick_size/contract_size — no hardcoded
+  $10/pip.
+- 'canary_blocked: true until strategy walk-forward, commission/slippage, and news
+  mapping pass gates.'

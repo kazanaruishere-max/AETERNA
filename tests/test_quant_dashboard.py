@@ -273,7 +273,7 @@ def test_payload_zero_dummy_states_and_real_correlation() -> None:
     assert ustec["strategy"]["regime_edge_3d"]["status"] == "OK"
     assert ustec["backtest"]["honesty"]["flags"][-1]["id"] == "swap_unknown"
     assert ustec["backtest"]["honesty"]["flags"][-1]["triggered"] is False
-    assert payload["instruments"]["USDJPYm"]["backtest"]["honesty"]["flags"][-1]["triggered"] is True
+    assert payload["instruments"]["USDJPYm"]["backtest"]["honesty"]["flags"][-1]["triggered"] is False
 
     xau = payload["instruments"]["XAUUSDm"]
     # Stale M15 MT5 report (L06_RealTick_Calibrated_732USD) was intentionally disconnected

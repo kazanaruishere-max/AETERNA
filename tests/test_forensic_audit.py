@@ -47,6 +47,22 @@ def _write_clean_repo(tmp_path: Path) -> tuple[Path, Path]:
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(summary_doc), encoding="utf-8")
 
+    strat_doc: dict[str, Any] = {
+        "strategy_return_correlation": {
+            "daily_all_calendar_days": {
+                "labels": ["XAUUSDm", "USTECm", "BTCUSDm"],
+                "values": [
+                    [1.0, 0.01, 0.01],
+                    [0.01, 1.0, -0.002],
+                    [0.01, -0.002, 1.0],
+                ],
+            }
+        }
+    }
+    (tmp_path / "data" / "portfolio_3sleeve_report.json").write_text(
+        json.dumps(strat_doc), encoding="utf-8"
+    )
+
     db_path = tmp_path / "data" / "trading.db"
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -104,4 +120,32 @@ def test_all_five_checks_catch_critical_defects(tmp_path: Path) -> None:
     assert report["verdict"] == "FAIL"
     checks = {f["check"] for f in report["findings"] if f["severity"] == "CRITICAL"}
     assert checks == {"LINEAGE", "COVERAGE", "SPEC_SWAP_CORR", "DB_SYNC", "HARDCODE"}
-    assert report["counts"]["critical"] >= 9
+    assert report["counts"]["critical"] >= 8
+    # Raw price correlation > 0.35 MUST be WARN (not CRITICAL)
+    raw_corr_findings = [
+        f for f in report["findings"] if "Raw H4 price return correlation" in f["title"]
+    ]
+    assert len(raw_corr_findings) == 1
+    assert raw_corr_findings[0]["severity"] == "WARN"
+
+
+def test_strategy_return_correlation_breach_is_critical(tmp_path: Path) -> None:
+    summary_path, db_path = _write_clean_repo(tmp_path)
+    # Raw price corr high (WARN) + strategy corr high (CRITICAL)
+    doc = json.loads(summary_path.read_text(encoding="utf-8"))
+    doc["portfolio"]["correlation"]["values"][1][2] = 0.4403
+    doc["portfolio"]["correlation"]["values"][2][1] = 0.4403
+    summary_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    strat_p = tmp_path / "data" / "portfolio_3sleeve_report.json"
+    sdoc = json.loads(strat_p.read_text(encoding="utf-8"))
+    sdoc["strategy_return_correlation"]["daily_all_calendar_days"]["values"][1][2] = 0.42
+    sdoc["strategy_return_correlation"]["daily_all_calendar_days"]["values"][2][1] = 0.42
+    strat_p.write_text(json.dumps(sdoc), encoding="utf-8")
+
+    report = run_forensic_audit(tmp_path, summary_path=summary_path, db_path=db_path, generated_at="2026-12-22T00:00:00Z")
+    assert report["verdict"] == "FAIL"
+    raw_warn = [f for f in report["findings"] if "Raw H4 price return correlation" in f["title"]]
+    strat_crit = [f for f in report["findings"] if "Strategy daily return correlation" in f["title"]]
+    assert len(raw_warn) == 1 and raw_warn[0]["severity"] == "WARN"
+    assert len(strat_crit) == 1 and strat_crit[0]["severity"] == "CRITICAL"

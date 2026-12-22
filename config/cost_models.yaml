@@ -2,14 +2,12 @@
 # Zero hardcode in engine/scripts; missing required fields fail-fast via engine.shared.cost_model.
 # Global safety ceilings (immutable): risk_per_trade_pct <= 0.005, max_daily_loss_pct <= 0.02, max_drawdown_pct <= 0.10.
 
-version: "1.0.0"
-
+version: 1.0.0
 global_safety_ceilings:
   risk_per_trade_pct_max: 0.005
   max_daily_loss_pct_max: 0.02
-  max_drawdown_pct_max: 0.10
+  max_drawdown_pct_max: 0.1
   p95_max_dd_pct_target: 6.0
-
 instruments:
   XAUUSDm:
     instrument_id: XAUUSD
@@ -18,15 +16,12 @@ instruments:
     tick_size: 0.001
     contract_size: 100.0
     is_24_7: false
-    # Spread/slippage in bps of entry price (Exness median 200 pts = $0.20/oz @ ~$3,600 = ~0.56 bps;
-    # conservative 0.94 bps = ~$0.34/oz @ $3,600 matches Task #6 all-in proxy symmetrically across eras).
     spread_bps: 0.56
     slippage_bps: 0.38
-    # Exness snapshot MT5 2026-12-11: swap_long=-477.8 pts (-$0.4778/oz @ ~$3,633 = -1.315 bps/night), 3x Wed.
     swap_long_bps_per_night: -1.315
     swap_short_bps_per_night: 0.0
-    swap_triple_day: 3 # MT5: 3 = Wednesday (Python weekday=2)
-    swap_source: "instruments/xauusd/adapter.yaml (normalized at ref price 3632.86)"
+    swap_triple_day: 3
+    swap_source: instruments/xauusd/adapter.yaml (normalized at ref price 3632.86)
     execution_profile:
       exit_policy: BE_TRAIL_1_5
       trail_atr_mult: 1.5
@@ -36,7 +31,6 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0025
-
   USTECm:
     instrument_id: NAS100
     venue_id: exness_standard_mt5_local
@@ -44,14 +38,12 @@ instruments:
     tick_size: 0.01
     contract_size: 1.0
     is_24_7: false
-    # Exness m15 p50 112 pts (1.12 pt @ ~26,483 = ~0.42 bps); conservative 0.60 bps all-in.
     spread_bps: 0.42
     slippage_bps: 0.18
-    # Exness snapshot MT5 2026-12-10: swap_long_points=-583.2 (-5.832 pt @ ~26,483 = -2.202 bps/night), 3x Fri.
     swap_long_bps_per_night: -2.202
     swap_short_bps_per_night: 0.0
-    swap_triple_day: 5 # MT5: 5 = Friday (Python weekday=4)
-    swap_source: "instruments/nas100/adapter.yaml (normalized at ref price 26482.99)"
+    swap_triple_day: 5
+    swap_source: instruments/nas100/adapter.yaml (normalized at ref price 26482.99)
     execution_profile:
       exit_policy: BE_TRAIL_1_5
       trail_atr_mult: 1.5
@@ -61,7 +53,6 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H1
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
-
   BTCUSDm:
     instrument_id: BTCUSD
     venue_id: exness_standard_mt5_local
@@ -69,14 +60,12 @@ instruments:
     tick_size: 0.01
     contract_size: 1.0
     is_24_7: true
-    # Exness crypto CFD conservative proportional proxy (10 bps RT = spread + slippage).
     spread_bps: 6.0
     slippage_bps: 4.0
-    # Exness snapshot data/btcusd_swap_probe.json: swap_long=-983.6 pts (-$9.836 @ $44,496.03 = -2.211 bps/night), 3x Fri.
     swap_long_bps_per_night: -2.211
     swap_short_bps_per_night: 0.0
-    swap_triple_day: 5 # MT5: 5 = Friday (Python weekday=4)
-    swap_source: "data/btcusd_swap_probe.json (normalized at ref_bid 44496.03)"
+    swap_triple_day: 5
+    swap_source: data/btcusd_swap_probe.json (normalized at ref_bid 44496.03)
     execution_profile:
       exit_policy: FIXED
       trail_atr_mult: 0.0
@@ -86,22 +75,19 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
-
   EURUSDm:
     instrument_id: EURUSD
     venue_id: exness_standard_mt5_local
     asset_class: fx_major
-    tick_size: 0.00001
+    tick_size: 1.0e-05
     contract_size: 100000.0
     is_24_7: false
-    # Exness EURUSDm median ~0.8 pip (0.74 bps @ 1.08); Task #8 raw 0.5 pip (0.46 bps).
     spread_bps: 0.74
-    slippage_bps: 0.20
-    # Exness adapter.yaml: swap_long_points=-5.8 (-$5.80/lot @ $108k notional = -0.537 bps/night), 3x Wed.
+    slippage_bps: 0.2
     swap_long_bps_per_night: -0.537
     swap_short_bps_per_night: 0.0
-    swap_triple_day: 3 # MT5: 3 = Wednesday (Python weekday=2)
-    swap_source: "instruments/eurusd/adapter.yaml (normalized at ref price 1.08)"
+    swap_triple_day: 3
+    swap_source: instruments/eurusd/adapter.yaml (normalized at ref price 1.08)
     execution_profile:
       exit_policy: FIXED
       trail_atr_mult: 0.0
@@ -111,7 +97,6 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
-
   USDJPYm:
     instrument_id: USDJPY
     venue_id: exness_standard_mt5_local
@@ -119,13 +104,128 @@ instruments:
     tick_size: 0.001
     contract_size: 100000.0
     is_24_7: false
-    # Note: adapter.yaml pending live MT5 probe; values below mirror TASK-M7-USDJPY-TIERB-FALSIFIER-15 (marked unverified).
-    spread_bps: 0.67
-    slippage_bps: 0.20
+    spread_bps: 0.6186
+    slippage_bps: 0.2
     swap_long_bps_per_night: 0.0
-    swap_short_bps_per_night: -1.59
-    swap_triple_day: 3 # MT5: 3 = Wednesday (Python weekday=2)
-    swap_source: "UNVERIFIED_TASK15_PIN (live adapter.yaml probe pending)"
+    swap_short_bps_per_night: -0.8846
+    swap_triple_day: 3
+    swap_source: instruments/usdjpy/adapter.yaml (MT5 probe 2026-12-22, ref_bid=161.65,
+      MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: FIXED
+      trail_atr_mult: 0.0
+      min_rr: 1.5
+      max_hold_bars: 42
+      time_invalidation_bars: 168
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+  GBPUSDm:
+    instrument_id: GBPUSD
+    venue_id: exness_standard_mt5_local
+    asset_class: fx_major
+    tick_size: 1.0e-05
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 0.6252
+    slippage_bps: 0.2
+    swap_long_bps_per_night: -0.1641
+    swap_short_bps_per_night: -0.0391
+    swap_triple_day: 3
+    swap_source: instruments/gbpusd/adapter.yaml (MT5 probe 2026-12-22, ref_bid=1.2796,
+      MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: FIXED
+      trail_atr_mult: 0.0
+      min_rr: 1.5
+      max_hold_bars: 42
+      time_invalidation_bars: 168
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+  USDCHFm:
+    instrument_id: USDCHF
+    venue_id: exness_standard_mt5_local
+    asset_class: fx_major
+    tick_size: 1.0e-05
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 1.5062
+    slippage_bps: 0.2
+    swap_long_bps_per_night: 0.0
+    swap_short_bps_per_night: -1.344
+    swap_triple_day: 3
+    swap_source: instruments/usdchf/adapter.yaml (MT5 probe 2026-12-22, ref_bid=0.86312,
+      MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: FIXED
+      trail_atr_mult: 0.0
+      min_rr: 1.5
+      max_hold_bars: 42
+      time_invalidation_bars: 168
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+  AUDUSDm:
+    instrument_id: AUDUSD
+    venue_id: exness_standard_mt5_local
+    asset_class: fx_major
+    tick_size: 1.0e-05
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 1.384
+    slippage_bps: 0.2
+    swap_long_bps_per_night: 0.0
+    swap_short_bps_per_night: -0.2922
+    swap_triple_day: 3
+    swap_source: instruments/audusd/adapter.yaml (MT5 probe 2026-12-22, ref_bid=0.65027,
+      MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: FIXED
+      trail_atr_mult: 0.0
+      min_rr: 1.5
+      max_hold_bars: 42
+      time_invalidation_bars: 168
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+  USDCADm:
+    instrument_id: USDCAD
+    venue_id: exness_standard_mt5_local
+    asset_class: fx_major
+    tick_size: 1.0e-05
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 1.1162
+    slippage_bps: 0.2
+    swap_long_bps_per_night: 0.0
+    swap_short_bps_per_night: -0.607
+    swap_triple_day: 4
+    swap_source: instruments/usdcad/adapter.yaml (MT5 probe 2026-12-22, ref_bid=1.43338,
+      MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: FIXED
+      trail_atr_mult: 0.0
+      min_rr: 1.5
+      max_hold_bars: 42
+      time_invalidation_bars: 168
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+  NZDUSDm:
+    instrument_id: NZDUSD
+    venue_id: exness_standard_mt5_local
+    asset_class: fx_major
+    tick_size: 1.0e-05
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 2.5975
+    slippage_bps: 0.2
+    swap_long_bps_per_night: -0.705
+    swap_short_bps_per_night: 0.0
+    swap_triple_day: 3
+    swap_source: instruments/nzdusd/adapter.yaml (MT5 probe 2026-12-22, ref_bid=0.53898,
+      MT5_POINTS_PROPORTIONAL_BPS)
     execution_profile:
       exit_policy: FIXED
       trail_atr_mult: 0.0

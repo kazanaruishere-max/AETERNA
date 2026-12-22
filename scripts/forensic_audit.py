@@ -205,8 +205,16 @@ def check_spec_swap_correlation(
     root: Path,
     summary_doc: dict[str, Any] | None,
     rel_path: str,
+    *,
+    strategy_corr_path: Path | None = None,
 ) -> list[dict[str, str]]:
-    """Check 3: Flag runtime_ready swap UNKNOWN, IS->OOS drop <= -50%, and daily corr > 0.35."""
+    """Check 3: Flag runtime_ready swap UNKNOWN, IS->OOS drop <= -50%, and correlation hygiene.
+
+    Distinguishes:
+      - WARN: raw H4 price-return correlation > 0.35 (diagnostic_summary.json)
+      - CRITICAL: realized strategy-return correlation > 0.35 across active sleeves
+        (data/portfolio_3sleeve_report.json)
+    """
     if summary_doc is None:
         return []
     findings: list[dict[str, str]] = []
@@ -241,6 +249,7 @@ def check_spec_swap_correlation(
                         "Severe regime decay between DEV and RECENCY holdout.",
                     )
                 )
+    # Raw H4 price-return correlation -> WARN only (not strategy-return correlation)
     corr = cast(dict[str, Any], cast(dict[str, Any], summary_doc.get("portfolio") or {}).get("correlation") or {})
     if corr.get("status") == "OK":
         labels = cast(list[str], corr.get("labels") or [])
@@ -252,10 +261,46 @@ def check_spec_swap_correlation(
                     findings.append(
                         _finding(
                             "SPEC_SWAP_CORR",
-                            "CRITICAL",
-                            f"Daily return correlation exceeds {CORR_THRESHOLD}: {labels[i]} x {labels[j]} = {val:.4f}",
+                            "WARN",
+                            f"Raw H4 price return correlation exceeds {CORR_THRESHOLD}: {labels[i]} x {labels[j]} = {val:.4f}",
                             f"{rel_path}#portfolio.correlation",
-                            "Diversification limit breached; combined risk must be capped.",
+                            "Monitor raw market co-movement; sleeve diversification is gated by realized strategy return correlation.",
+                        )
+                    )
+    # Realized strategy-return correlation -> CRITICAL if > 0.35
+    strat_p = (
+        strategy_corr_path
+        if strategy_corr_path is not None
+        else root / "data" / "portfolio_3sleeve_report.json"
+    )
+    strat_rel = strat_p.relative_to(root).as_posix() if strat_p.is_relative_to(root) else str(strat_p)
+    strat_doc = _load_json(strat_p)
+    if strat_doc is None:
+        findings.append(
+            _finding(
+                "SPEC_SWAP_CORR",
+                "WARN",
+                "Strategy return correlation report missing (portfolio_3sleeve_report.json)",
+                strat_rel,
+                "Run scripts/simulate_3sleeve_portfolio.py to verify inter-sleeve realized return correlation.",
+            )
+        )
+    else:
+        sc_block = cast(dict[str, Any], strat_doc.get("strategy_return_correlation") or {})
+        daily = cast(dict[str, Any], sc_block.get("daily_all_calendar_days") or {})
+        s_labels = cast(list[str], daily.get("labels") or [])
+        s_matrix = cast(list[list[float | None]], daily.get("values") or [])
+        for i in range(len(s_labels)):
+            for j in range(i + 1, len(s_labels)):
+                val = s_matrix[i][j] if i < len(s_matrix) and j < len(s_matrix[i]) else None
+                if isinstance(val, (int, float)) and abs(float(val)) > CORR_THRESHOLD:
+                    findings.append(
+                        _finding(
+                            "SPEC_SWAP_CORR",
+                            "CRITICAL",
+                            f"Strategy daily return correlation exceeds {CORR_THRESHOLD}: {s_labels[i]} x {s_labels[j]} = {val:.4f}",
+                            f"{strat_rel}#strategy_return_correlation.daily_all_calendar_days",
+                            "Realized inter-sleeve strategy correlation breaches diversification limit; cap combined risk.",
                         )
                     )
     return findings
