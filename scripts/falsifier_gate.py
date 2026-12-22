@@ -48,19 +48,35 @@ def evaluate_falsifier_gate(
     years: Sequence[int] | np.ndarray,
     control_net_r: np.ndarray | None = None,
     *,
+    mode: str | None = None,
     min_mean_r: float = 0.05,
     min_annual_pos_frac: float = 0.70,
+    min_trades: int = 100,
+    require_ci95_low_gt_zero: bool = True,
     n_boot: int = 1000,
     seed: int = 42,
 ) -> dict[str, float | str]:
-    """Evaluate Tier B falsifier pass/reject without ``net_median_r <= 0`` distortion."""
-    if len(net_r) < 100:
+    """Evaluate Tier B falsifier pass/reject without ``net_median_r <= 0`` distortion.
+
+    When ``mode`` is supplied (``"STANDALONE_GATE"`` or ``"PORTFOLIO_SLEEVE_GATE"``),
+    thresholds are loaded strictly from ``config/validation_gates.yaml``.
+    """
+    if mode is not None:
+        from engine.shared.cost_model import load_validation_gate
+
+        spec = load_validation_gate(mode)
+        min_trades = spec.min_trades
+        min_mean_r = spec.min_mean_r
+        min_annual_pos_frac = spec.min_annual_pos_frac
+        require_ci95_low_gt_zero = spec.require_ci95_low_gt_zero
+
+    if len(net_r) < min_trades:
         return {
             "net_mean_r": float(net_r.mean()) if len(net_r) else 0.0,
             "annual_pos_frac": 0.0,
             "uplift_ci95_low": 0.0,
             "uplift_ci95_high": 0.0,
-            "verdict": "RUN_EVIDENCE_REJECT_n_lt_100",
+            "verdict": f"RUN_EVIDENCE_REJECT_n_lt_{min_trades}",
         }
     mean_r = float(net_r.mean())
     ann_frac = annual_positive_fraction(net_r, years)
@@ -75,15 +91,15 @@ def evaluate_falsifier_gate(
         ci_low = float(np.percentile(means, 2.5))
         ci_high = float(np.percentile(means, 97.5))
 
-    passes = (
-        mean_r > min_mean_r
-        and ann_frac >= min_annual_pos_frac
-        and ci_low > 0.0
-    )
+    ci_ok = (ci_low > 0.0) if require_ci95_low_gt_zero else True
+    passes = mean_r > min_mean_r and ann_frac >= min_annual_pos_frac and ci_ok
+    verdict = "SMOKE_PASS_PROXY_ONLY" if passes else "REJECT"
+    if passes and mode == "PORTFOLIO_SLEEVE_GATE":
+        verdict = "SLEEVE_CANDIDATE_PASS"
     return {
         "net_mean_r": mean_r,
         "annual_pos_frac": ann_frac,
         "uplift_ci95_low": ci_low,
         "uplift_ci95_high": ci_high,
-        "verdict": "SMOKE_PASS_PROXY_ONLY" if passes else "REJECT",
+        "verdict": verdict,
     }

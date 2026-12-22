@@ -37,7 +37,7 @@ INSTRUMENTS: dict[str, dict[str, Any]] = {
     "XAUUSDm": {
         "instrument_id": "XAUUSD",
         "display": "XAUUSDm (Gold)",
-        "primary_report": "ea/Reports/L06_RealTick_Calibrated_732USD/report.html",
+        "primary_report": None,
         "h4_parquet": "data/historical/xauusdm_h4.parquet",
         "profile_kind": "calibrated",
         "profile_file": "data/calibrated_profiles_xau_btc.json",
@@ -76,7 +76,7 @@ INSTRUMENTS: dict[str, dict[str, Any]] = {
     "USDJPYm": {
         "instrument_id": "USDJPY",
         "display": "USDJPYm",
-        "primary_report": "ea/Reports/USDJPY_DayTrading_M15/report.html",
+        "primary_report": None,
         "h4_parquet": "data/historical/usdjpym_2016_2026_h4.parquet",
         "profile_kind": "usdjpy_sec314",
         "profile_file": "data/usdjpy_sec314_report.json",

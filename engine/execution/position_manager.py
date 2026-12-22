@@ -156,12 +156,31 @@ class PositionManager:
 
     @staticmethod
     def resolve_exit_profile(strategy_id: str) -> tuple[str, float, int]:
-        """Resolve (exit_mode, trail_atr_mult, time_invalidation_bars) by strategy_id."""
+        """Resolve (exit_mode, trail_atr_mult, time_invalidation_bars) by strategy_id.
+
+        Prefers SSOT venue profiles via ``resolve_exit_profile_from_config``; falls back
+        to legacy strategy mapping only for backward compatibility with existing callers.
+        """
         profiles: dict[str, tuple[str, float, int]] = {
             "xauusd_h4_donchian16_be_trail_v1": ("BE_TRAIL_1_5", 1.5, 192),
             "nas100_h1_donchian20_ny_be_trail_v1": ("BE_TRAIL_1_5", 1.5, 144),
         }
         return profiles.get(strategy_id.strip(), ("LEGACY_PARTIAL", 1.5, 8))
+
+    @staticmethod
+    def resolve_exit_profile_from_config(
+        venue_symbol: str,
+        *,
+        config_path: Any | None = None,
+    ) -> tuple[str, float, int]:
+        """Resolve (exit_policy, trail_atr_mult, time_invalidation_bars) from SSOT YAML.
+
+        Fail-fast: raises ``ConfigurationError`` when symbol or required fields are absent.
+        """
+        from engine.shared.cost_model import load_cost_model
+
+        prof = load_cost_model(venue_symbol, config_path=config_path).execution_profile
+        return (prof.exit_policy, prof.trail_atr_mult, prof.time_invalidation_bars)
 
     def track_position(self, pos: PositionState) -> None:
         """Register or update an active position in memory."""

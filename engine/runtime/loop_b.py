@@ -342,8 +342,17 @@ class AnalysisLoopB:
         entry_px: float,
         details: str,
     ) -> None:
-        """Audit a suppressed bar without touching system state."""
-        state = self.db_manager.get_system_state()
+        """Audit a suppressed bar reading per-instrument spread state (never stale singleton)."""
+        spread_val = 0.0
+        if self.instrument is not None and hasattr(self.db_manager, "get_instrument_state"):
+            inst_state = self.db_manager.get_instrument_state(
+                self.instrument.instrument_id, self.instrument.venue_id
+            )
+            if inst_state is not None:
+                spread_val = inst_state.current_spread
+        if spread_val == 0.0:
+            state = self.db_manager.get_system_state()
+            spread_val = state.current_spread if state is not None else 0.0
         self.db_manager.insert_blocked_signal(
             BlockedSignalRecord(
                 timestamp_utc=_iso_utc(bar_ts),
@@ -353,7 +362,7 @@ class AnalysisLoopB:
                 reason_blocked=reason,
                 confidence_at_time=0.0,
                 would_be_entry_price=entry_px,
-                current_spread=state.current_spread if state is not None else 0.0,
+                current_spread=spread_val,
                 details=f"bar_ts={bar_ts} {details}",
             )
         )

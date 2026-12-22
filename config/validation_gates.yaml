@@ -1,0 +1,24 @@
+# Single Source of Truth: Validation Gate Modes (Standalone vs Portfolio Sleeve).
+# Prevents low-frequency diversifying sleeves (e.g. BTC_SQUEEZE, FX Carry) from being
+# killed prematurely before portfolio-level correlation & drawdown evaluation.
+
+version: "1.0.0"
+
+modes:
+  STANDALONE_GATE:
+    min_trades: 100
+    min_trades_per_year: 40.0
+    min_mean_r: 0.05
+    min_annual_pos_frac: 0.70
+    require_ci95_low_gt_zero: true
+    require_3x_positive: true
+    max_daily_corr: 0.35
+
+  PORTFOLIO_SLEEVE_GATE:
+    min_trades: 50
+    min_trades_per_year: 15.0
+    min_mean_r: 0.03
+    min_annual_pos_frac: 0.55
+    require_ci95_low_gt_zero: false
+    require_3x_positive: true
+    max_daily_corr: 0.35

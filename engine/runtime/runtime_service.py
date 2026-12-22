@@ -243,8 +243,9 @@ class RuntimeService:
             return None
         if not hasattr(mt5, "copy_rates_from_pos"):
             return None
-        inst_id = getattr(self.instrument, "instrument_id", "")
-        tf_attr = "TIMEFRAME_H1" if inst_id == "NAS100" else "TIMEFRAME_H4"
+        from engine.runtime.instrument_registry import resolve_atr_trailing_timeframe
+
+        tf_attr = resolve_atr_trailing_timeframe(self.symbol)
         tf = getattr(mt5, tf_attr, None)
         if not isinstance(tf, int):
             return None
@@ -438,7 +439,7 @@ class RuntimeService:
                 tp_price=float(record.tp_px),
                 strategy_id=record.strategy_id,
                 regime_detected=card.regime_bias,
-                confidence_score=70.0,
+                confidence_score=0.70,
                 hypothesis=f"{record.strategy_id} ({card.regime_bias})",
                 spread_at_entry=0.0,
             )

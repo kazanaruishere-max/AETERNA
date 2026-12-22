@@ -16,12 +16,48 @@ Exits with code 1 when any CRITICAL finding is detected, 0 otherwise.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+
+BROKER_SYMBOL_LITERALS: frozenset[str] = frozenset(
+    {
+        "XAUUSDm",
+        "USTECm",
+        "USTEC_x100m",
+        "BTCUSDm",
+        "EURUSDm",
+        "USDJPYm",
+        "GBPUSDm",
+    }
+)
+AST_PARAM_TARGETS: frozenset[str] = frozenset(
+    {
+        "min_rr",
+        "min_rr_ratio",
+        "cost_px",
+        "swap_long",
+        "swap_short",
+        "swap_long_points",
+        "swap_short_points",
+        "max_hold",
+        "max_hold_bars",
+        "time_invalidation_bars",
+    }
+)
+AST_SYMBOL_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "engine/runtime/instrument_registry.py",
+        "scripts/forensic_audit.py",
+        "scripts/dashboard/sources.py",
+        "scripts/dashboard/anatomy.py",
+        "scripts/audit_swap_xau_nas.py",
+    }
+)
 
 EXPECTED_INSTRUMENTS: tuple[str, ...] = ("XAUUSDm", "USTECm", "BTCUSDm", "USDJPYm")
 CORR_THRESHOLD = 0.35
@@ -333,30 +369,85 @@ def _scan_pattern(root: Path, rel_paths: tuple[str, ...], regex: str) -> list[st
     return hits
 
 
+def scan_ast_hardcodes(root: Path) -> list[dict[str, str]]:
+    """Deterministic Python AST scan across engine/ for hardcoded broker symbols & magic params."""
+    findings: list[dict[str, str]] = []
+    engine_dir = root / "engine"
+    if not engine_dir.is_dir():
+        return findings
+    sym_hits: list[str] = []
+    param_hits: list[str] = []
+    for py_file in sorted(engine_dir.rglob("*.py")):
+        rel = py_file.relative_to(root).as_posix()
+        if rel in AST_SYMBOL_ALLOWLIST or "/tests/" in rel:
+            continue
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"), filename=rel)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and node.value in BROKER_SYMBOL_LITERALS
+            ):
+                sym_hits.append(f"{rel}:{node.lineno}={node.value}")
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if (
+                        isinstance(target, ast.Name)
+                        and target.id.lower() in AST_PARAM_TARGETS
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, (int, float))
+                    ):
+                        param_hits.append(f"{rel}:{node.lineno}({target.id}={node.value.value})")
+    if sym_hits:
+        findings.append(
+            _finding(
+                "HARDCODE",
+                "WARN",
+                f"AST detected {len(sym_hits)} hardcoded broker symbol literal(s) in engine/",
+                ", ".join(sym_hits[:8]),
+                "Pass venue_symbol via InstrumentContext / config/cost_models.yaml instead of inline literals.",
+            )
+        )
+    if param_hits:
+        findings.append(
+            _finding(
+                "HARDCODE",
+                "WARN",
+                f"AST detected {len(param_hits)} hardcoded instrument parameter assignment(s) in engine/",
+                ", ".join(param_hits[:8]),
+                "Load min_rr/cost/swap/max_hold/time_invalidation_bars from SSOT YAML config.",
+            )
+        )
+    return findings
+
+
 def check_hardcodes_and_asymmetry(root: Path) -> list[dict[str, str]]:
-    """Check 5: Map global hardcodes & asymmetric XAUUSD cost model without swap."""
+    """Check 5: Map global hardcodes, AST literals, & asymmetric XAUUSD cost model without swap."""
     findings: list[dict[str, str]] = []
     rules: tuple[tuple[str, str, tuple[str, ...], str, str], ...] = (
         (
             "WARN",
-            "Global min_rr=2.0 constraint blocks high-WR mean-reversion/FX sleeves",
+            "Global min_rr=2.0 default still present (per-instrument override supported in UniversalSizer)",
             ("engine/risk_gate/universal_sizer.py", "engine/runtime/loop_b.py", "engine/runtime/restart_replay.py"),
             r"min_rr(?:_ratio)?\s*(?::[^=]+)?=\s*(?:Decimal\(\")?2\.0",
-            "Hardcoded R:R floor tuned for trend breakout.",
+            "Prefer loading min_rr strictly from config/cost_models.yaml.",
         ),
         (
             "WARN",
-            "Default time_invalidation_bars=8 (2h M15) chokes swing/H4 strategies if profile unmapped",
+            "Default time_invalidation_bars=8 (2h M15) fallback exists in legacy resolve_exit_profile()",
             ("engine/execution/position_manager.py",),
             r"LEGACY_PARTIAL.*,\s*8\)",
-            "Fallback profile uses 8 M15 bars.",
+            "Prefer PositionManager.resolve_exit_profile_from_config(venue_symbol).",
         ),
         (
             "WARN",
-            "max_concurrent_positions=1 invariant can block uncorrelated multi-asset sleeves if applied globally",
+            "max_concurrent_positions=1 invariant default exists (keep per-instrument vs portfolio split explicit)",
             ("engine/risk_gate/universal_sizer.py", "engine/main.py"),
             r"max_concurrent_positions\s*(?::[^=]+)?=\s*1\b",
-            "Single-position global cap.",
+            "Single-position cap default.",
         ),
         (
             "CRITICAL",
@@ -370,6 +461,7 @@ def check_hardcodes_and_asymmetry(root: Path) -> list[dict[str, str]]:
         hits = _scan_pattern(root, files, pattern)
         if hits:
             findings.append(_finding("HARDCODE", severity, title, ", ".join(hits), detail))
+    findings.extend(scan_ast_hardcodes(root))
     return findings
 
 

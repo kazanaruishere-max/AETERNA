@@ -275,14 +275,10 @@ def test_payload_zero_dummy_states_and_real_correlation() -> None:
     assert ustec["backtest"]["honesty"]["flags"][-1]["triggered"] is True
 
     xau = payload["instruments"]["XAUUSDm"]
-    ledger = xau["backtest"]["trade_ledger"]
-    assert ledger["status"] == "OK"
-    assert ledger["trades_parity"] is True
-    assert ledger["positions"] > 0
-    assert len(ledger["rows"]) == ledger["positions"]
-    assert ledger["rows"][0][0] == 1
-    assert xau["backtest"]["mc_bootstrap"]["status"] == "OK"
-    assert xau["backtest"]["cost_waterfall"]["parity_ok"] is True
+    # Stale M15 MT5 report (L06_RealTick_Calibrated_732USD) was intentionally disconnected
+    # from H4 XAUUSDm profile to eliminate split-brain lineage.
+    assert xau["backtest"]["trade_ledger"]["status"] == "NO_DATA"
+    assert xau["backtest"]["mc_bootstrap"]["status"] == "NO_DATA"
     assert xau["strategy"]["mae_mfe_scatter"]["status"] == "OK"
     assert xau["strategy"]["anatomy_exits"]["status"] == "OK"
     assert xau["strategy"]["session"]["status"] == "OK"
@@ -294,6 +290,7 @@ def test_payload_zero_dummy_states_and_real_correlation() -> None:
     # USDJPYm has no frozen trade-level anatomy adapter -> MUST stay honest NO_DATA
     jpy = payload["instruments"]["USDJPYm"]
     assert jpy["anatomy"]["status"] == "NO_DATA"
+    assert jpy["backtest"]["trade_ledger"]["status"] == "NO_DATA"
     assert jpy["backtest"]["plateau_surface"]["status"] == "NO_DATA"
 
 

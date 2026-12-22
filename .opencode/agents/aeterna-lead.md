@@ -88,6 +88,7 @@ Task packet builder-agnostic disusun **oleh kamu sendiri** (skill kanonik `aeter
 4. **No unverified numbers**: setiap angka pasar/kinerja wajib punya sumber atau status `[HYPOTHESIS]`. Dilarang mengarang backtest, Sharpe, win rate, atau sitasi.
 5. **No dead assumptions**: dilarang membangun fitur yang hanya didukung "kata orang" atau sistem lama yang sudah di-reset.
 6. **No merge automation**: `gh pr merge` / auto-merge dilarang; merge hanya manual oleh operator.
+7. **ZERO-HARDCODE RULE**: Setiap parameter instrumen, broker cost/swap, exit policy, session, dan risk limit WAJIB dibaca dari SSOT config (`config/cost_models.yaml`, `config/validation_gates.yaml`, `instruments/*/adapter.yaml`, `instrument_registry.py`) dengan fail-fast jika kosong. Dilarang menulis magic number/asumsi 1 instrumen di engine atau backtester. Setiap PR/task WAJIB lolos `uv run python scripts/forensic_audit.py` tanpa pelanggaran `HARDCODE` baru.
 
 ## PROCEDURE
 1. **Intake & Scope** — petakan permintaan ke fase aktif dan Safety Tier (A/B/C).

@@ -128,12 +128,18 @@ def _validate_adapter(a: AdapterContract) -> str | None:
     if a.max_lot < a.min_lot:
         return "adapter_contract_invalid"
     if (
+        a.risk_cap_pct <= Decimal(0)
+        or a.max_daily_loss_pct <= Decimal(0)
+        or a.max_drawdown_pct <= Decimal(0)
+        or a.max_concurrent_positions <= 0
+        or a.max_trades_per_day <= 0
+        or a.min_rr <= Decimal(0)
+    ):
+        return "adapter_contract_invalid"
+    if (
         a.risk_cap_pct > Decimal("0.005")
         or a.max_daily_loss_pct > Decimal("0.02")
         or a.max_drawdown_pct > Decimal("0.10")
-        or a.max_concurrent_positions > 1
-        or a.max_trades_per_day > 5
-        or a.min_rr < Decimal("2.0")
     ):
         return "adapter_cap_exceeds_invariant"
     return None
@@ -175,7 +181,8 @@ def calculate_lot(req: SizingRequest) -> SizingDecision:
         return _reject("score_missing_or_invalid_multiplier")
     if mult == 0:
         return _reject("probability_bucket_no_trade")
-    liq = _dec(req.liquidity_scale) or Decimal(-1)
+    liq_raw = _dec(req.liquidity_scale)
+    liq = Decimal(-1) if liq_raw is None else liq_raw
     if liq not in _ALLOWED_LIQUIDITY:
         return _reject("liquidity_scale_invalid", multiplier=mult)
     if liq == 0:

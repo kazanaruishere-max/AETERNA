@@ -316,13 +316,13 @@ def detect_gap(
     )
 
 
-def _to_candle_record(c: Any) -> CandleRecord:
+def _to_candle_record(c: Any, default_pair: str = "") -> CandleRecord:
     """Normalize input candle object or mapping into a domain CandleRecord."""
     if isinstance(c, CandleRecord):
         return c
     if isinstance(c, dict):
         return CandleRecord(
-            pair=str(c.get("pair") or "XAUUSDm"),
+            pair=str(c.get("pair") or default_pair),
             timeframe=cast(Timeframe, c.get("timeframe") or "M15"),
             timestamp_utc=str(c.get("timestamp_utc") or ""),
             source="exness_mt5",
@@ -333,7 +333,7 @@ def _to_candle_record(c: Any) -> CandleRecord:
             tick_volume=int(cast(int, c.get("tick_volume", 0))),
         )
     return CandleRecord(
-        pair=str(getattr(c, "pair", "XAUUSDm")),
+        pair=str(getattr(c, "pair", default_pair) or default_pair),
         timeframe=cast(Timeframe, getattr(c, "timeframe", "M15")),
         timestamp_utc=str(getattr(c, "timestamp_utc", "")),
         source="exness_mt5",
@@ -367,7 +367,7 @@ class RestartReplayEngine:
         kronos_engine: KronosInferenceEngine,
         strategy_evaluator: StrategyEvaluator,
         config: RestartReplayConfig,
-        symbol: str = "XAUUSDm",
+        symbol: str = "",
         bar_lookback_m15: int = 100,
         bar_lookback_h4: int = 512,
         min_rr_ratio: float = 2.0,
@@ -754,14 +754,14 @@ class RestartReplayEngine:
             raise MissingCandlesError("ExnessClient returned empty candle records")
 
         m15_records = [
-            _to_candle_record(c)
+            rec
             for c in m15_raw
-            if _to_candle_record(c).timestamp_utc <= m15_cutoff_str
+            if (rec := _to_candle_record(c, self.symbol)).timestamp_utc <= m15_cutoff_str
         ]
         h4_records = [
-            _to_candle_record(c)
+            rec
             for c in h4_raw
-            if _to_candle_record(c).timestamp_utc <= h4_cutoff_str
+            if (rec := _to_candle_record(c, self.symbol)).timestamp_utc <= h4_cutoff_str
         ]
 
         if len(m15_records) < self.bar_lookback_m15:

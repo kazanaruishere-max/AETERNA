@@ -263,7 +263,7 @@ def load_calibrated_runtime_risk_profile(
 
     if instrument_id == "NAS100":
         risk_cap = Decimal("0.0015")
-        mu_bt, sigma_bt = 0.0770, 1.3500
+        mu_bt, sigma_bt = 0.0770, 1.1420
         matrix_raw = {}
         p = base_dir / "eur_nas_calibration_report.json"
         if p.is_file():
@@ -292,3 +292,10 @@ def load_calibrated_runtime_risk_profile(
         )
 
     raise ValueError(f"No calibrated runtime risk profile for {instrument_id!r} (NO_ENTRY)")
+
+
+def resolve_atr_trailing_timeframe(venue_symbol: str) -> str:
+    """Resolve MT5 ATR trailing timeframe attribute strictly from config/cost_models.yaml."""
+    from engine.shared.cost_model import load_cost_model
+
+    return load_cost_model(venue_symbol).execution_profile.atr_trailing_timeframe

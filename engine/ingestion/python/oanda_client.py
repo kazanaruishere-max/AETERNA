@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+
 import requests
 
 from engine.models import CandleRecord, Timeframe
@@ -87,7 +88,8 @@ class OandaClient:
 
         data = resp.json()
         raw_candles = data.get("candles", [])
-        return self.transform_oanda_candles(raw_candles, timeframe, "XAUUSD")
+        normalized_pair = self.instrument.replace("_", "").upper()
+        return self.transform_oanda_candles(raw_candles, timeframe, normalized_pair)
 
     @staticmethod
     def transform_oanda_candles(

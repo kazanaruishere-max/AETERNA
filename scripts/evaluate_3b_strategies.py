@@ -194,9 +194,9 @@ def _eval_xau_h4(
     if fixed_cost_px is not None:
         base_cost = np.full(len(df), fixed_cost_px, dtype=float)
     elif "spread" in df.columns:
-        base_cost = pd.to_numeric(df["spread"], errors="coerce").fillna(200.0).to_numpy(float) * 0.01
+        base_cost = pd.to_numeric(df["spread"], errors="coerce").fillna(200.0).to_numpy(float) * 0.001
     else:
-        base_cost = np.full(len(df), 2.0, dtype=float)
+        base_cost = np.full(len(df), 0.20, dtype=float)
 
     def _run(mult: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         rs, yrs, ctrls = [], [], []

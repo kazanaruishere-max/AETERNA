@@ -74,8 +74,6 @@ def _dec(value: Any, *, percent: bool = False) -> Decimal | None:
     if out is not None:
         if percent and out > Decimal(1):
             return out / Decimal(100)
-        if percent and out > Decimal("0.05"):
-            return out / Decimal(100)
         return out
     return None
 
@@ -92,12 +90,25 @@ def _percent_cap(
     keys: tuple[str, ...],
     default: Decimal,
 ) -> Decimal:
-    raw = _first(mapping, keys)
-    if raw is None:
+    matched_key: str | None = None
+    raw: Any = None
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            matched_key = key
+            raw = mapping[key]
+            break
+    if matched_key is None:
         return default
-    value = _dec(raw, percent=True)
+    value = _dec(raw, percent=False)
     if value is None or value < 0:
         raise AdapterContractError("invalid_risk_field:" + "/".join(keys))
+    # Explicit unit handling by field name (no magic 0.05 heuristic jump):
+    # `risk_cap_pct` in adapter.yaml is stored as a fraction (0.005 = 0.5%);
+    # all other `*_pct*` keys (e.g. risk_per_trade_pct_max: 0.5, max_daily_loss_pct: 2.0) are percent points.
+    if matched_key == "risk_cap_pct":
+        return value / Decimal(100) if value > Decimal(1) else value
+    if value > Decimal(1) or matched_key.endswith(("_pct", "_pct_max")):
+        return value / Decimal(100)
     return value
 
 
@@ -112,22 +123,23 @@ def _int_field(
     if isinstance(raw, bool):
         raise AdapterContractError("invalid_risk_field:" + "/".join(keys))
     try:
-        return int(raw)
+        parsed = int(raw)
     except (TypeError, ValueError):
         raise AdapterContractError("invalid_risk_field:" + "/".join(keys)) from None
+    if parsed <= 0:
+        raise AdapterContractError("invalid_risk_field:" + "/".join(keys))
+    return parsed
 
 
 def _session_verified(session: Mapping[str, Any]) -> bool:
-    if session.get("fail_closed_when_session_unverified") is False:
-        return True
     for key in ("session_pin_status", "dst_source_pin_status", "status"):
         raw = session.get(key)
         if isinstance(raw, str):
-            upper = raw.upper()
+            upper = raw.strip().upper()
+            if upper in _SESSION_PIN_VERIFIED:
+                return True
             if any(token in upper for token in _SESSION_PIN_PARTIAL):
                 return False
-            if any(token in upper for token in _SESSION_PIN_VERIFIED):
-                return True
     return False
 
 

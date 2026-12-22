@@ -12,7 +12,7 @@ import logging
 import time
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from engine.ingestion.python.exness_client import ExnessClient
 from engine.models import InstrumentContext, SystemStateRecord
@@ -100,25 +100,33 @@ class FastTickLoopA:
             (float(tick.ask) - float(tick.bid)) * self.pip_multiplier, 2
         )
         self.state_machine.update(current_utc=tick_utc, current_spread_pips=spread_pips)
-        self._ensure_neutral_system_state(tick_utc)
+        self._sync_system_state_snapshot(spread_pips, tick_utc)
         self._persist_instrument_state(spread_pips, tick_utc)
         self._signal_m15_close(int(tick.time))
 
-    def _ensure_neutral_system_state(self, tick_utc: datetime) -> None:
-        """Seed neutral singleton system_state (id=1) only when absent."""
-        if self.db_manager.get_system_state() is not None:
-            return
+    def _sync_system_state_snapshot(self, _spread_pips: float, tick_utc: datetime) -> None:
+        """Keep singleton system_state (id=1) neutral on spread/state while syncing open count & heartbeat."""
+        existing: Any = self.db_manager.get_system_state()
+        open_count = int(getattr(existing, "active_positions_count", 0) or 0) if existing is not None else 0
+        get_open = getattr(self.db_manager, "get_open_trades", None)
+        if callable(get_open):
+            try:
+                open_rows = get_open()
+                if isinstance(open_rows, list):
+                    open_count = len(cast(list[Any], open_rows))
+            except Exception:
+                logger.exception("Failed to count open trades for system_state sync")
         self.db_manager.set_system_state(
             SystemStateRecord(
-                state="NORMAL",
-                current_spread=0.0,
-                spread_baseline=0.0,
-                spread_z_score=0.0,
-                active_positions_count=0,
-                equity_usd=0.0,
-                daily_pnl_usd=0.0,
-                trades_today_count=0,
-                last_news_event=None,
+                state=getattr(existing, "state", "NORMAL") if existing is not None else "NORMAL",
+                current_spread=float(getattr(existing, "current_spread", 0.0) or 0.0) if existing is not None else 0.0,
+                spread_baseline=float(getattr(existing, "spread_baseline", 0.0) or 0.0) if existing is not None else 0.0,
+                spread_z_score=float(getattr(existing, "spread_z_score", 0.0) or 0.0) if existing is not None else 0.0,
+                active_positions_count=open_count,
+                equity_usd=float(getattr(existing, "equity_usd", 0.0) or 0.0) if existing is not None else 0.0,
+                daily_pnl_usd=float(getattr(existing, "daily_pnl_usd", 0.0) or 0.0) if existing is not None else 0.0,
+                trades_today_count=int(getattr(existing, "trades_today_count", 0) or 0) if existing is not None else 0,
+                last_news_event=getattr(existing, "last_news_event", None) if existing is not None else None,
                 last_updated_utc=tick_utc.isoformat(),
                 id=1,
             )

@@ -48,7 +48,7 @@ class EmergencyHandler(ExecutionEmergencyHandler):
         db_manager: DatabaseManager | Any | None = None,
         lockfile_path: str | Path = "data/EMERGENCY_KILLSWITCH.lock",
         db_path: str = "data/trading.db",
-        symbol: str = "XAUUSDm",
+        symbol: str = "",
         peak_equity: float = 0.0,
     ) -> None:
         self.bridge = bridge

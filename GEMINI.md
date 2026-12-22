@@ -78,3 +78,4 @@ Sebelum memulai audit, diagnosis performa, atau mengusulkan/menulis strategi bar
    uv run python scripts/verify_ecosystem.py --safety
    ```
 4. **Dilarang overengineering** (tanpa Dupire/SABR/Heston/CWT rawan lookahead) dan **dilarang data dummy**.
+5. **ZERO-HARDCODE RULE:** Setiap parameter instrumen, broker cost/swap, exit policy, session, dan risk limit WAJIB dibaca dari SSOT config (`config/cost_models.yaml`, `config/validation_gates.yaml`, `instruments/*/adapter.yaml`, `instrument_registry.py`) dengan fail-fast jika kosong. Dilarang menulis magic number/asumsi 1 instrumen di engine atau backtester. Setiap PR/task WAJIB lolos `uv run python scripts/forensic_audit.py` tanpa pelanggaran `HARDCODE` baru.
