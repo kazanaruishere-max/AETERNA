@@ -410,3 +410,71 @@ def test_loop_a_sync_persists_live_equity_peak_day_open_and_heartbeat(
     assert st2 is not None
     assert st2.peak_equity_usd == 50400.0
     assert st2.day_open_equity_usd == 50320.0
+
+
+def test_wp3_system_state_active_positions_check_migration_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "wp3_legacy_state.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE system_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            state TEXT NOT NULL,
+            current_spread REAL NOT NULL,
+            spread_baseline REAL NOT NULL,
+            spread_z_score REAL NOT NULL,
+            active_positions_count INTEGER NOT NULL CHECK (active_positions_count IN (0, 1)),
+            equity_usd REAL NOT NULL,
+            daily_pnl_usd REAL NOT NULL,
+            trades_today_count INTEGER NOT NULL,
+            last_news_event TEXT,
+            last_updated_utc TEXT NOT NULL
+        );
+        INSERT INTO system_state VALUES (
+            1, 'NORMAL', 0.2, 0.2, 0.0, 1, 50000.0, 0.0, 1, NULL, '2026-12-22T00:00:00Z'
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = DatabaseManager(db_path)
+    db.init_db()
+    # Second call must be a clean idempotent no-op.
+    db.init_db()
+
+    st = db.get_system_state()
+    assert st is not None
+    assert st.active_positions_count == 1
+    assert st.equity_usd == 50000.0
+
+    # Values 2, 3, 4 (4-sleeve concurrency) must succeed.
+    for count in (2, 3, 4):
+        with db.get_connection() as c:
+            c.execute(
+                "UPDATE system_state SET active_positions_count = ? WHERE id = 1",
+                (count,),
+            )
+        assert db.get_system_state() is not None
+        assert db.get_system_state().active_positions_count == count  # type: ignore[union-attr]
+
+    # Negative count must still be rejected by CHECK constraint.
+    with db.get_connection() as c:
+        try:
+            c.execute(
+                "UPDATE system_state SET active_positions_count = -1 WHERE id = 1"
+            )
+            raise AssertionError("Expected IntegrityError for active_positions_count=-1")
+        except sqlite3.IntegrityError:
+            pass
+
+    # Verify table schema DDL reflects >= 0.
+    with db.get_connection() as c:
+        ddl = c.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='system_state'"
+        ).fetchone()[0]
+        assert "active_positions_count >= 0" in ddl
+        assert "IN (0, 1)" not in ddl
+

@@ -1,6 +1,7 @@
 // Package main
 // Module: watchdog.gate
-// Responsibility: Pre-entry order validation logic (Risk per trade, Max concurrent, Max daily trades, Bankruptcy check).
+// Responsibility: Pre-entry order validation logic (auto-unlock daily lock, 4-sleeve quota,
+// DST-aware daily trades, static DD state check, NaN/Inf fail-closed, contract spec enforcement).
 // Owner: aeterna-risk
 // Tier: A
 
@@ -10,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"time"
 )
@@ -38,8 +38,9 @@ type OrderResponse struct {
 
 // RiskGate enforces hard pre-entry risk constraints.
 type RiskGate struct {
-	cfg *Config
-	db  DatabaseReader
+	cfg     *Config
+	db      DatabaseReader
+	nowFunc func() time.Time
 }
 
 // NewRiskGate constructs an operational RiskGate instance.
@@ -47,52 +48,111 @@ func NewRiskGate(cfg *Config, db DatabaseReader) *RiskGate {
 	return &RiskGate{
 		cfg: cfg,
 		db:  db,
+		nowFunc: func() time.Time {
+			return time.Now().UTC()
+		},
 	}
 }
 
-// fileExists checks if a file exists and is not a directory.
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil {
-		return false
+// SetNowFunc overrides the wall-clock provider (for deterministic DST tests).
+func (g *RiskGate) SetNowFunc(fn func() time.Time) {
+	if fn != nil {
+		g.nowFunc = fn
 	}
-	return !info.IsDir()
 }
 
-// checkLocks verifies whether physical circuit breaker lock files exist.
-func (g *RiskGate) checkLocks() bool {
-	return fileExists(g.cfg.DailyLockPath) || fileExists(g.cfg.KillswitchLockPath)
-}
-
-// checkConcurrency verifies if there is an active position in system_state or trades.
-func (g *RiskGate) checkConcurrency(ctx context.Context, state *SystemState) (bool, error) {
-	if state.ActivePositionsCount >= g.cfg.MaxConcurrentPositions {
+// checkLocks verifies whether physical circuit breaker lock files exist (fail-closed on I/O errors),
+// auto-unlocking DAILY_CIRCUIT_BREAKER.lock if nowUTC has crossed into a new DST-aware trading day
+// while NEVER unlocking EMERGENCY_KILLSWITCH.lock.
+func (g *RiskGate) checkLocks(nowUTC time.Time) (bool, error) {
+	ksExists, ksErr := lockFileState(g.cfg.KillswitchLockPath)
+	if ksErr != nil {
+		return true, ksErr
+	}
+	if ksExists {
 		return true, nil
+	}
+
+	dailyExists, dailyErr := lockFileState(g.cfg.DailyLockPath)
+	if dailyErr != nil {
+		return true, dailyErr
+	}
+	if !dailyExists {
+		return false, nil
+	}
+
+	unlocked, unlockErr := autoUnlockDailyLock(g.cfg, nowUTC)
+	if unlockErr != nil {
+		// Fail-closed: keep lock active if payload/clock cannot be validated.
+		return true, unlockErr
+	}
+	return !unlocked, nil
+}
+
+// checkConcurrency enforces 4-sleeve portfolio quota (< MaxConcurrentPositions)
+// and per-sleeve/symbol quota (< MaxPositionsPerSymbol) with broker alias canonicalization.
+func (g *RiskGate) checkConcurrency(ctx context.Context, state *SystemState, pair string) (string, error) {
+	if state.ActivePositionsCount >= g.cfg.MaxConcurrentPositions {
+		return "max_concurrent_exceeded", nil
 	}
 	openCount, err := g.db.GetOpenPositionsCount(ctx)
 	if err != nil {
-		return false, fmt.Errorf("check open positions count: %w", err)
+		return "database_error", fmt.Errorf("check open positions count: %w", err)
 	}
-	return openCount >= g.cfg.MaxConcurrentPositions, nil
+	if openCount >= g.cfg.MaxConcurrentPositions {
+		return "max_concurrent_exceeded", nil
+	}
+	symCount, err := g.db.GetOpenPositionsCountBySymbol(ctx, pair, g.cfg.CanonicalSymbol)
+	if err != nil {
+		return "database_error", fmt.Errorf("check open positions count for %s: %w", pair, err)
+	}
+	if symCount >= g.cfg.MaxPositionsPerSymbol {
+		return "max_per_symbol_exceeded", nil
+	}
+	return "", nil
 }
 
-// checkDailyTrades verifies if maximum allowed trades for today UTC has been reached.
-func (g *RiskGate) checkDailyTrades(ctx context.Context, state *SystemState) (bool, error) {
-	if state.TradesTodayCount >= g.cfg.MaxDailyTrades {
+// checkDailyTrades verifies if maximum allowed trades for the DST-aware FundingPips trading day has been reached.
+func (g *RiskGate) checkDailyTrades(ctx context.Context, nowUTC time.Time, state *SystemState) (bool, error) {
+	dayStartUTC, err := TradingDayStartUTC(nowUTC, g.cfg.DailyResetTimezone, g.cfg.DailyResetHour, g.cfg.DailyResetMinute)
+	if err != nil {
+		return true, err
+	}
+
+	stateInCurrentDay := true
+	if state.DayOpenUTC.Valid && strings.TrimSpace(state.DayOpenUTC.String) != "" {
+		dayOpenTs, parseErr := parseTimestampUTC(state.DayOpenUTC.String)
+		if parseErr != nil {
+			return true, fmt.Errorf("invalid day_open_utc %q: %w", state.DayOpenUTC.String, parseErr)
+		}
+		dayOpenStart, tzErr := TradingDayStartUTC(dayOpenTs, g.cfg.DailyResetTimezone, g.cfg.DailyResetHour, g.cfg.DailyResetMinute)
+		if tzErr != nil {
+			return true, tzErr
+		}
+		stateInCurrentDay = !dayOpenStart.Before(dayStartUTC)
+	}
+
+	if stateInCurrentDay && state.TradesTodayCount >= g.cfg.MaxDailyTrades {
 		return true, nil
 	}
-	todayUTC := time.Now().UTC().Format("2006-01-02")
-	tradesCount, err := g.db.GetTradesCountToday(ctx, todayUTC)
+	tradesCount, err := g.db.GetTradesCountSinceUTC(ctx, dayStartUTC)
 	if err != nil {
-		return false, fmt.Errorf("check trades count today: %w", err)
+		return false, fmt.Errorf("check trades count since %s: %w", dayStartUTC.Format(time.RFC3339), err)
 	}
 	return tradesCount >= g.cfg.MaxDailyTrades, nil
 }
 
 // ValidateOrder performs fail-fast deterministic checks on a candidate order.
 func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*OrderResponse, error) {
-	if g.checkLocks() {
-		return &OrderResponse{Allowed: false, Reason: "circuit_breaker_lock_active"}, nil
+	nowUTC := g.nowFunc().UTC()
+
+	locked, lockErr := g.checkLocks(nowUTC)
+	if locked {
+		return &OrderResponse{Allowed: false, Reason: "circuit_breaker_lock_active"}, lockErr
+	}
+
+	if req == nil {
+		return &OrderResponse{Allowed: false, Reason: "invalid_order_parameters"}, nil
 	}
 
 	state, err := g.db.GetSystemState(ctx)
@@ -100,30 +160,44 @@ func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*Order
 		return &OrderResponse{Allowed: false, Reason: "system_state_not_normal"}, err
 	}
 
-	if busy, err := g.checkConcurrency(ctx, state); err != nil || busy {
+	// Fail-closed if persisted initial_balance_usd is invalid (even if YAML fallback > 0),
+	// or if both DB and config lack a finite positive initial_balance_usd.
+	if state.InitialBalanceUSD.Valid {
+		if !isFinitePositive(state.InitialBalanceUSD.Float64) {
+			return &OrderResponse{Allowed: false, Reason: "invalid_initial_balance"}, nil
+		}
+	} else if !isFinitePositive(g.cfg.InitialBalanceUSD) {
+		return &OrderResponse{Allowed: false, Reason: "invalid_initial_balance"}, nil
+	}
+
+	if !isFinitePositive(state.EquityUSD) {
+		return &OrderResponse{Allowed: false, Reason: "account_bankrupt"}, nil
+	}
+
+	if strings.TrimSpace(req.Pair) == "" {
+		return &OrderResponse{Allowed: false, Reason: "missing_pair"}, nil
+	}
+
+	if reason, err := g.checkConcurrency(ctx, state, req.Pair); err != nil || reason != "" {
 		if err != nil {
 			return &OrderResponse{Allowed: false, Reason: "database_error"}, err
 		}
-		return &OrderResponse{Allowed: false, Reason: "max_concurrent_exceeded"}, nil
+		return &OrderResponse{Allowed: false, Reason: reason}, nil
 	}
 
-	if maxed, err := g.checkDailyTrades(ctx, state); err != nil || maxed {
+	if maxed, err := g.checkDailyTrades(ctx, nowUTC, state); err != nil || maxed {
 		if err != nil {
 			return &OrderResponse{Allowed: false, Reason: "database_error"}, err
 		}
 		return &OrderResponse{Allowed: false, Reason: "max_daily_trades_exceeded"}, nil
 	}
 
-	if req.AccountEquity <= 0.0 || math.IsNaN(req.AccountEquity) || math.IsInf(req.AccountEquity, 0) {
+	if !isFinitePositive(req.AccountEquity) {
 		return &OrderResponse{Allowed: false, Reason: "account_bankrupt"}, nil
 	}
 
-	if req.LotSize <= 0.0 || req.EntryPrice <= 0.0 || req.SLPrice <= 0.0 || req.EntryPrice == req.SLPrice {
+	if !isFinitePositive(req.LotSize) || !isFinitePositive(req.EntryPrice) || !isFinitePositive(req.SLPrice) || req.EntryPrice == req.SLPrice {
 		return &OrderResponse{Allowed: false, Reason: "invalid_order_parameters"}, nil
-	}
-
-	if strings.TrimSpace(req.Pair) == "" {
-		return &OrderResponse{Allowed: false, Reason: "missing_pair"}, nil
 	}
 
 	dir := strings.ToUpper(strings.TrimSpace(req.Direction))
@@ -141,14 +215,28 @@ func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*Order
 	}
 
 	var riskUSD float64
-	if req.TickSize > 0.0 && req.TickValue > 0.0 {
+	if isFinitePositive(req.TickSize) && isFinitePositive(req.TickValue) {
 		riskUSD = (math.Abs(req.EntryPrice-req.SLPrice) / req.TickSize) * req.TickValue * req.LotSize
-	} else if req.ContractSize > 0.0 {
+	} else if isFinitePositive(req.ContractSize) {
 		riskUSD = math.Abs(req.EntryPrice-req.SLPrice) * req.LotSize * req.ContractSize
 	} else {
 		return &OrderResponse{Allowed: false, Reason: "missing_contract_spec"}, nil
 	}
-	riskPct := riskUSD / req.AccountEquity
+	if !isFiniteNonNegative(riskUSD) {
+		return &OrderResponse{Allowed: false, Reason: "invalid_order_parameters"}, nil
+	}
+
+	// Conservative equity basis: use the lower of caller equity and persisted system_state.equity_usd
+	// so a stale/inflated caller equity cannot bypass the 0.5% risk cap.
+	effectiveEquity := req.AccountEquity
+	if state.EquityUSD < effectiveEquity {
+		effectiveEquity = state.EquityUSD
+	}
+
+	riskPct := riskUSD / effectiveEquity
+	if !isFiniteNonNegative(riskPct) {
+		return &OrderResponse{Allowed: false, Reason: "invalid_order_parameters"}, nil
+	}
 	if riskPct > g.cfg.RiskLimitEpsilon {
 		return &OrderResponse{Allowed: false, Reason: "risk_limit_exceeded", RiskUSD: riskUSD, RiskPct: riskPct}, nil
 	}

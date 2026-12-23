@@ -70,24 +70,43 @@ func createTestDB(t *testing.T) (string, func()) {
 		current_spread REAL NOT NULL,
 		spread_baseline REAL NOT NULL,
 		spread_z_score REAL NOT NULL,
-		active_positions_count INTEGER NOT NULL,
+		active_positions_count INTEGER NOT NULL CHECK (active_positions_count >= 0),
 		equity_usd REAL NOT NULL,
 		daily_pnl_usd REAL NOT NULL,
 		trades_today_count INTEGER NOT NULL,
 		last_news_event TEXT,
-		last_updated_utc TEXT NOT NULL
+		last_updated_utc TEXT NOT NULL,
+		account_login INTEGER,
+		broker_server TEXT,
+		trade_mode INTEGER,
+		initial_balance_usd REAL,
+		peak_equity_usd REAL,
+		day_open_equity_usd REAL,
+		day_open_utc TEXT,
+		last_heartbeat_utc TEXT
 	);
 	CREATE TABLE IF NOT EXISTS trades (
 		trade_id TEXT PRIMARY KEY,
 		timestamp_entry_utc TEXT NOT NULL,
 		timestamp_exit_utc TEXT,
-		pnl_usd REAL
+		pair TEXT NOT NULL DEFAULT 'XAUUSD',
+		pnl_usd REAL,
+		account_login INTEGER,
+		broker_server TEXT
 	);
 	INSERT INTO system_state (
 		id, state, current_spread, spread_baseline, spread_z_score,
 		active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
-		last_news_event, last_updated_utc
-	) VALUES (1, 'NORMAL', 1.2, 1.2, 0.0, 0, 10000.0, 0.0, 0, NULL, '2026-11-01T12:00:00Z');
+		last_news_event, last_updated_utc,
+		account_login, broker_server, trade_mode,
+		initial_balance_usd, peak_equity_usd, day_open_equity_usd,
+		day_open_utc, last_heartbeat_utc
+	) VALUES (
+		1, 'NORMAL', 1.2, 1.2, 0.0, 0, 10000.0, 0.0, 0, NULL, '2026-11-01T12:00:00Z',
+		NULL, NULL, 0,
+		10000.0, 10000.0, 10000.0,
+		'2026-11-01T00:00:00Z', '2026-11-01T12:00:00Z'
+	);
 	`
 	if _, err = initDB.Exec(ddl); err != nil {
 		if closeErr := initDB.Close(); closeErr != nil {
@@ -117,7 +136,7 @@ func TestPreEntryMaxConcurrentReject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if _, err = initDB.Exec("UPDATE system_state SET active_positions_count = 1 WHERE id = 1"); err != nil {
+	if _, err = initDB.Exec("UPDATE system_state SET active_positions_count = 4 WHERE id = 1"); err != nil {
 		t.Fatalf("update system_state: %v", err)
 	}
 	if err = initDB.Close(); err != nil {
@@ -132,6 +151,7 @@ func TestPreEntryMaxConcurrentReject(t *testing.T) {
 
 	cfg := DefaultConfig()
 	gate := NewRiskGate(cfg, roDB)
+	gate.SetNowFunc(func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) })
 
 	req := &OrderRequest{
 		Pair:          "XAUUSD",
@@ -147,7 +167,7 @@ func TestPreEntryMaxConcurrentReject(t *testing.T) {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
 	if resp.Allowed {
-		t.Fatalf("expected order to be rejected when active_positions_count >= 1")
+		t.Fatalf("expected order to be rejected when active_positions_count >= 4")
 	}
 	if resp.Reason != "max_concurrent_exceeded" {
 		t.Fatalf("expected reason 'max_concurrent_exceeded', got '%s'", resp.Reason)
@@ -177,6 +197,7 @@ func TestPreEntryMaxDailyTradesReject(t *testing.T) {
 
 	cfg := DefaultConfig()
 	gate := NewRiskGate(cfg, roDB)
+	gate.SetNowFunc(func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) })
 
 	req := &OrderRequest{
 		Pair:          "XAUUSD",
@@ -478,6 +499,8 @@ func TestCircuitBreakerDailyLossSkipsZeroEquitySeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get state: %v", err)
 	}
+	state.EquityUSD = 0.0
+	state.DayOpenEquityUSD = sql.NullFloat64{}
 	tripped, err := cb.CheckDailyLoss(context.Background(), state)
 	if err != nil || tripped {
 		t.Fatalf("expected zero-equity seed not to false-trip on -0.01, got tripped=%v err=%v", tripped, err)
@@ -559,6 +582,9 @@ func TestHardDrawdownKillswitchTrigger(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.KillswitchLockPath = filepath.Join(tmpDir, "EMERGENCY_KILLSWITCH.lock")
+	cfg.EmergencyCloseSignalPath = filepath.Join(tmpDir, "EMERGENCY_CLOSE.signal")
+	cfg.EmergencyCloseGracePeriod = 0
+	cfg.InitialBalanceUSD = 10000.0
 	cfg.PeakEquity = 10000.0
 
 	roDB, err := OpenReadOnly(dbPath)
@@ -570,9 +596,10 @@ func TestHardDrawdownKillswitchTrigger(t *testing.T) {
 	procMock := &mockProcessManager{}
 	cb := NewCircuitBreaker(cfg, roDB, procMock)
 
-	// Drawdown: 10,000 -> 8,900 = 11.0% >= 10.0%
+	// Static drawdown: 10,000 -> 9,400 = 6.0% >= 6.0%
 	state := &SystemState{
-		EquityUSD: 8900.0,
+		EquityUSD:         9400.0,
+		InitialBalanceUSD: sql.NullFloat64{Float64: 10000.0, Valid: true},
 	}
 
 	triggered, err := cb.CheckDrawdown(context.Background(), state)
@@ -580,10 +607,13 @@ func TestHardDrawdownKillswitchTrigger(t *testing.T) {
 		t.Fatalf("unexpected error checking drawdown: %v", err)
 	}
 	if !triggered {
-		t.Fatalf("expected drawdown >= 10.0%% to trigger killswitch")
+		t.Fatalf("expected static drawdown >= 6.0%% to trigger killswitch")
 	}
 	if !fileExists(cfg.KillswitchLockPath) {
 		t.Fatalf("expected killswitch lock file %s to be created", cfg.KillswitchLockPath)
+	}
+	if !fileExists(cfg.EmergencyCloseSignalPath) {
+		t.Fatalf("expected emergency close signal file %s to be created", cfg.EmergencyCloseSignalPath)
 	}
 	if !procMock.terminated {
 		t.Fatalf("expected ProcessManager.TerminateProcess to be called")
@@ -602,7 +632,9 @@ func TestDeadmanSwitchWithActivePosition(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.KillswitchLockPath = filepath.Join(tmpDir, "EMERGENCY_KILLSWITCH.lock")
-	cfg.DeadmanTimeout = 60 * time.Second
+	cfg.EmergencyCloseSignalPath = filepath.Join(tmpDir, "EMERGENCY_CLOSE.signal")
+	cfg.EmergencyCloseGracePeriod = 0
+	cfg.DeadmanTimeout = 180 * time.Second
 	cfg.PeakEquity = 10000.0
 
 	roDB, err := OpenReadOnly(dbPath)
@@ -614,12 +646,15 @@ func TestDeadmanSwitchWithActivePosition(t *testing.T) {
 	procMock := &mockProcessManager{}
 	cb := NewCircuitBreaker(cfg, roDB, procMock)
 
-	now := time.Now().UTC()
-	// Last updated 65 seconds ago with 1 active position
+	// Active Wednesday UTC session
+	now := time.Date(2026, 7, 15, 14, 0, 0, 0, time.UTC)
+	// Last heartbeat 185 seconds ago with 1 active position
 	state := &SystemState{
 		ActivePositionsCount: 1,
 		EquityUSD:            10000.0,
-		LastUpdatedUTC:       now.Add(-65 * time.Second).Format(time.RFC3339),
+		InitialBalanceUSD:    sql.NullFloat64{Float64: 10000.0, Valid: true},
+		LastHeartbeatUTC:     sql.NullString{String: now.Add(-185 * time.Second).Format(time.RFC3339), Valid: true},
+		LastUpdatedUTC:       now.Format(time.RFC3339),
 	}
 
 	triggered, err := cb.CheckDeadman(context.Background(), now, state)
@@ -627,7 +662,7 @@ func TestDeadmanSwitchWithActivePosition(t *testing.T) {
 		t.Fatalf("unexpected error checking deadman: %v", err)
 	}
 	if !triggered {
-		t.Fatalf("expected deadman switch to trigger when active_positions_count > 0 and elapsed > 60s")
+		t.Fatalf("expected deadman switch to trigger when active_positions_count > 0 and heartbeat elapsed > 180s")
 	}
 	if !procMock.terminated || procMock.lastReason != "deadman_switch_timeout" {
 		t.Fatalf("expected termination with reason 'deadman_switch_timeout', got '%s'", procMock.lastReason)

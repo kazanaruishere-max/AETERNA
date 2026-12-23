@@ -129,7 +129,7 @@ class SystemStateRecord:
     current_spread: float
     spread_baseline: float
     spread_z_score: float
-    active_positions_count: int  # 0 or 1
+    active_positions_count: int  # >= 0 (multi-sleeve portfolio)
     equity_usd: float
     daily_pnl_usd: float
     trades_today_count: int  # 0 to 5

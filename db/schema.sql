@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS system_state (
     current_spread REAL NOT NULL,
     spread_baseline REAL NOT NULL,
     spread_z_score REAL NOT NULL,
-    active_positions_count INTEGER NOT NULL CHECK (active_positions_count IN (0, 1)),
+    active_positions_count INTEGER NOT NULL CHECK (active_positions_count >= 0),
     equity_usd REAL NOT NULL,
     daily_pnl_usd REAL NOT NULL,
     trades_today_count INTEGER NOT NULL CHECK (trades_today_count >= 0 AND trades_today_count <= 5),

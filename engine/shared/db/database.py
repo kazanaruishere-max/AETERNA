@@ -275,6 +275,74 @@ class DatabaseManager:
                 conn.execute("ROLLBACK;")
                 raise
 
+        # 7. system_state: widen active_positions_count CHECK from IN (0, 1) to >= 0
+        # for 4-sleeve portfolio concurrency (idempotent table rebuild).
+        state_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='system_state';"
+        ).fetchone()
+        if state_sql_row is not None and re.search(
+            r"active_positions_count[^,]*in\s*\(\s*0\s*,\s*1\s*\)",
+            str(state_sql_row["sql"] or ""),
+            flags=re.IGNORECASE,
+        ):
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                conn.execute(
+                    """
+                    CREATE TABLE system_state_new (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        state TEXT NOT NULL CHECK (state IN ('NORMAL', 'PRE_NEWS_WATCH', 'PAUSED', 'RECOVERY_CHECK', 'MANUAL_OVERRIDE')),
+                        current_spread REAL NOT NULL,
+                        spread_baseline REAL NOT NULL,
+                        spread_z_score REAL NOT NULL,
+                        active_positions_count INTEGER NOT NULL CHECK (active_positions_count >= 0),
+                        equity_usd REAL NOT NULL,
+                        daily_pnl_usd REAL NOT NULL,
+                        trades_today_count INTEGER NOT NULL CHECK (trades_today_count >= 0 AND trades_today_count <= 5),
+                        last_news_event TEXT,
+                        last_updated_utc TEXT NOT NULL,
+                        account_login INTEGER,
+                        broker_server TEXT,
+                        trade_mode INTEGER,
+                        initial_balance_usd REAL,
+                        peak_equity_usd REAL,
+                        day_open_equity_usd REAL,
+                        day_open_utc TEXT,
+                        last_heartbeat_utc TEXT
+                    );
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO system_state_new (
+                        id, state, current_spread, spread_baseline, spread_z_score,
+                        active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
+                        last_news_event, last_updated_utc, account_login, broker_server,
+                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_equity_usd,
+                        day_open_utc, last_heartbeat_utc
+                    )
+                    SELECT
+                        id, state, current_spread, spread_baseline, spread_z_score,
+                        active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
+                        last_news_event, last_updated_utc, account_login, broker_server,
+                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_equity_usd,
+                        day_open_utc, last_heartbeat_utc
+                    FROM system_state;
+                    """
+                )
+                conn.execute("DROP TABLE system_state;")
+                conn.execute("ALTER TABLE system_state_new RENAME TO system_state;")
+                fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
+                if fk_errors:
+                    raise RuntimeError(f"Foreign key check failed after system_state rebuild: {fk_errors}")
+                conn.execute("COMMIT;")
+            except Exception:
+                conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON;")
+
     def init_db(self) -> None:
         """Initialize database schema from canonical db/schema.sql and seed baseline model."""
         ddl_script = load_canonical_ddl(self.schema_path)

@@ -269,9 +269,9 @@ def reconcile_trading_db(
             tr for tr in open_trades if str(tr["trade_id"]) not in closed_ids
         ]
         active_cnt = len(remaining_open)
-        if active_cnt not in (0, 1):
+        if active_cnt < 0:
             raise RuntimeError(
-                f"Fail-closed: system_state CHECK allows active_positions_count in (0,1), found {active_cnt}"
+                f"Fail-closed: system_state.active_positions_count must be >= 0, found {active_cnt}"
             )
 
         all_sql, all_params = _scope_trades_query(
