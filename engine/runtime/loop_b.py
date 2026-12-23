@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -40,6 +41,7 @@ from engine.state_machine.state_machine import NewsStateMachine
 logger = logging.getLogger("aeterna.runtime.loop_b")
 
 M15_SECONDS = 900
+H1_SECONDS = 3_600
 H4_SECONDS = 14_400
 FETCH_TIMEOUT_SECONDS = 1.5
 
@@ -71,9 +73,20 @@ class AnalysisLoopB:
         instrument: InstrumentContext | None = None,
         last_closed_bar_ts_provider: Callable[[], int | None] | None = None,
         intraday_flat_schedule: IntradayFlatSchedule | None = None,
+        primary_timeframe: Literal["M15", "H1"] = "M15",
+        bar_lookback_h1: int = 100,
+        dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
     ) -> None:
-        if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0:
+        if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0 or bar_lookback_h1 <= 0:
             raise ValueError("bar lookbacks must be positive")
+        if primary_timeframe not in ("M15", "H1"):
+            raise ValueError(
+                f"primary_timeframe must be 'M15' or 'H1', got {primary_timeframe!r}"
+            )
+        if dedup_timeframe is not None and dedup_timeframe not in ("M15", "H1", "H4"):
+            raise ValueError(
+                f"dedup_timeframe must be 'M15', 'H1', 'H4', or None, got {dedup_timeframe!r}"
+            )
         if min_rr_ratio <= 0.0:
             raise ValueError(f"min_rr_ratio must be positive, got {min_rr_ratio}")
         if virtual_lot <= 0.0:
@@ -94,12 +107,22 @@ class AnalysisLoopB:
         self.instrument: InstrumentContext | None = instrument
         self.symbol: str = resolved_symbol
         self.bar_lookback_m15 = int(bar_lookback_m15)
+        self.bar_lookback_h1 = int(bar_lookback_h1)
         self.bar_lookback_h4 = int(bar_lookback_h4)
+        self.primary_timeframe: Literal["M15", "H1"] = primary_timeframe
+        self.dedup_timeframe: Literal["M15", "H1", "H4"] = (
+            dedup_timeframe if dedup_timeframe is not None else primary_timeframe
+        )
         self.min_rr_ratio = float(min_rr_ratio)
         self.virtual_lot = float(virtual_lot)
         self.strategy_id = type(strategy_evaluator).__name__
         self.last_closed_bar_ts_provider = last_closed_bar_ts_provider
         self.intraday_flat_schedule = intraday_flat_schedule
+        self._signal_confidence: dict[str, float] = {}
+
+    def get_signal_confidence(self, signal_id: str) -> float | None:
+        """Return live strategy confidence_score in [0, 1] recorded for signal_id, if any."""
+        return self._signal_confidence.get(signal_id)
 
     async def run_once(self, bar_ts: int) -> SignalObservationRecord | None:
         """Evaluate one closed M15 bar exactly once; None when gated or duplicate.
@@ -127,25 +150,52 @@ class AnalysisLoopB:
             self._advance_cursor(bar_ts)
             return None
 
+        dedup_cutoff: int | None = None
+        if self.dedup_timeframe == "H1":
+            dedup_cutoff = (
+                (bar_ts + M15_SECONDS) // H1_SECONDS
+            ) * H1_SECONDS - H1_SECONDS
+        elif self.dedup_timeframe == "H4":
+            dedup_cutoff = (
+                (bar_ts + M15_SECONDS) // H4_SECONDS
+            ) * H4_SECONDS - H4_SECONDS
+
+        if dedup_cutoff is not None and self._is_tf_processed(
+            self.dedup_timeframe, dedup_cutoff
+        ):
+            logger.debug(
+                "bar skipped symbol=%s bar_ts=%d dedup_tf=%s cutoff=%d reason=tf_cursor",
+                self.symbol,
+                bar_ts,
+                self.dedup_timeframe,
+                dedup_cutoff,
+            )
+            self._advance_cursor(bar_ts)
+            return None
+
         context = await self._load_context(bar_ts)
         if context is None:
             self._advance_cursor(bar_ts)
             return None
 
-        m15_candles, h4_candles = context
+        primary_candles, h4_candles = context
+        advance_dedup = False
         try:
             regime = self.kronos_engine.infer_regime(h4_candles)
             if not self._regime_gate_passes(bar_ts, regime):
                 return None
+            advance_dedup = True
             state_gate = self._state_gate()
             if state_gate is not None:
                 self._record_blocked(
                     bar_ts, state_gate, "LONG", 0.0, "signal=not_evaluated"
                 )
                 return None
-            observation = self._evaluate(bar_ts, m15_candles, h4_candles)
+            observation = self._evaluate(bar_ts, primary_candles, h4_candles)
         finally:
             self._advance_cursor(bar_ts)
+            if advance_dedup and dedup_cutoff is not None:
+                self._advance_tf_cursor(self.dedup_timeframe, dedup_cutoff)
 
         if observation is None:
             return None
@@ -232,49 +282,61 @@ class AnalysisLoopB:
         return None
 
     def _fetch_context(self, bar_ts: int) -> tuple[list[CandleDict], list[CandleDict]]:
-        """Read both timeframes under the MT5 RLock and exclude forming bars.
+        """Read primary (M15 or H1) and H4 timeframes under MT5 RLock, excluding forming bars.
 
         bar_ts is the open-time of the last closed M15 bar.
 
         M15 cutoff  = bar_ts           (include closed bar, exclude forming)
+        H1  cutoff  = last H1 open-time whose bar is fully closed at bar_ts
+                    = ((bar_ts + M15_SECONDS) // H1_SECONDS) * H1_SECONDS
+                      - H1_SECONDS
         H4  cutoff  = last H4 open-time whose bar is fully closed at bar_ts
                     = ((bar_ts + M15_SECONDS) // H4_SECONDS) * H4_SECONDS
                       - H4_SECONDS
         """
         h4_cutoff = ((bar_ts + M15_SECONDS) // H4_SECONDS) * H4_SECONDS - H4_SECONDS
+        if self.primary_timeframe == "H1":
+            primary_cutoff = (
+                (bar_ts + M15_SECONDS) // H1_SECONDS
+            ) * H1_SECONDS - H1_SECONDS
+            primary_lookback = self.bar_lookback_h1
+        else:
+            primary_cutoff = bar_ts
+            primary_lookback = self.bar_lookback_m15
 
         # Request one extra bar: the exchange always returns the forming bar too.
         with self.exness_client.lock:
-            m15_records = self.exness_client.fetch_recent_candles(
-                "M15", self.bar_lookback_m15 + 1
+            primary_records = self.exness_client.fetch_recent_candles(
+                self.primary_timeframe, primary_lookback + 1
             )
             h4_records = self.exness_client.fetch_recent_candles(
                 "H4", self.bar_lookback_h4 + 1
             )
 
-        m15_cutoff_str = _iso_utc(bar_ts)
+        primary_cutoff_str = _iso_utc(primary_cutoff)
         h4_cutoff_str = _iso_utc(h4_cutoff)
 
-        m15_candles = [
+        primary_candles = [
             _to_candle_dict(candle)
-            for candle in m15_records
-            if candle.timestamp_utc <= m15_cutoff_str
-        ][-self.bar_lookback_m15 :]
+            for candle in primary_records
+            if candle.timestamp_utc <= primary_cutoff_str
+        ][-primary_lookback:]
         h4_candles = [
             _to_candle_dict(candle)
             for candle in h4_records
             if candle.timestamp_utc <= h4_cutoff_str
         ][-self.bar_lookback_h4 :]
 
-        if len(m15_candles) < self.bar_lookback_m15:
+        if len(primary_candles) < primary_lookback:
             raise ValueError(
-                f"insufficient M15 candles: {len(m15_candles)} < {self.bar_lookback_m15}"
+                f"insufficient {self.primary_timeframe} candles: "
+                f"{len(primary_candles)} < {primary_lookback}"
             )
         if len(h4_candles) != self.bar_lookback_h4:
             raise ValueError(
                 f"H4 window must be exactly {self.bar_lookback_h4}, got {len(h4_candles)}"
             )
-        return m15_candles, h4_candles
+        return primary_candles, h4_candles
 
     def _regime_gate_passes(self, bar_ts: int, regime: ModelInferenceResult) -> bool:
         """Kronos must certify its own context window before any evaluation."""
@@ -332,7 +394,16 @@ class AnalysisLoopB:
                     f"gate=min_rr rr_ratio={rr_ratio:.2f} min_rr={self.min_rr_ratio:.2f}",
                 )
                 continue
-            return self._build_observation(bar_ts, signal, order_type)
+            obs = self._build_observation(bar_ts, signal, order_type)
+            raw_conf = getattr(signal, "confidence_score", None)
+            if (
+                isinstance(raw_conf, (int, float))
+                and not isinstance(raw_conf, bool)
+                and math.isfinite(float(raw_conf))
+                and 0.0 <= float(raw_conf) <= 1.0
+            ):
+                self._signal_confidence[obs.signal_id] = float(raw_conf)
+            return obs
         return None
 
     def _build_observation(
@@ -395,6 +466,13 @@ class AnalysisLoopB:
         cursor = self.db_manager.get_bar_cursor(self.symbol, "M15")
         return cursor is not None and cursor.last_closed_bar_ts >= bar_ts
 
+    def _is_tf_processed(
+        self, timeframe: Literal["M15", "H1", "H4"], closed_bar_ts: int
+    ) -> bool:
+        """True when this closed timeframe bar (or a newer one) was already evaluated."""
+        cursor = self.db_manager.get_bar_cursor(self.symbol, timeframe)
+        return cursor is not None and cursor.last_closed_bar_ts >= closed_bar_ts
+
     def _advance_cursor(self, bar_ts: int) -> None:
         """Persist the restart-safe cursor after every evaluation attempt."""
         self.db_manager.advance_bar_cursor(
@@ -402,6 +480,19 @@ class AnalysisLoopB:
                 symbol=self.symbol,
                 timeframe="M15",
                 last_closed_bar_ts=bar_ts,
+                updated_at_ms=int(time.time() * 1000),
+            )
+        )
+
+    def _advance_tf_cursor(
+        self, timeframe: Literal["M15", "H1", "H4"], closed_bar_ts: int
+    ) -> None:
+        """Persist the restart-safe higher-timeframe cursor after regime-certified evaluation."""
+        self.db_manager.advance_bar_cursor(
+            BarCursorRecord(
+                symbol=self.symbol,
+                timeframe=timeframe,
+                last_closed_bar_ts=closed_bar_ts,
                 updated_at_ms=int(time.time() * 1000),
             )
         )

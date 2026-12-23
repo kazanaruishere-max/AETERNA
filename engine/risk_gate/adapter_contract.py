@@ -253,7 +253,19 @@ def build_adapter_contract_from_mt5_symbol_info(
 
         contract_size = _required_mt5_dec(symbol_info, "trade_contract_size")
         tick_size = _required_mt5_dec(symbol_info, "trade_tick_size")
-        tick_value = _required_mt5_dec(symbol_info, "trade_tick_value")
+        raw_tick_value = _dec(getattr(symbol_info, "trade_tick_value", None))
+        raw_tick_value_loss = _dec(getattr(symbol_info, "trade_tick_value_loss", None))
+        # Non-USD quote pairs (e.g. USDJPY) can carry higher loss tick value than profit tick value.
+        if raw_tick_value_loss is not None and raw_tick_value_loss > 0:
+            tick_value = (
+                max(raw_tick_value_loss, raw_tick_value)
+                if raw_tick_value is not None and raw_tick_value > 0
+                else raw_tick_value_loss
+            )
+        elif raw_tick_value is not None and raw_tick_value > 0:
+            tick_value = raw_tick_value
+        else:
+            raise AdapterContractError("invalid_mt5_field:trade_tick_value")
         min_lot = _required_mt5_dec(symbol_info, "volume_min")
         lot_step = _required_mt5_dec(symbol_info, "volume_step")
         max_lot = _required_mt5_dec(symbol_info, "volume_max")

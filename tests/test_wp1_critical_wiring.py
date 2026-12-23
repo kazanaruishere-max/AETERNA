@@ -142,6 +142,8 @@ def _make_runtime_service(
         execution_enabled=True,
         execution_pipeline=pipeline,
         ledger_provider=lambda: object(),
+        spread_provider=lambda: 0.25,
+        confidence_provider=lambda _sid: 0.80,
     )
 
 

@@ -117,11 +117,11 @@ instruments:
     swap_source: instruments/usdjpy/adapter.yaml (MT5 probe 2026-12-22, ref_bid=161.65,
       MT5_POINTS_PROPORTIONAL_BPS)
     execution_profile:
-      exit_policy: FIXED
-      trail_atr_mult: 0.0
-      min_rr: 1.5
-      max_hold_bars: 42
-      time_invalidation_bars: 168
+      exit_policy: BE_TRAIL_1_5
+      trail_atr_mult: 1.5
+      min_rr: 2.0
+      max_hold_bars: 48
+      time_invalidation_bars: 192
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
@@ -240,3 +240,11 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
+
+portfolio_allocations:
+  active_profile: adjusted_012_cons
+  adjusted_012_cons:
+    XAUUSD: 0.0018
+    NAS100: 0.0012
+    BTCUSD: 0.0015
+    USDJPY: 0.0015

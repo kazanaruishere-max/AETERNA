@@ -17,6 +17,7 @@ Tier: Tier A
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 
@@ -121,7 +122,11 @@ class DataFrameStrategyAdapter:
         try:
             m15_df = _candle_dicts_to_df(m15_candles)
             h4_df = _candle_dicts_to_df(h4_candles)
-            signal = self._strategy.evaluate_signal(m15_df, h4_df)
+            sig_params = inspect.signature(self._strategy.evaluate_signal).parameters
+            if "closed_only" in sig_params:
+                signal = self._strategy.evaluate_signal(m15_df, h4_df, closed_only=True)
+            else:
+                signal = self._strategy.evaluate_signal(m15_df, h4_df)
             signal_type = getattr(signal, "signal_type", None)
             signal_value = getattr(signal_type, "value", signal_type)
             if signal_value == "NO_SIGNAL":
@@ -407,6 +412,9 @@ def _build_loops_and_tracker(
     replay_gate: asyncio.Event | None = None,
     regime_memo: _DeterministicH4RegimeMemo | None = None,
     intraday_flat_schedule: IntradayFlatSchedule | None = None,
+    primary_timeframe: Literal["M15", "H1"] = "M15",
+    bar_lookback_h1: int = 100,
+    dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
@@ -436,6 +444,9 @@ def _build_loops_and_tracker(
         replay_engine=replay_engine,
         replay_gate=replay_gate,
         intraday_flat_schedule=intraday_flat_schedule,
+        primary_timeframe=primary_timeframe,
+        bar_lookback_h1=bar_lookback_h1,
+        dedup_timeframe=dedup_timeframe,
     )
     loop_b.last_closed_bar_ts_provider = lambda: loop_a.last_closed_bar_ts
     tracker = VirtualSignalTracker(
@@ -478,6 +489,9 @@ def build_runtime_bundle(
     premium_publisher: PremiumCopyTradePublisher | None = None,
     ledger_provider: Callable[[], Any] | None = None,
     cost_config_path: str | Path | None = None,
+    primary_timeframe: Literal["M15", "H1"] = "M15",
+    bar_lookback_h1: int = 100,
+    dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
@@ -572,6 +586,9 @@ def build_runtime_bundle(
         replay_gate=replay_gate,
         regime_memo=regime_memo,
         intraday_flat_schedule=resolved_intraday_flat,
+        primary_timeframe=primary_timeframe,
+        bar_lookback_h1=bar_lookback_h1,
+        dedup_timeframe=dedup_timeframe,
     )
 
     dashboard = SignalOnlyDashboard(

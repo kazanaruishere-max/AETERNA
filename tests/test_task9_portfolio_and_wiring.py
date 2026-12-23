@@ -82,7 +82,8 @@ def test_registry_and_probability_scaled_lot_sizing(tmp_path: Path) -> None:
     assert resolve_instrument_binding("XAUUSD").runtime_ready is True
     assert resolve_instrument_binding("NAS100").runtime_ready is True
     assert resolve_instrument_binding("EURUSD").runtime_ready is False
-    assert resolve_instrument_binding("BTCUSD").runtime_ready is False
+    assert resolve_instrument_binding("BTCUSD").runtime_ready is True
+    assert resolve_instrument_binding("USDJPY").runtime_ready is True
 
     with pytest.raises(ValueError, match="NO_ENTRY"):
         load_calibrated_runtime_risk_profile("EURUSD")
@@ -146,5 +147,6 @@ def test_registry_and_probability_scaled_lot_sizing(tmp_path: Path) -> None:
         lots.append(out.lot_size)
 
     # Higher probability strictly produces larger systematic lot (> 0.01 static)
+    # SSOT adjusted_012_cons: XAUUSD risk = 0.18% of $50k = $90 -> $90 / $1500 = 0.06 lot
     assert lots[0] < lots[1] < lots[2]
-    assert lots[2] >= 0.08
+    assert lots[2] == pytest.approx(0.06)

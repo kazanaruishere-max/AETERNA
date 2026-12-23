@@ -149,6 +149,8 @@ class RuntimeService:
         premium_publisher: PremiumCopyTradePublisher | None = None,
         ledger_provider: Callable[[], Any] | None = None,
         cost_config_path: Path | None = None,
+        spread_provider: Callable[[], float | None] | None = None,
+        confidence_provider: Callable[[str], float | None] | None = None,
     ) -> None:
         if instrument is not None:
             resolved_symbol = instrument.venue_symbol
@@ -171,6 +173,8 @@ class RuntimeService:
         self.premium_publisher = premium_publisher
         self.ledger_provider = ledger_provider
         self.cost_config_path = cost_config_path
+        self.spread_provider = spread_provider
+        self.confidence_provider = confidence_provider
         self._published_signal_ids: set[str] = set()
         logger.info(
             "POSITION_MANAGER_WIRING=%s",
@@ -533,6 +537,22 @@ class RuntimeService:
                 )
                 else "PAUSED"
             )
+            spread_live = self._resolve_live_spread()
+            if spread_live is None:
+                logger.warning(
+                    "ENTRY_BLOCKED_SPREAD_UNAVAILABLE signal_id=%s symbol=%s",
+                    record.signal_id,
+                    record.symbol,
+                )
+                return
+            confidence_live = self._resolve_live_confidence(record.signal_id, record)
+            if confidence_live is None:
+                logger.warning(
+                    "ENTRY_BLOCKED_CONFIDENCE_UNAVAILABLE signal_id=%s symbol=%s",
+                    record.signal_id,
+                    record.symbol,
+                )
+                return
             cand = ExecutionCandidate(
                 signal_id=record.signal_id,
                 symbol=record.symbol,
@@ -542,9 +562,9 @@ class RuntimeService:
                 tp_price=float(record.tp_px),
                 strategy_id=record.strategy_id,
                 regime_detected=card.regime_bias,
-                confidence_score=0.70,
+                confidence_score=confidence_live,
                 hypothesis=f"{record.strategy_id} ({card.regime_bias})",
-                spread_at_entry=0.0,
+                spread_at_entry=spread_live,
                 state_machine_state=sm_state,
             )
             self.execution_pipeline.execute_candidate(
@@ -554,6 +574,76 @@ class RuntimeService:
                 spread_state=spread_state,
                 current_utc=now_utc,
             )
+
+    def _resolve_live_spread(self) -> float | None:
+        """Resolve live bid-ask spread in price units; None when quote is unavailable/invalid."""
+        if self.spread_provider is not None:
+            raw = self.spread_provider()
+            if (
+                isinstance(raw, (int, float))
+                and not isinstance(raw, bool)
+                and math.isfinite(float(raw))
+                and float(raw) >= 0.0
+            ):
+                return float(raw)
+            return None
+
+        bridge = getattr(self.position_manager, "bridge", None)
+        client = getattr(bridge, "client", None)
+        if client is None:
+            client = getattr(self.loop_a, "exness_client", None)
+        mt5 = getattr(client, "mt5", None) if client is not None else None
+        if mt5 is None or not hasattr(mt5, "symbol_info_tick"):
+            return None
+        lock = getattr(client, "lock", None)
+        if lock is not None:
+            with lock:
+                tick = mt5.symbol_info_tick(self.symbol)
+        else:
+            tick = mt5.symbol_info_tick(self.symbol)
+        if tick is None:
+            return None
+        bid = getattr(tick, "bid", None)
+        ask = getattr(tick, "ask", None)
+        if (
+            not isinstance(bid, (int, float))
+            or not isinstance(ask, (int, float))
+            or isinstance(bid, bool)
+            or isinstance(ask, bool)
+        ):
+            return None
+        bid_f, ask_f = float(bid), float(ask)
+        if (
+            not (math.isfinite(bid_f) and math.isfinite(ask_f))
+            or bid_f <= 0.0
+            or ask_f <= 0.0
+        ):
+            return None
+        if ask_f < bid_f:
+            return None
+        return ask_f - bid_f
+
+    def _resolve_live_confidence(
+        self, signal_id: str, record: SignalObservationRecord
+    ) -> float | None:
+        """Resolve live strategy confidence_score in [0, 1]; None when unavailable/invalid."""
+        raw: Any = None
+        if self.confidence_provider is not None:
+            raw = self.confidence_provider(signal_id)
+        else:
+            getter = getattr(self.loop_b, "get_signal_confidence", None)
+            if callable(getter):
+                raw = getter(signal_id)
+            if raw is None:
+                raw = getattr(record, "confidence_score", None)
+        if (
+            isinstance(raw, (int, float))
+            and not isinstance(raw, bool)
+            and math.isfinite(float(raw))
+            and 0.0 <= float(raw) <= 1.0
+        ):
+            return float(raw)
+        return None
 
     def _resolve_live_gate_states(self) -> tuple[str, str]:
         """Resolve live (news_state, spread_state) fail-closed from state machine."""

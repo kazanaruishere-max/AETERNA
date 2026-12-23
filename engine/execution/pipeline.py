@@ -259,13 +259,17 @@ def build_calibrated_execution_pipeline(
         resolve_instrument_binding,
     )
 
-    binding = resolve_instrument_binding(instrument_id)
+    binding = resolve_instrument_binding(
+        instrument_id, cost_config_path=cost_config_path
+    )
     if not binding.runtime_ready:
         raise ValueError(
             f"Instrument {instrument_id!r} is fail-closed (runtime_ready=False)"
         )
     ctx = binding.context
-    profile = load_calibrated_runtime_risk_profile(instrument_id)
+    profile = load_calibrated_runtime_risk_profile(
+        instrument_id, cost_config_path=cost_config_path
+    )
 
     effective_cost_path = resolve_cost_config_path(cost_config_path)
     cost_model = load_cost_model(ctx.instrument_id, config_path=effective_cost_path)

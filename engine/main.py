@@ -19,24 +19,39 @@ import logging
 import os
 import signal
 import sys
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.emergency_handler import EmergencyHandler
-from engine.ingestion.python.exness_client import ExnessClient
+from engine.execution.pipeline import build_calibrated_execution_pipeline
+from engine.execution.position_manager import PositionManager
+from engine.ingestion.python.exness_client import (
+    TIMEFRAME_MAP,
+    ExnessClient,
+    ExnessIngestionError,
+)
+from engine.models import CandleRecord
 from engine.monitoring.reporter import DailyMetricsReporter
 from engine.risk_gate.universal_sizer import LedgerSnapshot
-from engine.runtime.bootstrap import build_runtime_bundle
+from engine.runtime.bootstrap import RuntimeBundle, build_runtime_bundle
 from engine.runtime.dashboard import PremiumCopyTradePublisher
-from engine.runtime.instrument_registry import resolve_instrument_binding
+from engine.runtime.instrument_registry import (
+    INSTRUMENT_ENV_VAR,
+    InstrumentRuntimeBinding,
+    resolve_instrument_binding,
+    resolve_instrument_id,
+)
 from engine.security.acl import lock_application_storage
 from engine.security.dpapi import (
     DEFAULT_SECRETS_PATH,
     load_trading_secrets_with_source,
 )
 from engine.security.log_sanitizer import LogSanitizer
+from engine.shared.cost_model import load_cost_model, resolve_cost_config_path
 from engine.shared.db.database import DatabaseManager
 from engine.telegram_bot.auth import (
     InMemoryEphemeralStore,
@@ -68,6 +83,232 @@ def setup_runtime_logging() -> None:
 
 
 DEFAULT_CALENDAR_SNAPSHOT_PATH = "data/calendar_snapshot.json"
+DEFAULT_FOUR_SLEEVE_IDS: tuple[str, ...] = ("XAUUSD", "NAS100", "BTCUSD", "USDJPY")
+INSTRUMENTS_ENV_VAR = "AETERNA_INSTRUMENT_IDS"
+
+
+def resolve_instrument_ids(
+    env_vars: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Resolve one or more instrument IDs from env (supports ALL / 4SLEEVE / CSV)."""
+    raw_multi = (
+        env_vars.get(INSTRUMENTS_ENV_VAR)
+        if env_vars is not None
+        else os.getenv(INSTRUMENTS_ENV_VAR)
+    )
+    if raw_multi is not None and raw_multi.strip():
+        token = raw_multi.strip()
+        if token.upper() in ("ALL", "4SLEEVE", "FOUR_SLEEVE"):
+            return DEFAULT_FOUR_SLEEVE_IDS
+        parts = [p.strip() for p in token.split(",")]
+        cleaned = tuple(dict.fromkeys(p for p in parts if p))
+        if not cleaned:
+            raise ValueError(f"{INSTRUMENTS_ENV_VAR} must contain valid instrument IDs")
+        return cleaned
+    raw_single = (
+        env_vars.get(INSTRUMENT_ENV_VAR)
+        if env_vars is not None
+        else os.getenv(INSTRUMENT_ENV_VAR)
+    )
+    if raw_single is not None and raw_single.strip():
+        return (raw_single.strip(),)
+    return (resolve_instrument_id(env_vars=env_vars),)
+
+
+def _resolve_price_digits_from_tick(tick_size: float) -> int:
+    """Derive decimal price precision from instrument tick_size."""
+    exp = Decimal(str(tick_size)).normalize().as_tuple().exponent
+    return -exp if isinstance(exp, int) and exp < 0 else 0
+
+
+class _InstrumentClientView:
+    """Per-symbol view sharing one connected MT5 terminal session and RLock."""
+
+    def __init__(self, base_client: ExnessClient, symbol: str) -> None:
+        self._base = base_client
+        self.symbol = symbol
+
+    @property
+    def lock(self) -> Any:
+        return self._base.lock
+
+    @property
+    def mt5(self) -> Any:
+        return getattr(self._base, "mt5", None)
+
+    @property
+    def connected(self) -> bool:
+        return bool(self._base.connected)
+
+    def connect(self) -> bool:
+        return bool(self._base.connect())
+
+    def disconnect(self) -> None:
+        return None
+
+    def fetch_recent_candles(self, timeframe: str, count: int) -> list[CandleRecord]:
+        """Fetch recent OHLCV bars for this sleeve's exact venue symbol."""
+        mt5 = self.mt5
+        with self.lock:
+            if not self.connected or mt5 is None:
+                raise ExnessIngestionError("MT5 terminal is not connected.")
+            tf_attr = TIMEFRAME_MAP.get(timeframe)  # type: ignore[arg-type]
+            if tf_attr is None:
+                raise ValueError(f"Unsupported timeframe: {timeframe!r}")
+            tf_val = getattr(mt5, tf_attr, None)
+            if tf_val is None:
+                raise ExnessIngestionError(f"MT5 missing attribute {tf_attr}")
+            rates = mt5.copy_rates_from_pos(self.symbol, tf_val, 0, count)
+            if rates is None:
+                raise ExnessIngestionError(
+                    f"copy_rates_from_pos returned None for {self.symbol} {timeframe}"
+                )
+        out: list[CandleRecord] = []
+        for bar in rates:
+            ts_str = datetime.fromtimestamp(int(bar["time"]), tz=UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            out.append(
+                CandleRecord(
+                    pair=self.symbol,
+                    timeframe=timeframe,  # type: ignore[arg-type]
+                    timestamp_utc=ts_str,
+                    source="exness_mt5",
+                    open=float(bar["open"]),
+                    high=float(bar["high"]),
+                    low=float(bar["low"]),
+                    close=float(bar["close"]),
+                    tick_volume=int(bar["tick_volume"]),
+                )
+            )
+        return out
+
+    def get_current_spread_pips(self, pip_size: float = 0.1) -> float:
+        """Fetch live bid/ask spread in pips for this sleeve's exact venue symbol."""
+        if pip_size <= 0.0:
+            raise ValueError(f"pip_size must be positive, got {pip_size}")
+        mt5 = self.mt5
+        with self.lock:
+            if not self.connected or mt5 is None:
+                raise ExnessIngestionError("MT5 terminal is not connected.")
+            tick = mt5.symbol_info_tick(self.symbol)
+            if tick is None:
+                raise ExnessIngestionError(f"Failed to fetch tick for {self.symbol}")
+            return round(float(tick.ask - tick.bid) / pip_size, 2)
+
+
+def _build_position_manager_and_pipeline(
+    *,
+    binding: InstrumentRuntimeBinding,
+    sleeve_client: Any,
+    db_manager: DatabaseManager,
+    execution_enabled: bool,
+    cost_config_path: Path,
+) -> tuple[PositionManager, Any]:
+    """Construct isolated PositionManager + calibrated ExecutionPipeline for one sleeve."""
+    ctx = binding.context
+    cost_model = load_cost_model(ctx.instrument_id, config_path=cost_config_path)
+    exit_mode, trail_atr_mult, max_hold_m15 = (
+        PositionManager.resolve_exit_profile_from_config(
+            cost_model.symbol, config_path=cost_config_path
+        )
+    )
+    flat_sched = cost_model.execution_profile.intraday_flat
+    bridge = ExnessBrokerBridge(client=sleeve_client)
+    pm = PositionManager(
+        bridge=bridge,
+        price_digits=_resolve_price_digits_from_tick(cost_model.tick_size),
+        min_lot=ctx.min_lot,
+        lot_step=ctx.lot_step,
+        pip_size=ctx.pip_size,
+        time_invalidation_bars=max_hold_m15,
+        exit_mode=exit_mode,
+        trail_atr_mult=trail_atr_mult,
+        intraday_flat_schedule=flat_sched,
+    )
+    pipeline = build_calibrated_execution_pipeline(
+        ctx.instrument_id,
+        bridge=bridge,
+        position_manager=pm,
+        db_manager=db_manager,
+        execution_enabled=execution_enabled,
+        cost_config_path=cost_config_path,
+        intraday_flat_schedule=flat_sched,
+        use_live_symbol_info=True,
+    )
+    return pm, pipeline
+
+
+def build_multi_instrument_bundles(
+    *,
+    instrument_ids: tuple[str, ...],
+    base_exness_client: ExnessClient,
+    control_bot: TelegramControlBot,
+    admin_chat_id: int,
+    db_manager: DatabaseManager,
+    calendar_snapshot_path: str | None,
+    execution_enabled: bool = False,
+    premium_publisher: PremiumCopyTradePublisher | None = None,
+    cost_config_path: Path | str | None = None,
+    db_path: str = "data/trading.db",
+) -> list[RuntimeBundle]:
+    """Build isolated RuntimeBundles with active ExecutionPipeline for every sleeve."""
+    effective_cost_path = resolve_cost_config_path(cost_config_path)
+    ledger_provider = make_ledger_provider(base_exness_client, db_manager)
+    bundles: list[RuntimeBundle] = []
+
+    for inst_id in instrument_ids:
+        binding = resolve_instrument_binding(
+            inst_id, cost_config_path=effective_cost_path
+        )
+        if not binding.runtime_ready:
+            raise ValueError(
+                f"Instrument {inst_id!r} is fail-closed (runtime_ready=False)"
+            )
+        venue_sym = binding.context.venue_symbol
+        mt5 = getattr(base_exness_client, "mt5", None)
+        if mt5 is not None and hasattr(mt5, "symbol_select"):
+            lock = getattr(base_exness_client, "lock", None)
+            if lock is not None:
+                with lock:
+                    selected = mt5.symbol_select(venue_sym, True)
+            else:
+                selected = mt5.symbol_select(venue_sym, True)
+            if selected is False:
+                raise ValueError(
+                    f"MT5 symbol_select failed for {venue_sym!r} ({inst_id}) — fail-closed"
+                )
+        sleeve_client: Any = (
+            base_exness_client
+            if len(instrument_ids) == 1
+            else _InstrumentClientView(base_exness_client, venue_sym)
+        )
+        pm, pipeline = _build_position_manager_and_pipeline(
+            binding=binding,
+            sleeve_client=sleeve_client,
+            db_manager=db_manager,
+            execution_enabled=execution_enabled,
+            cost_config_path=effective_cost_path,
+        )
+        bundle = build_runtime_bundle(
+            exness_client=sleeve_client,
+            control_bot=control_bot,
+            admin_chat_id=admin_chat_id,
+            db_path=db_path,
+            calendar_snapshot_path=calendar_snapshot_path,
+            strategy_evaluator=binding.evaluator_factory(),
+            instrument=binding.context,
+            position_manager=pm,
+            execution_enabled=execution_enabled,
+            execution_pipeline=pipeline,
+            premium_publisher=premium_publisher,
+            ledger_provider=ledger_provider,
+            cost_config_path=effective_cost_path,
+            primary_timeframe=binding.primary_timeframe,
+            dedup_timeframe=binding.dedup_timeframe,
+        )
+        bundles.append(bundle)
+    return bundles
 
 
 def resolve_calendar_snapshot_path(
@@ -88,6 +329,7 @@ def resolve_calendar_snapshot_path(
     if raw is not None and raw.strip():
         return raw.strip()
     return DEFAULT_CALENDAR_SNAPSHOT_PATH
+
 
 def build_ledger_snapshot(
     account_info: Any,
@@ -117,9 +359,7 @@ def build_ledger_snapshot(
         return LedgerSnapshot(equity_usd=None, day_open_equity_usd=None)
     daily_pnl = Decimal(str(getattr(account_info, "profit", 0.0) or 0.0))
     day_open = (
-        day_open_equity_usd
-        if day_open_equity_usd is not None
-        else equity - daily_pnl
+        day_open_equity_usd if day_open_equity_usd is not None else equity - daily_pnl
     )
     drawdown_pct = (
         max(Decimal(0), (day_open - equity) / day_open)
@@ -136,6 +376,7 @@ def build_ledger_snapshot(
         drawdown_pct=drawdown_pct,
     )
 
+
 def make_ledger_provider(
     exness: ExnessClient,
     db_manager: DatabaseManager,
@@ -144,14 +385,20 @@ def make_ledger_provider(
 
     def _provider() -> LedgerSnapshot:
         mt5 = getattr(exness, "mt5", None)
-        account_info = mt5.account_info() if mt5 is not None and hasattr(mt5, "account_info") else None
+        account_info = (
+            mt5.account_info()
+            if mt5 is not None and hasattr(mt5, "account_info")
+            else None
+        )
         positions = (
             list(mt5.positions_get() or [])
             if mt5 is not None and hasattr(mt5, "positions_get")
             else []
         )
         state = db_manager.get_system_state()
-        daily_pnl = Decimal(str(state.daily_pnl_usd)) if state is not None else Decimal(0)
+        daily_pnl = (
+            Decimal(str(state.daily_pnl_usd)) if state is not None else Decimal(0)
+        )
         return build_ledger_snapshot(
             account_info,
             positions,
@@ -217,21 +464,30 @@ async def main_async() -> int:
         logger.error("Failed to load credentials: %s", exc)
         return 1
 
-    # 2. Resolve instrument binding from config/env, then initialize MT5 Client
+    # 2. Resolve instrument bindings from config/env, then initialize MT5 Client
+    effective_cost_path = resolve_cost_config_path()
     try:
-        instrument_binding = resolve_instrument_binding()
+        instrument_ids = resolve_instrument_ids()
+        instrument_bindings = [
+            resolve_instrument_binding(inst_id, cost_config_path=effective_cost_path)
+            for inst_id in instrument_ids
+        ]
     except ValueError as exc:
         logger.error("Instrument resolution failed (NO_ENTRY): %s", exc)
         return 1
 
-    instrument_context = instrument_binding.context
-    logger.info(
-        "INSTRUMENT_BINDING instrument_id=%s venue_symbol=%s strategy_id=%s runtime_ready=%s",
-        instrument_context.instrument_id,
-        instrument_context.venue_symbol,
-        instrument_context.strategy_id,
-        instrument_binding.runtime_ready,
-    )
+    primary_binding = instrument_bindings[0]
+    instrument_context = primary_binding.context
+    for binding in instrument_bindings:
+        ctx = binding.context
+        logger.info(
+            "INSTRUMENT_BINDING instrument_id=%s venue_symbol=%s strategy_id=%s primary_tf=%s runtime_ready=%s",
+            ctx.instrument_id,
+            ctx.venue_symbol,
+            ctx.strategy_id,
+            binding.primary_timeframe,
+            binding.runtime_ready,
+        )
     mt5_login = int(secrets.get("mt5_login") or 0)
     mt5_pass = secrets.get("mt5_password")
     mt5_server = str(secrets.get("mt5_server") or "")
@@ -309,7 +565,9 @@ async def main_async() -> int:
                     "Verify the bot token and that this Telegram account has started the bot."
                 )
         else:
-            logger.info("Telegram polling disabled for secondary worker (AETERNA_TELEGRAM_POLLING=false)")
+            logger.info(
+                "Telegram polling disabled for secondary worker (AETERNA_TELEGRAM_POLLING=false)"
+            )
     else:
         logger.warning(
             "Telegram credentials missing or invalid; Control Panel disabled. "
@@ -344,12 +602,14 @@ async def main_async() -> int:
     premium_chat_id = int(os.getenv("AETERNA_PREMIUM_CHAT_ID", "0") or 0)
     if execution_enabled:
         logger.info("MODE=DEMO_EXECUTION LIVE_ORDER=OPT_IN")
+        logger.info("EXECUTION_PIPELINE_MODE=LIVE_OPT_IN")
     else:
         logger.info("MODE=SIGNAL_ONLY LIVE_ORDER=DISABLED")
+        logger.info("EXECUTION_PIPELINE_MODE=CANARY_DRY_RUN")
 
-    # 6. Build RuntimeBundle — only if MT5 is connected
+    # 6. Build isolated RuntimeBundle(s) with ExecutionPipeline wired — only if MT5 is connected
     calendar_snapshot_path = resolve_calendar_snapshot_path()
-    runtime_bundle = None
+    runtime_bundles: list[RuntimeBundle] = []
     if control_bot is not None and tg_admin_id:
         if exness.connected:
             premium_pub = (
@@ -361,20 +621,48 @@ async def main_async() -> int:
                 if copytrade_enabled and premium_chat_id > 0
                 else None
             )
-            runtime_bundle = build_runtime_bundle(
-                exness_client=exness,
-                control_bot=control_bot,
-                admin_chat_id=tg_admin_id,
-                calendar_snapshot_path=calendar_snapshot_path,
-                strategy_evaluator=instrument_binding.evaluator_factory(),
-                instrument=instrument_context,
-                execution_enabled=execution_enabled,
-                premium_publisher=premium_pub,
-                ledger_provider=make_ledger_provider(exness, db_manager),
-            )
+            if len(instrument_bindings) == 1:
+                pm, pipeline = _build_position_manager_and_pipeline(
+                    binding=primary_binding,
+                    sleeve_client=exness,
+                    db_manager=db_manager,
+                    execution_enabled=execution_enabled,
+                    cost_config_path=effective_cost_path,
+                )
+                runtime_bundles.append(
+                    build_runtime_bundle(
+                        exness_client=exness,
+                        control_bot=control_bot,
+                        admin_chat_id=tg_admin_id,
+                        calendar_snapshot_path=calendar_snapshot_path,
+                        strategy_evaluator=primary_binding.evaluator_factory(),
+                        instrument=instrument_context,
+                        position_manager=pm,
+                        execution_enabled=execution_enabled,
+                        execution_pipeline=pipeline,
+                        premium_publisher=premium_pub,
+                        ledger_provider=make_ledger_provider(exness, db_manager),
+                        cost_config_path=effective_cost_path,
+                        primary_timeframe=primary_binding.primary_timeframe,
+                        dedup_timeframe=primary_binding.dedup_timeframe,
+                    )
+                )
+            else:
+                runtime_bundles = build_multi_instrument_bundles(
+                    instrument_ids=instrument_ids,
+                    base_exness_client=exness,
+                    control_bot=control_bot,
+                    admin_chat_id=tg_admin_id,
+                    db_manager=db_manager,
+                    calendar_snapshot_path=calendar_snapshot_path,
+                    execution_enabled=execution_enabled,
+                    premium_publisher=premium_pub,
+                    cost_config_path=effective_cost_path,
+                )
             logger.info(
-                "RuntimeBundle built for symbol=%s",
-                instrument_context.venue_symbol,
+                "RuntimeBundles built count=%d symbols=%s",
+                len(runtime_bundles),
+                ",".join(b.context.venue_symbol for b in instrument_bindings),
             )
         else:
             logger.warning(
@@ -383,13 +671,20 @@ async def main_async() -> int:
             )
 
     try:
-        if runtime_bundle is not None:
-            # 7. Run RuntimeService (+ Telegram polling on primary worker) concurrently
+        if runtime_bundles:
+            # 7. Run all isolated sleeve RuntimeServices (+ Telegram polling on primary worker)
             async with asyncio.TaskGroup() as tg:
-                tg.create_task(
-                    runtime_bundle.runtime.run_forever(stop_event),
-                    name="runtime-service",
-                )
+                for bundle in runtime_bundles:
+                    sym_label = getattr(bundle, "instrument", None)
+                    task_name = (
+                        f"runtime-service-{sym_label.venue_symbol}"
+                        if sym_label is not None
+                        else "runtime-service"
+                    )
+                    tg.create_task(
+                        bundle.runtime.run_forever(stop_event),
+                        name=task_name,
+                    )
                 if telegram_polling_enabled:
                     tg.create_task(
                         run_trading_loop(exness, control_bot, stop_event, store=store),

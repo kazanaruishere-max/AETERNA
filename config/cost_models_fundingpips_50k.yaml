@@ -56,7 +56,7 @@ instruments:
       time_invalidation_bars: 192
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
-      risk_per_trade_pct: 0.0025
+      risk_per_trade_pct: 0.0018
 
   NAS100:
     instrument_id: NAS100
@@ -83,7 +83,7 @@ instruments:
       time_invalidation_bars: 144
       atr_trailing_timeframe: TIMEFRAME_H1
       max_positions_per_instrument: 1
-      risk_per_trade_pct: 0.0015
+      risk_per_trade_pct: 0.0012
       intraday_flat:
         timezone: "America/New_York"
         weekday_cutoff_edt_utc: "20:45"
@@ -136,11 +136,19 @@ instruments:
     swap_triple_day: 3
     swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=161.681, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)
     execution_profile:
-      exit_policy: FIXED
-      trail_atr_mult: 0.0
-      min_rr: 1.5
-      max_hold_bars: 42
-      time_invalidation_bars: 168
+      exit_policy: BE_TRAIL_1_5
+      trail_atr_mult: 1.5
+      min_rr: 2.0
+      max_hold_bars: 48
+      time_invalidation_bars: 192
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
+
+portfolio_allocations:
+  active_profile: adjusted_012_cons
+  adjusted_012_cons:
+    XAUUSD: 0.0018
+    NAS100: 0.0012
+    BTCUSD: 0.0015
+    USDJPY: 0.0015

@@ -11,6 +11,7 @@ Fail-fast: raises ``ConfigurationError`` when any required field is missing or i
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -269,7 +270,10 @@ def resolve_cost_config_path(
     )
     if env_val is not None and env_val.strip():
         return Path(env_val.strip())
-    return DEFAULT_COST_CONFIG
+    if DEFAULT_COST_CONFIG.is_file():
+        return DEFAULT_COST_CONFIG
+    repo_default = Path(__file__).resolve().parents[2] / DEFAULT_COST_CONFIG
+    return repo_default if repo_default.is_file() else DEFAULT_COST_CONFIG
 
 
 def _resolve_instrument_entry(
@@ -396,6 +400,53 @@ def load_cost_model(
             prof_dict, f"{ctx}.execution_profile"
         ),
     )
+
+
+def load_portfolio_risk_allocations(
+    profile_name: str | None = None,
+    *,
+    config_path: Path | str | None = None,
+) -> dict[str, float]:
+    """Load per-instrument portfolio risk weights (fractions in (0, 0.005]) from SSOT YAML."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    allocs_raw: Any = doc.get("portfolio_allocations")
+    if not isinstance(allocs_raw, dict):
+        raise ConfigurationError(f"Missing 'portfolio_allocations' mapping in {path}")
+    allocs = cast(dict[str, Any], allocs_raw)
+    selected = (
+        profile_name.strip()
+        if profile_name is not None and profile_name.strip()
+        else str(allocs.get("active_profile") or "").strip()
+    )
+    if not selected or selected not in allocs:
+        raise ConfigurationError(
+            f"Portfolio allocation profile '{selected}' missing from {path}"
+        )
+    weights_raw: Any = allocs[selected]
+    if not isinstance(weights_raw, dict):
+        raise ConfigurationError(
+            f"Portfolio allocation '{selected}' must be a mapping in {path}"
+        )
+    weights = cast(dict[str, Any], weights_raw)
+    out: dict[str, float] = {}
+    for inst_id, raw_val in weights.items():
+        if isinstance(raw_val, bool):
+            raise ConfigurationError(
+                f"Invalid risk weight for '{inst_id}' in {path}#{selected}"
+            )
+        try:
+            val = float(raw_val)
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(
+                f"Non-numeric risk weight for '{inst_id}' in {path}#{selected}"
+            ) from exc
+        if not math.isfinite(val) or val <= 0.0 or val > 0.005:
+            raise ConfigurationError(
+                f"risk_per_trade_pct {val} for '{inst_id}' violates global ceiling (0, 0.005] in {path}#{selected}"
+            )
+        out[str(inst_id).strip()] = val
+    return out
 
 
 def load_validation_gate(
