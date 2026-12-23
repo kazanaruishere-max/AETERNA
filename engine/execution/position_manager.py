@@ -29,6 +29,7 @@ from engine.shared.cost_model import (
     IntradayFlatSchedule,
     is_at_or_after_intraday_flat_open,
 )
+from engine.shared.db.database import format_trade_id
 
 logger = logging.getLogger("aeterna.execution.position_manager")
 
@@ -56,6 +57,8 @@ class PositionState:
     partial_closed: bool = False  # Layer 3 take-profit flag
     last_modify_time_mono: float = 0.0  # Monotonic timestamp of last modification
     elapsed_bars_m15: int = 0  # Number of closed M15 bars elapsed since entry
+    account_login: int | None = None  # Broker account login for scoped trade_id
+    broker_server: str | None = None  # Broker server name for scoped trade_id
 
     def with_break_even_sl(self, new_sl: float, timestamp_mono: float) -> PositionState:
         """Return new state after successful SL break-even or trailing modification."""
@@ -75,6 +78,8 @@ class PositionState:
             partial_closed=self.partial_closed,
             last_modify_time_mono=timestamp_mono,
             elapsed_bars_m15=self.elapsed_bars_m15,
+            account_login=self.account_login,
+            broker_server=self.broker_server,
         )
 
     def with_partial_close(
@@ -97,6 +102,8 @@ class PositionState:
             partial_closed=True,
             last_modify_time_mono=self.last_modify_time_mono,
             elapsed_bars_m15=self.elapsed_bars_m15,
+            account_login=self.account_login,
+            broker_server=self.broker_server,
         )
 
     def with_elapsed_bar(self, count: int = 1) -> PositionState:
@@ -117,6 +124,8 @@ class PositionState:
             partial_closed=self.partial_closed,
             last_modify_time_mono=self.last_modify_time_mono,
             elapsed_bars_m15=self.elapsed_bars_m15 + count,
+            account_login=self.account_login,
+            broker_server=self.broker_server,
         )
 
 
@@ -145,6 +154,8 @@ class PositionManager:
         intraday_flat_schedule: IntradayFlatSchedule | None = None,
         magic_number: int = DEFAULT_AETERNA_MAGIC_NUMBER,
         db_manager: Any | None = None,
+        broker_server: str | None = None,
+        account_login: int | None = None,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -165,6 +176,8 @@ class PositionManager:
         self.intraday_flat_schedule = intraday_flat_schedule
         self.magic_number = int(magic_number)
         self.db_manager = db_manager
+        self.broker_server = broker_server
+        self.account_login = account_login
         self.active_position = active_position
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
@@ -266,15 +279,54 @@ class PositionManager:
         return []
 
     @staticmethod
+    def _candidate_trade_ids(
+        ticket: int,
+        position_identifier: int,
+        *,
+        broker_server: str | None = None,
+        account_login: int | None = None,
+    ) -> tuple[list[str], list[str]]:
+        """Return ``(scoped_ids, legacy_ids)`` with broker/account isolation.
+
+        Legacy ``MT5-<id>`` rows are only matched when ``broker_server IS NULL`` and
+        ``account_login IS NULL`` so two brokers/accounts sharing a ticket never collide.
+        """
+        raw_nums: list[int] = [int(position_identifier)]
+        if int(ticket) != int(position_identifier):
+            raw_nums.append(int(ticket))
+
+        scoped: list[str] = []
+        if broker_server and broker_server.strip() and account_login is not None:
+            for num in raw_nums:
+                tid = format_trade_id(
+                    num,
+                    broker_server=broker_server,
+                    account_login=account_login,
+                )
+                # Guard against punctuation-only broker_server collapsing to legacy MT5-<id>
+                if tid != f"MT5-{num}" and tid not in scoped:
+                    scoped.append(tid)
+        legacy = [f"MT5-{num}" for num in raw_nums]
+        return scoped, legacy
+
+    @staticmethod
     def _lookup_open_trade_metadata(
         db_manager: Any | None,
         ticket: int,
         position_identifier: int,
+        *,
+        broker_server: str | None = None,
+        account_login: int | None = None,
     ) -> tuple[float | None, float | None, bool]:
-        """Fetch (initial_sl, spread_at_entry, partial_closed) from SQLite `trades` if recorded."""
+        """Fetch (initial_sl, spread_at_entry, partial_closed) from SQLite `trades` (broker-scoped)."""
         if db_manager is None or not hasattr(db_manager, "get_connection"):
             return None, None, False
-        candidate_ids = (f"MT5-{position_identifier}", f"MT5-{ticket}")
+        scoped_ids, legacy_ids = PositionManager._candidate_trade_ids(
+            ticket,
+            position_identifier,
+            broker_server=broker_server,
+            account_login=account_login,
+        )
         with db_manager.get_connection() as conn:
             cols = {
                 row["name"]
@@ -286,16 +338,30 @@ class PositionManager:
             partial_expr = (
                 "partial_closed" if "partial_closed" in cols else "0 AS partial_closed"
             )
-            row = conn.execute(
-                f"""
-                SELECT {init_sl_expr}, sl, spread_at_entry, {partial_expr}
-                FROM trades
-                WHERE trade_id IN (?, ?)
-                ORDER BY CASE WHEN trade_id = ? THEN 0 ELSE 1 END
-                LIMIT 1
-                """,
-                (candidate_ids[0], candidate_ids[1], candidate_ids[0]),
-            ).fetchone()
+            row = None
+            has_scope_cols = "broker_server" in cols and "account_login" in cols
+            for tid in scoped_ids:
+                row = conn.execute(
+                    f"SELECT {init_sl_expr}, sl, spread_at_entry, {partial_expr} "
+                    "FROM trades WHERE trade_id = ? LIMIT 1",
+                    (tid,),
+                ).fetchone()
+                if row is not None:
+                    break
+            if row is None:
+                null_scope_guard = (
+                    " AND broker_server IS NULL AND account_login IS NULL"
+                    if has_scope_cols
+                    else ""
+                )
+                for tid in legacy_ids:
+                    row = conn.execute(
+                        f"SELECT {init_sl_expr}, sl, spread_at_entry, {partial_expr} "
+                        f"FROM trades WHERE trade_id = ?{null_scope_guard} LIMIT 1",
+                        (tid,),
+                    ).fetchone()
+                    if row is not None:
+                        break
         if row is None:
             return None, None, False
         raw_initial_sl = (
@@ -311,22 +377,54 @@ class PositionManager:
         return sl_val, spread_val, partial_val
 
     def _persist_partial_closed(self, pos: PositionState) -> None:
-        """Persist partial_closed=1 to SQLite trades ledger if db_manager is configured."""
+        """Persist partial_closed=1 to SQLite trades ledger using broker-scoped trade_id."""
         db_mgr = self.db_manager
         if db_mgr is None:
             return
-        candidate_ids = (f"MT5-{pos.position_identifier}", f"MT5-{pos.ticket}")
-        if hasattr(db_mgr, "update_trade_partial_closed"):
-            for tid in candidate_ids:
-                if db_mgr.update_trade_partial_closed(tid, True):
-                    return
-            return
+        if pos.broker_server is not None or pos.account_login is not None:
+            eff_server = pos.broker_server
+            eff_login = pos.account_login
+        else:
+            eff_server = self.broker_server
+            eff_login = self.account_login
+        scoped_ids, legacy_ids = self._candidate_trade_ids(
+            pos.ticket,
+            pos.position_identifier,
+            broker_server=eff_server,
+            account_login=eff_login,
+        )
+        # Prefer broker-scoped IDs first; only fall back to legacy MT5-<id> rows that
+        # have NULL broker_server/account_login so we never mutate another account's ticket.
         if hasattr(db_mgr, "get_connection"):
             with db_mgr.get_connection() as conn:
-                conn.execute(
-                    "UPDATE trades SET partial_closed = 1 WHERE trade_id IN (?, ?)",
-                    candidate_ids,
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(trades);").fetchall()
+                }
+                for tid in scoped_ids:
+                    cur = conn.execute(
+                        "UPDATE trades SET partial_closed = 1 WHERE trade_id = ?",
+                        (tid,),
+                    )
+                    if cur.rowcount > 0:
+                        return
+                null_scope_guard = (
+                    " AND broker_server IS NULL AND account_login IS NULL"
+                    if ("broker_server" in cols and "account_login" in cols)
+                    else ""
                 )
+                for tid in legacy_ids:
+                    cur = conn.execute(
+                        f"UPDATE trades SET partial_closed = 1 WHERE trade_id = ?{null_scope_guard}",
+                        (tid,),
+                    )
+                    if cur.rowcount > 0:
+                        return
+            return
+        if hasattr(db_mgr, "update_trade_partial_closed"):
+            for tid in (*scoped_ids, *legacy_ids):
+                if db_mgr.update_trade_partial_closed(tid, True):
+                    return
 
     def sync_open_positions(
         self,
@@ -335,6 +433,8 @@ class PositionManager:
         db_manager: Any | None = None,
         now_utc_ts: float | None = None,
         magic_number: int | None = None,
+        broker_server: str | None = None,
+        account_login: int | None = None,
     ) -> tuple[int, int]:
         """Rehydrate missing open MT5 positions matching magic_number and untrack closed ones."""
         if mt5_positions is None:
@@ -342,6 +442,8 @@ class PositionManager:
 
         eff_db = db_manager if db_manager is not None else self.db_manager
         target_magic = self.magic_number if magic_number is None else int(magic_number)
+        eff_server = broker_server if broker_server is not None else self.broker_server
+        eff_login = account_login if account_login is not None else self.account_login
 
         live_list: list[Any] = []
         ignored_magic = 0
@@ -396,7 +498,11 @@ class PositionManager:
             tp_px = float(getattr(mpos, "tp", 0.0) or 0.0)
 
             db_sl, db_spread, db_partial_closed = self._lookup_open_trade_metadata(
-                eff_db, ticket, pos_id
+                eff_db,
+                ticket,
+                pos_id,
+                broker_server=eff_server,
+                account_login=eff_login,
             )
             if db_sl is not None and db_sl > 0.0:
                 initial_sl = db_sl
@@ -443,6 +549,8 @@ class PositionManager:
                     be_sl_modified=be_active,
                     partial_closed=db_partial_closed,
                     elapsed_bars_m15=elapsed_m15,
+                    account_login=eff_login,
+                    broker_server=eff_server,
                 )
             )
             rehydrated_count += 1

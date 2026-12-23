@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import urllib.error
 import urllib.request
@@ -40,6 +41,7 @@ from engine.risk_gate.adapter_contract import (
     AdapterContract,
     AdapterContractError,
     build_adapter_contract_from_mt5_symbol_info,
+    estimate_loss_per_lot_mt5,
 )
 from engine.risk_gate.universal_sizer import (
     LedgerSnapshot,
@@ -338,6 +340,12 @@ class ExecutionPipeline:
         intraday_flat_schedule: IntradayFlatSchedule | None = None,
         use_live_symbol_info: bool = False,
         symbol_info_provider: Callable[[str], Any] | None = None,
+        verify_order_calc_profit: bool | None = None,
+        order_calc_profit_provider: Callable[
+            [str, str, Decimal, Decimal, Decimal], Decimal | AdapterContractError
+        ]
+        | None = None,
+        order_calc_profit_max_dev_pct: float = 1.0,
     ) -> None:
         self.adapter = adapter
         self.bridge = bridge
@@ -351,6 +359,105 @@ class ExecutionPipeline:
         self.intraday_flat_schedule = intraday_flat_schedule
         self.use_live_symbol_info = bool(use_live_symbol_info)
         self.symbol_info_provider = symbol_info_provider
+        self.order_calc_profit_provider = order_calc_profit_provider
+        if (
+            not math.isfinite(order_calc_profit_max_dev_pct)
+            or order_calc_profit_max_dev_pct < 0.0
+        ):
+            raise ValueError("order_calc_profit_max_dev_pct must be finite and >= 0.0")
+        self.order_calc_profit_max_dev_pct = float(order_calc_profit_max_dev_pct)
+        # Fail-closed default: ALWAYS verify via order_calc_profit() on live MT5 connections
+        # (use_live_symbol_info=True without a mock symbol_info_provider) or whenever an
+        # explicit order_calc_profit_provider is supplied.
+        if verify_order_calc_profit is None:
+            self.verify_order_calc_profit = bool(
+                (self.use_live_symbol_info and self.symbol_info_provider is None)
+                or self.order_calc_profit_provider is not None
+            )
+        else:
+            self.verify_order_calc_profit = bool(verify_order_calc_profit)
+
+    def _preflight_order_calc_profit(
+        self,
+        *,
+        candidate: ExecutionCandidate,
+        adapter: AdapterContract,
+    ) -> str | None:
+        """Verify 1.0-lot SL loss via MT5 ``order_calc_profit`` vs tick_value formula (fail-closed).
+
+        Returns a rejection reason string on failure or ``> max_dev_pct`` deviation
+        (e.g. FundingPips-Trial ``XAUUSD`` where ``trade_tick_value=0.01`` yields -99.0%
+        error / 100x oversizing risk), or ``None`` when parity passes.
+        """
+        if not self.verify_order_calc_profit:
+            return None
+        if adapter.tick_size is None or adapter.tick_value is None:
+            return "adapter_rejected:adapter_contract_invalid"
+        if adapter.tick_size <= Decimal(0) or adapter.tick_value <= Decimal(0):
+            return "adapter_rejected:adapter_contract_invalid"
+
+        entry_d = Decimal(str(candidate.entry_price))
+        sl_d = Decimal(str(candidate.sl_price))
+        if not entry_d.is_finite() or not sl_d.is_finite() or entry_d == sl_d:
+            return "order_calc_profit_rejected:invalid_risk_geometry"
+
+        if self.order_calc_profit_provider is not None:
+            mt5_res = self.order_calc_profit_provider(
+                candidate.symbol,
+                candidate.direction,
+                entry_d,
+                sl_d,
+                Decimal("1.0"),
+            )
+        else:
+            client = getattr(self.bridge, "client", None)
+            if client is None or getattr(client, "connected", False) is not True:
+                return "order_calc_profit_rejected:mt5_not_connected"
+            mt5 = getattr(client, "mt5", None)
+            if mt5 is None or not hasattr(mt5, "order_calc_profit"):
+                return "order_calc_profit_rejected:mt5_order_calc_profit_unavailable"
+            lock = getattr(client, "lock", None)
+            if lock is not None:
+                with lock:
+                    mt5_res = estimate_loss_per_lot_mt5(
+                        mt5,
+                        venue_symbol=candidate.symbol,
+                        direction=candidate.direction,
+                        entry_price=entry_d,
+                        sl_price=sl_d,
+                        lot=Decimal("1.0"),
+                    )
+            else:
+                mt5_res = estimate_loss_per_lot_mt5(
+                    mt5,
+                    venue_symbol=candidate.symbol,
+                    direction=candidate.direction,
+                    entry_price=entry_d,
+                    sl_price=sl_d,
+                    lot=Decimal("1.0"),
+                )
+
+        if isinstance(mt5_res, AdapterContractError):
+            return f"order_calc_profit_rejected:{mt5_res}"
+        if not mt5_res.is_finite() or mt5_res <= 0:
+            return "order_calc_profit_rejected:mt5_order_calc_profit_non_positive"
+
+        formula_loss = (abs(entry_d - sl_d) / adapter.tick_size) * adapter.tick_value
+        dev_pct = (abs(formula_loss - mt5_res) / mt5_res) * Decimal(100)
+        max_dev = Decimal(str(self.order_calc_profit_max_dev_pct))
+        if dev_pct > max_dev:
+            logger.critical(
+                "ORDER_CALC_PROFIT_DEVIATION symbol=%s direction=%s formula_1lot=%s "
+                "mt5_1lot=%s dev_pct=%.4f%% max_allowed=%.2f%% — blocking order fail-closed",
+                candidate.symbol,
+                candidate.direction,
+                formula_loss,
+                mt5_res,
+                float(dev_pct),
+                self.order_calc_profit_max_dev_pct,
+            )
+            return f"order_calc_profit_deviation:{float(dev_pct):.4f}pct"
+        return None
 
     def _resolve_active_adapter(
         self, symbol: str
@@ -427,6 +534,12 @@ class ExecutionPipeline:
                 executed=False, reason=f"adapter_rejected:{eff_adapter_res}"
             )
         eff_adapter = eff_adapter_res
+
+        preflight_err = self._preflight_order_calc_profit(
+            candidate=candidate, adapter=eff_adapter
+        )
+        if preflight_err is not None:
+            return PipelineOutcome(executed=False, reason=preflight_err)
 
         eff_mult = multiplier
         if self.use_probability_scaling:
@@ -538,6 +651,8 @@ class ExecutionPipeline:
             tp=float(candidate.tp_price),
             initial_r_pts=abs(exec_px - float(candidate.sl_price)),
             spread_at_entry_usd=float(candidate.spread_at_entry),
+            account_login=candidate.account_login,
+            broker_server=candidate.broker_server,
         )
         self.position_manager.track_position(pos_state)
         trade_rec = self.recorder.record_open(
