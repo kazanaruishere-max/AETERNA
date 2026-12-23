@@ -15,6 +15,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from engine.analysis_engine.python.types import CandleDict
@@ -26,6 +27,10 @@ from engine.runtime.dashboard import (
     ObservationCard,
     PremiumCopyTradePublisher,
     SignalOnlyDashboard,
+)
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_at_or_after_intraday_flat_open,
 )
 
 logger = logging.getLogger("aeterna.runtime.runtime_service")
@@ -143,6 +148,7 @@ class RuntimeService:
         execution_pipeline: Any | None = None,
         premium_publisher: PremiumCopyTradePublisher | None = None,
         ledger_provider: Callable[[], Any] | None = None,
+        cost_config_path: Path | None = None,
     ) -> None:
         if instrument is not None:
             resolved_symbol = instrument.venue_symbol
@@ -164,6 +170,7 @@ class RuntimeService:
         self.execution_pipeline = execution_pipeline
         self.premium_publisher = premium_publisher
         self.ledger_provider = ledger_provider
+        self.cost_config_path = cost_config_path
         self._published_signal_ids: set[str] = set()
         logger.info(
             "POSITION_MANAGER_WIRING=%s",
@@ -226,6 +233,11 @@ class RuntimeService:
             try:
                 await asyncio.wait_for(m15_event.wait(), timeout=1.0)
             except TimeoutError:
+                if not stop_event.is_set():
+                    try:
+                        await self.evaluate_intraday_flat_once()
+                    except Exception:
+                        logger.exception("Error evaluating intraday-flat force-close")
                 continue
             m15_event.clear()
             if stop_event.is_set():
@@ -245,7 +257,9 @@ class RuntimeService:
             return None
         from engine.runtime.instrument_registry import resolve_atr_trailing_timeframe
 
-        tf_attr = resolve_atr_trailing_timeframe(self.symbol)
+        tf_attr = resolve_atr_trailing_timeframe(
+            self.symbol, config_path=self.cost_config_path
+        )
         tf = getattr(mt5, tf_attr, None)
         if not isinstance(tf, int):
             return None
@@ -271,7 +285,51 @@ class RuntimeService:
             return None
         return sum(trs[-14:]) / 14.0
 
-    async def evaluate_positions_once(self, bar_closed: bool = True) -> list[Any]:
+    async def evaluate_intraday_flat_once(
+        self, current_utc: datetime | None = None
+    ) -> list[Any]:
+        """Run immediate IntradayFlatSchedule force-close without waiting for M15 close."""
+        if not self.execution_enabled or self.position_manager is None:
+            return []
+        due_fn = getattr(self.position_manager, "is_intraday_flat_due", None)
+        if not callable(due_fn) or not due_fn(current_utc=current_utc):
+            return []
+
+        bridge = getattr(self.position_manager, "bridge", None)
+        client = getattr(bridge, "client", None)
+        if client is None:
+            client = getattr(self.loop_a, "exness_client", None)
+        if client is not None and getattr(client, "mt5", None) is not None:
+            mt5 = client.mt5
+            lock = getattr(client, "lock", None)
+            try:
+                if hasattr(mt5, "positions_get"):
+                    if lock is not None:
+                        with lock:
+                            raw_pos = mt5.positions_get(symbol=self.symbol)
+                    else:
+                        raw_pos = mt5.positions_get(symbol=self.symbol)
+                    if isinstance(raw_pos, (list, tuple)) and hasattr(
+                        self.position_manager, "sync_open_positions"
+                    ):
+                        self.position_manager.sync_open_positions(
+                            list(cast(list[Any] | tuple[Any, ...], raw_pos)),
+                            db_manager=self.db_manager,
+                        )
+            except Exception:
+                logger.exception(
+                    "Failed to sync MT5 positions before intraday-flat force-close"
+                )
+
+        flat_fn = getattr(self.position_manager, "evaluate_intraday_flat_only", None)
+        if callable(flat_fn):
+            res: Any = flat_fn(current_utc=current_utc)
+            return list(cast(list[Any], res)) if isinstance(res, list) else []
+        return []
+
+    async def evaluate_positions_once(
+        self, bar_closed: bool = True, current_utc: datetime | None = None
+    ) -> list[Any]:
         """Evaluate active positions via PositionManager if execution is enabled."""
         if not self.execution_enabled or self.position_manager is None:
             return []
@@ -343,9 +401,12 @@ class RuntimeService:
                     current_tick=tick,
                     symbol_info=symbol_info,
                     current_atr=current_atr,
+                    current_utc=current_utc,
                 )
             return self.position_manager.evaluate_bar_closed(
-                current_tick=tick, symbol_info=symbol_info
+                current_tick=tick,
+                symbol_info=symbol_info,
+                current_utc=current_utc,
             )
 
         results: list[Any] = []
@@ -363,7 +424,11 @@ class RuntimeService:
         for p in pos_list:
             if hasattr(self.position_manager, "evaluate_trailing_and_scaleout"):
                 res = self.position_manager.evaluate_trailing_and_scaleout(
-                    p, tick, symbol_info, bar_closed=bar_closed
+                    p,
+                    tick,
+                    symbol_info,
+                    bar_closed=bar_closed,
+                    current_utc=current_utc,
                 )
                 results.append(res)
         return results
@@ -407,7 +472,11 @@ class RuntimeService:
     ) -> None:
         """Dispatch optional Premium Copy-Trade and fail-closed ExecutionPipeline."""
         risk = abs(float(record.entry_px) - float(record.sl_px))
-        rr = abs(float(record.tp_px) - float(record.entry_px)) / risk if risk > 0.0 else 0.0
+        rr = (
+            abs(float(record.tp_px) - float(record.entry_px)) / risk
+            if risk > 0.0
+            else 0.0
+        )
         direction: Literal["BUY", "SELL"] = (
             "BUY" if str(record.order_type).upper() == "BUY" else "SELL"
         )
@@ -430,13 +499,40 @@ class RuntimeService:
             and self.execution_enabled
             and self.ledger_provider is not None
         ):
+            now_utc = datetime.now(UTC)
+            pm_sched = getattr(self.position_manager, "intraday_flat_schedule", None)
+            pipe_sched = getattr(
+                self.execution_pipeline, "intraday_flat_schedule", None
+            )
+            flat_sched = (
+                pm_sched
+                if isinstance(pm_sched, IntradayFlatSchedule)
+                else (
+                    pipe_sched if isinstance(pipe_sched, IntradayFlatSchedule) else None
+                )
+            )
+            if flat_sched is not None and is_at_or_after_intraday_flat_open(
+                int(now_utc.timestamp()), flat_sched
+            ):
+                logger.info(
+                    "ENTRY_BLOCKED_INTRADAY_FLAT signal_id=%s symbol=%s utc=%s",
+                    record.signal_id,
+                    record.symbol,
+                    now_utc.isoformat(),
+                )
+                return
             news_state, spread_state = self._resolve_live_gate_states()
-            sm_state: Any = news_state if news_state in (
-                "NORMAL",
-                "PRE_NEWS_WATCH",
-                "PAUSED",
-                "RECOVERY_CHECK",
-            ) else "PAUSED"
+            sm_state: Any = (
+                news_state
+                if news_state
+                in (
+                    "NORMAL",
+                    "PRE_NEWS_WATCH",
+                    "PAUSED",
+                    "RECOVERY_CHECK",
+                )
+                else "PAUSED"
+            )
             cand = ExecutionCandidate(
                 signal_id=record.signal_id,
                 symbol=record.symbol,
@@ -456,6 +552,7 @@ class RuntimeService:
                 self.ledger_provider(),
                 news_state=news_state,
                 spread_state=spread_state,
+                current_utc=now_utc,
             )
 
     def _resolve_live_gate_states(self) -> tuple[str, str]:

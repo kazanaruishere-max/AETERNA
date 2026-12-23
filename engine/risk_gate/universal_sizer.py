@@ -168,9 +168,18 @@ def _validate_ledger(
     return None, equity, remaining
 
 
-def _floor_to_step(raw: Decimal, step: Decimal) -> Decimal:
+def _floor_to_step(
+    raw: Decimal, step: Decimal, anchor: Decimal = Decimal(0)
+) -> Decimal:
     if step <= 0:
         return Decimal(0)
+    if anchor > Decimal(0) and (anchor % step) != Decimal(0):
+        if raw < anchor:
+            return Decimal(0)
+        return (
+            anchor
+            + ((raw - anchor) / step).to_integral_value(rounding=ROUND_FLOOR) * step
+        )
     return (raw / step).to_integral_value(rounding=ROUND_FLOOR) * step
 
 
@@ -221,7 +230,7 @@ def calculate_lot(req: SizingRequest) -> SizingDecision:
     daily_capped = remaining_daily / loss_per_lot
     scaled = min(scaled, daily_capped)
     budget = min(equity * a.risk_cap_pct * mult * liq, remaining_daily)
-    floored = _floor_to_step(scaled, a.lot_step)
+    floored = _floor_to_step(scaled, a.lot_step, anchor=a.min_lot)
     floored = min(floored, a.max_lot)
     if floored < a.min_lot:
         return SizingDecision(

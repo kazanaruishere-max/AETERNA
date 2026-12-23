@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 
 from engine.execution.broker_bridge import (
@@ -35,11 +36,21 @@ from engine.models import (
     TradeRecord,
 )
 from engine.monitoring.decay_monitor import LiveDecayMonitor, RegimePermissionMatrix
-from engine.risk_gate.adapter_contract import AdapterContract
+from engine.risk_gate.adapter_contract import (
+    AdapterContract,
+    AdapterContractError,
+    build_adapter_contract_from_mt5_symbol_info,
+)
 from engine.risk_gate.universal_sizer import (
     LedgerSnapshot,
     SizingRequest,
     calculate_lot,
+)
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_at_or_after_intraday_flat_open,
+    load_cost_model,
+    resolve_cost_config_path,
 )
 from engine.shared.db.database import DatabaseManager, format_trade_id
 
@@ -141,8 +152,12 @@ class TradeReconciliationRecorder:
         trade_mode: int | None = None,
     ) -> TradeRecord:
         """Persist opened deal into SQLite `trades` once per broker-scoped ticket."""
-        eff_login = account_login if account_login is not None else candidate.account_login
-        eff_server = broker_server if broker_server is not None else candidate.broker_server
+        eff_login = (
+            account_login if account_login is not None else candidate.account_login
+        )
+        eff_server = (
+            broker_server if broker_server is not None else candidate.broker_server
+        )
         eff_mode = trade_mode if trade_mode is not None else candidate.trade_mode
         trade_id = format_trade_id(
             ticket, broker_server=eff_server, account_login=eff_login
@@ -186,7 +201,9 @@ class TradeReconciliationRecorder:
         timestamp_exit_utc: str | None = None,
     ) -> bool:
         """Reconcile closed MT5 deal into SQLite `trades` idempotently."""
-        exit_ts = timestamp_exit_utc or datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        exit_ts = timestamp_exit_utc or datetime.now(tz=UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
         with self.db_manager.get_connection() as conn:
             cur = conn.execute(
                 """
@@ -231,8 +248,12 @@ def build_calibrated_execution_pipeline(
     db_manager: DatabaseManager,
     execution_enabled: bool = False,
     watchdog_validator: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    cost_config_path: Path | str | None = None,
+    intraday_flat_schedule: IntradayFlatSchedule | None = None,
+    use_live_symbol_info: bool = True,
+    symbol_info_provider: Callable[[str], Any] | None = None,
 ) -> ExecutionPipeline:
-    """Construct an ExecutionPipeline pre-wired with calibrated risk, decay, & regime gates."""
+    """Construct an ExecutionPipeline pre-wired with calibrated risk, decay, venue & regime gates."""
     from engine.runtime.instrument_registry import (
         load_calibrated_runtime_risk_profile,
         resolve_instrument_binding,
@@ -240,19 +261,40 @@ def build_calibrated_execution_pipeline(
 
     binding = resolve_instrument_binding(instrument_id)
     if not binding.runtime_ready:
-        raise ValueError(f"Instrument {instrument_id!r} is fail-closed (runtime_ready=False)")
+        raise ValueError(
+            f"Instrument {instrument_id!r} is fail-closed (runtime_ready=False)"
+        )
     ctx = binding.context
     profile = load_calibrated_runtime_risk_profile(instrument_id)
+
+    effective_cost_path = resolve_cost_config_path(cost_config_path)
+    cost_model = load_cost_model(ctx.instrument_id, config_path=effective_cost_path)
+    venue_symbol = cost_model.symbol
+    eff_flat_sched = (
+        intraday_flat_schedule
+        if intraday_flat_schedule is not None
+        else cost_model.execution_profile.intraday_flat
+    )
+    if not use_live_symbol_info and (
+        Decimal(str(cost_model.contract_size)) != Decimal(str(ctx.contract_size))
+        or Decimal(str(cost_model.tick_size)) != Decimal(str(ctx.tick_size))
+    ):
+        raise ValueError(
+            f"Mixed-venue contract mismatch for {instrument_id!r} ({venue_symbol}): "
+            f"cost_model=({cost_model.contract_size}, {cost_model.tick_size}) vs "
+            f"registry=({ctx.contract_size}, {ctx.tick_size}); use_live_symbol_info=True is required."
+        )
     adapter = AdapterContract(
         instrument_id=ctx.instrument_id,
-        venue_symbol=ctx.venue_symbol,
-        contract_size=Decimal(str(ctx.contract_size)),
-        tick_size=Decimal(str(ctx.tick_size)),
+        venue_symbol=venue_symbol,
+        contract_size=Decimal(str(cost_model.contract_size)),
+        tick_size=Decimal(str(cost_model.tick_size)),
         tick_value=Decimal(str(ctx.tick_value)),
         min_lot=Decimal(str(ctx.min_lot)),
         lot_step=Decimal(str(ctx.lot_step)),
         max_lot=Decimal(100),
         risk_cap_pct=profile.risk_cap_pct,
+        min_rr=Decimal(str(cost_model.execution_profile.min_rr)),
         session_verified=True,
         cost_model_complete=True,
     )
@@ -266,6 +308,9 @@ def build_calibrated_execution_pipeline(
         decay_monitor=LiveDecayMonitor(baseline=profile.decay_baseline),
         regime_matrix=profile.regime_matrix,
         use_probability_scaling=True,
+        intraday_flat_schedule=eff_flat_sched,
+        use_live_symbol_info=use_live_symbol_info,
+        symbol_info_provider=symbol_info_provider,
     )
 
 
@@ -284,6 +329,9 @@ class ExecutionPipeline:
         decay_monitor: LiveDecayMonitor | None = None,
         regime_matrix: RegimePermissionMatrix | None = None,
         use_probability_scaling: bool = False,
+        intraday_flat_schedule: IntradayFlatSchedule | None = None,
+        use_live_symbol_info: bool = False,
+        symbol_info_provider: Callable[[str], Any] | None = None,
     ) -> None:
         self.adapter = adapter
         self.bridge = bridge
@@ -294,6 +342,45 @@ class ExecutionPipeline:
         self.decay_monitor = decay_monitor
         self.regime_matrix = regime_matrix
         self.use_probability_scaling = bool(use_probability_scaling)
+        self.intraday_flat_schedule = intraday_flat_schedule
+        self.use_live_symbol_info = bool(use_live_symbol_info)
+        self.symbol_info_provider = symbol_info_provider
+
+    def _resolve_active_adapter(
+        self, symbol: str
+    ) -> AdapterContract | AdapterContractError:
+        """Return live MT5-derived AdapterContract when enabled (zero static fallback)."""
+        if not self.use_live_symbol_info and self.symbol_info_provider is None:
+            return self.adapter
+        symbol_info: Any = None
+        if self.symbol_info_provider is not None:
+            symbol_info = self.symbol_info_provider(symbol)
+        else:
+            client = getattr(self.bridge, "client", None)
+            if client is None or getattr(client, "connected", False) is not True:
+                return AdapterContractError("mt5_not_connected")
+            mt5 = getattr(client, "mt5", None)
+            if mt5 is None or not hasattr(mt5, "symbol_info"):
+                return AdapterContractError("mt5_symbol_info_unavailable")
+            lock = getattr(client, "lock", None)
+            if lock is not None:
+                with lock:
+                    symbol_info = mt5.symbol_info(symbol)
+            else:
+                symbol_info = mt5.symbol_info(symbol)
+        return build_adapter_contract_from_mt5_symbol_info(
+            symbol_info,
+            instrument_id=self.adapter.instrument_id,
+            venue_symbol=symbol,
+            risk_cap_pct=self.adapter.risk_cap_pct,
+            max_daily_loss_pct=self.adapter.max_daily_loss_pct,
+            max_drawdown_pct=self.adapter.max_drawdown_pct,
+            max_concurrent_positions=self.adapter.max_concurrent_positions,
+            max_trades_per_day=self.adapter.max_trades_per_day,
+            min_rr=self.adapter.min_rr,
+            session_verified=self.adapter.session_verified,
+            cost_model_complete=self.adapter.cost_model_complete,
+        )
 
     def execute_candidate(
         self,
@@ -305,21 +392,50 @@ class ExecutionPipeline:
         multiplier: Decimal = Decimal(1),
         vol_state: str = "HIGH_VOL",
         trend_state: str = "TRENDING",
+        current_utc: datetime | None = None,
     ) -> PipelineOutcome:
         """Size, validate via Watchdog, optionally execute on broker, and auto-record."""
         if not self.execution_enabled:
             return PipelineOutcome(executed=False, reason="signal_only_mode")
 
+        if self.intraday_flat_schedule is not None:
+            eval_utc = (
+                datetime.now(UTC)
+                if current_utc is None
+                else (
+                    current_utc.replace(tzinfo=UTC)
+                    if current_utc.tzinfo is None
+                    else current_utc.astimezone(UTC)
+                )
+            )
+            if is_at_or_after_intraday_flat_open(
+                int(eval_utc.timestamp()), self.intraday_flat_schedule
+            ):
+                return PipelineOutcome(
+                    executed=False, reason="intraday_flat_cutoff_active"
+                )
+
+        eff_adapter_res = self._resolve_active_adapter(candidate.symbol)
+        if isinstance(eff_adapter_res, AdapterContractError):
+            return PipelineOutcome(
+                executed=False, reason=f"adapter_rejected:{eff_adapter_res}"
+            )
+        eff_adapter = eff_adapter_res
+
         eff_mult = multiplier
         if self.use_probability_scaling:
             prob_mult = probability_to_multiplier(candidate.confidence_score)
             if prob_mult <= Decimal(0):
-                return PipelineOutcome(executed=False, reason="probability_below_threshold")
+                return PipelineOutcome(
+                    executed=False, reason="probability_below_threshold"
+                )
             eff_mult = min(eff_mult, prob_mult)
         if self.decay_monitor is not None:
             decay = self.decay_monitor.evaluate()
             if decay.multiplier <= 0.0:
-                return PipelineOutcome(executed=False, reason=f"decay_paused:{decay.reason}")
+                return PipelineOutcome(
+                    executed=False, reason=f"decay_paused:{decay.reason}"
+                )
             eff_mult = min(eff_mult, Decimal(str(decay.multiplier)))
 
         if self.regime_matrix is not None:
@@ -333,7 +449,7 @@ class ExecutionPipeline:
 
         sizing = calculate_lot(
             SizingRequest(
-                adapter=self.adapter,
+                adapter=eff_adapter,
                 ledger=ledger,
                 entry_price=Decimal(str(candidate.entry_price)),
                 sl_price=Decimal(str(candidate.sl_price)),
@@ -344,13 +460,20 @@ class ExecutionPipeline:
             )
         )
         if not sizing.allowed or sizing.lot_size <= Decimal(0):
-            return PipelineOutcome(executed=False, reason=f"sizer_rejected:{sizing.reason_code}")
+            return PipelineOutcome(
+                executed=False, reason=f"sizer_rejected:{sizing.reason_code}"
+            )
 
         lot_f = float(sizing.lot_size)
         eq_usd = ledger.equity_usd if ledger.equity_usd is not None else Decimal(0)
-        c_size = self.adapter.contract_size if self.adapter.contract_size is not None else Decimal(1)
-        t_size = self.adapter.tick_size if self.adapter.tick_size is not None else Decimal("0.01")
-        t_val = self.adapter.tick_value if self.adapter.tick_value is not None else Decimal(1)
+        if (
+            eff_adapter.contract_size is None
+            or eff_adapter.tick_size is None
+            or eff_adapter.tick_value is None
+        ):
+            return PipelineOutcome(
+                executed=False, reason="adapter_rejected:adapter_contract_invalid"
+            )
         wd_payload: dict[str, Any] = {
             "pair": candidate.symbol,
             "direction": candidate.direction,
@@ -358,9 +481,9 @@ class ExecutionPipeline:
             "entry_price": float(candidate.entry_price),
             "sl_price": float(candidate.sl_price),
             "account_equity": float(eq_usd),
-            "contract_size": float(c_size),
-            "tick_size": float(t_size),
-            "tick_value": float(t_val),
+            "contract_size": float(eff_adapter.contract_size),
+            "tick_size": float(eff_adapter.tick_size),
+            "tick_value": float(eff_adapter.tick_value),
         }
         wd_res = self.watchdog_validator(wd_payload)
         if not wd_res.get("allowed"):
@@ -378,6 +501,15 @@ class ExecutionPipeline:
             sl_price=float(candidate.sl_price),
             tp_price=float(candidate.tp_price),
             comment=f"AETERNA-{candidate.strategy_id[:16]}",
+            min_lot=float(eff_adapter.min_lot)
+            if eff_adapter.min_lot is not None
+            else None,
+            lot_step=float(eff_adapter.lot_step)
+            if eff_adapter.lot_step is not None
+            else None,
+            max_lot=float(eff_adapter.max_lot)
+            if eff_adapter.max_lot is not None
+            else None,
         )
         res = self.bridge.send_market_order(order_req)
         if not res.success or res.order_ticket is None:

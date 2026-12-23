@@ -200,3 +200,98 @@ def normalize_adapter_contract(
         return exc
     except (TypeError, ValueError, ArithmeticError):
         return AdapterContractError("adapter_contract_invalid")
+
+
+def _required_mt5_dec(symbol_info: Any, field_name: str) -> Decimal:
+    raw = getattr(symbol_info, field_name, None)
+    value = _dec(raw)
+    if value is None or value <= 0:
+        raise AdapterContractError(f"invalid_mt5_field:{field_name}")
+    return value
+
+
+def _required_mt5_digits(symbol_info: Any) -> int:
+    raw = getattr(symbol_info, "digits", None)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise AdapterContractError("invalid_mt5_field:digits")
+    return raw
+
+
+def build_adapter_contract_from_mt5_symbol_info(
+    symbol_info: Any,
+    *,
+    instrument_id: str,
+    venue_symbol: str,
+    risk_cap_pct: Decimal,
+    max_daily_loss_pct: Decimal = Decimal("0.02"),
+    max_drawdown_pct: Decimal = Decimal("0.10"),
+    max_concurrent_positions: int = 1,
+    max_trades_per_day: int = 5,
+    min_rr: Decimal = Decimal("2.0"),
+    session_verified: bool = True,
+    cost_model_complete: bool = True,
+) -> AdapterContractError | AdapterContract:
+    """Build AdapterContract strictly from live ``mt5.symbol_info`` (fail-closed).
+
+    Validates ``trade_contract_size``, ``trade_tick_size``, ``trade_tick_value``,
+    ``volume_min``, ``volume_step``, ``volume_max``, ``digits``, and ``point``.
+    Returns ``AdapterContractError`` if any critical field is ``None`` or ``<= 0``
+    with zero static literal fallbacks.
+    """
+    try:
+        if symbol_info is None:
+            raise AdapterContractError("mt5_symbol_info_missing")
+        inst_clean = instrument_id.strip()
+        sym_clean = venue_symbol.strip()
+        if not inst_clean or not sym_clean:
+            raise AdapterContractError("adapter_missing_or_symbol_mismatch")
+
+        if hasattr(symbol_info, "name"):
+            info_name = getattr(symbol_info, "name", None)
+            if not isinstance(info_name, str) or info_name.strip() != sym_clean:
+                raise AdapterContractError("mt5_symbol_mismatch")
+
+        contract_size = _required_mt5_dec(symbol_info, "trade_contract_size")
+        tick_size = _required_mt5_dec(symbol_info, "trade_tick_size")
+        tick_value = _required_mt5_dec(symbol_info, "trade_tick_value")
+        min_lot = _required_mt5_dec(symbol_info, "volume_min")
+        lot_step = _required_mt5_dec(symbol_info, "volume_step")
+        max_lot = _required_mt5_dec(symbol_info, "volume_max")
+        _required_mt5_dec(symbol_info, "point")
+        _required_mt5_digits(symbol_info)
+
+        if max_lot < min_lot or lot_step > max_lot:
+            raise AdapterContractError("invalid_mt5_volume_bounds")
+        if risk_cap_pct <= Decimal(0) or risk_cap_pct > Decimal("0.005"):
+            raise AdapterContractError("invalid_risk_field:risk_cap_pct")
+        if max_daily_loss_pct <= Decimal(0) or max_daily_loss_pct > Decimal("0.02"):
+            raise AdapterContractError("invalid_risk_field:max_daily_loss_pct")
+        if max_drawdown_pct <= Decimal(0) or max_drawdown_pct > Decimal("0.10"):
+            raise AdapterContractError("invalid_risk_field:max_drawdown_pct")
+        if max_concurrent_positions <= 0 or max_trades_per_day <= 0:
+            raise AdapterContractError("invalid_risk_field:position_limits")
+        if min_rr <= Decimal(0):
+            raise AdapterContractError("invalid_risk_field:min_rr")
+
+        return AdapterContract(
+            instrument_id=inst_clean,
+            venue_symbol=sym_clean,
+            contract_size=contract_size,
+            tick_size=tick_size,
+            tick_value=tick_value,
+            min_lot=min_lot,
+            lot_step=lot_step,
+            max_lot=max_lot,
+            risk_cap_pct=risk_cap_pct,
+            max_daily_loss_pct=max_daily_loss_pct,
+            max_drawdown_pct=max_drawdown_pct,
+            max_concurrent_positions=max_concurrent_positions,
+            max_trades_per_day=max_trades_per_day,
+            min_rr=min_rr,
+            session_verified=session_verified,
+            cost_model_complete=cost_model_complete,
+        )
+    except AdapterContractError as exc:
+        return exc
+    except (TypeError, ValueError, ArithmeticError):
+        return AdapterContractError("adapter_contract_invalid")

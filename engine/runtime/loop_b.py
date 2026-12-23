@@ -30,6 +30,10 @@ from engine.models import (
     SignalObservationRecord,
     TradeDirection,
 )
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_intraday_flat_bar_close,
+)
 from engine.shared.db.database import DatabaseManager
 from engine.state_machine.state_machine import NewsStateMachine
 
@@ -66,6 +70,7 @@ class AnalysisLoopB:
         virtual_lot: float = 0.01,
         instrument: InstrumentContext | None = None,
         last_closed_bar_ts_provider: Callable[[], int | None] | None = None,
+        intraday_flat_schedule: IntradayFlatSchedule | None = None,
     ) -> None:
         if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0:
             raise ValueError("bar lookbacks must be positive")
@@ -94,6 +99,7 @@ class AnalysisLoopB:
         self.virtual_lot = float(virtual_lot)
         self.strategy_id = type(strategy_evaluator).__name__
         self.last_closed_bar_ts_provider = last_closed_bar_ts_provider
+        self.intraday_flat_schedule = intraday_flat_schedule
 
     async def run_once(self, bar_ts: int) -> SignalObservationRecord | None:
         """Evaluate one closed M15 bar exactly once; None when gated or duplicate.
@@ -106,6 +112,19 @@ class AnalysisLoopB:
             logger.debug(
                 "bar skipped symbol=%s bar_ts=%d reason=cursor", self.symbol, bar_ts
             )
+            return None
+
+        if self.intraday_flat_schedule is not None and is_intraday_flat_bar_close(
+            bar_ts, M15_SECONDS, self.intraday_flat_schedule
+        ):
+            self._record_blocked(
+                bar_ts,
+                "low_liquidity_extreme",
+                "LONG",
+                0.0,
+                "intraday_flat_cutoff_active",
+            )
+            self._advance_cursor(bar_ts)
             return None
 
         context = await self._load_context(bar_ts)
@@ -346,7 +365,9 @@ class AnalysisLoopB:
     ) -> None:
         """Audit a suppressed bar reading per-instrument spread state (never stale singleton)."""
         spread_val = 0.0
-        if self.instrument is not None and hasattr(self.db_manager, "get_instrument_state"):
+        if self.instrument is not None and hasattr(
+            self.db_manager, "get_instrument_state"
+        ):
             inst_state = self.db_manager.get_instrument_state(
                 self.instrument.instrument_id, self.instrument.venue_id
             )
@@ -405,7 +426,9 @@ def _to_candle_dict(candle: CandleRecord) -> CandleDict:
 
 def _extract_order_type(raw_signal_type: Any) -> Literal["BUY", "SELL"] | None:
     """Normalize a string or enum-like signal_type to BUY/SELL; None otherwise."""
-    value = raw_signal_type.value if hasattr(raw_signal_type, "value") else raw_signal_type
+    value = (
+        raw_signal_type.value if hasattr(raw_signal_type, "value") else raw_signal_type
+    )
     if not isinstance(value, str):
         return None
     if value == "BUY":

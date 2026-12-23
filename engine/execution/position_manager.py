@@ -25,6 +25,10 @@ from engine.execution.broker_bridge import (
     OrderDirection,
     PartialCloseResult,
 )
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_at_or_after_intraday_flat_open,
+)
 
 logger = logging.getLogger("aeterna.execution.position_manager")
 
@@ -136,6 +140,7 @@ class PositionManager:
         trail_atr_mult: float = 1.5,
         news_filter: Any | None = None,
         news_exit_guard_minutes: int = 10,
+        intraday_flat_schedule: IntradayFlatSchedule | None = None,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -153,10 +158,28 @@ class PositionManager:
         self.trail_atr_mult = float(trail_atr_mult)
         self.news_filter = news_filter
         self.news_exit_guard_minutes = int(news_exit_guard_minutes)
+        self.intraday_flat_schedule = intraday_flat_schedule
         self.active_position = active_position
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
             self.active_positions[active_position.ticket] = active_position
+
+    @staticmethod
+    def _normalize_utc(current_utc: datetime | None) -> datetime:
+        if current_utc is None:
+            return datetime.now(UTC)
+        if current_utc.tzinfo is None:
+            return current_utc.replace(tzinfo=UTC)
+        return current_utc.astimezone(UTC)
+
+    def is_intraday_flat_due(self, current_utc: datetime | None = None) -> bool:
+        """Return True when current UTC is at or after the configured IntradayFlatSchedule cutoff."""
+        if self.intraday_flat_schedule is None:
+            return False
+        eval_utc = self._normalize_utc(current_utc)
+        return is_at_or_after_intraday_flat_open(
+            int(eval_utc.timestamp()), self.intraday_flat_schedule
+        )
 
     def is_in_news_exit_guard(self, current_utc: datetime | None = None) -> bool:
         """Return True when inside ±news_exit_guard_minutes of a high-impact news event.
@@ -164,20 +187,13 @@ class PositionManager:
         Conservatively defers ALL non-emergency client-side modifications (BE move,
         trailing stop, partial close, time-invalidation) — including positions opened
         >= 5h earlier — so client requests never collide with FundingPips' ±5m Master
-        news rule. Emergency FORCE_CLOSE_ALL bypasses PositionManager and is never
-        blocked. Residual risk: broker-side SL/TP remain active on the MT5 server.
+        news rule. Emergency FORCE_CLOSE_ALL and mandatory pre-rollover/weekend
+        IntradayFlatSchedule force-closes bypass this guard and are never blocked.
+        Residual risk: broker-side SL/TP remain active on the MT5 server.
         """
         if self.news_filter is None or self.news_exit_guard_minutes < 0:
             return False
-        eval_utc = (
-            datetime.now(UTC)
-            if current_utc is None
-            else (
-                current_utc.replace(tzinfo=UTC)
-                if current_utc.tzinfo is None
-                else current_utc.astimezone(UTC)
-            )
-        )
+        eval_utc = self._normalize_utc(current_utc)
         fn = getattr(self.news_filter, "is_in_exit_guard_window", None)
         if callable(fn):
             return bool(fn(eval_utc, guard_minutes=self.news_exit_guard_minutes))
@@ -210,6 +226,19 @@ class PositionManager:
 
         prof = load_cost_model(venue_symbol, config_path=config_path).execution_profile
         return (prof.exit_policy, prof.trail_atr_mult, prof.time_invalidation_bars)
+
+    @staticmethod
+    def resolve_intraday_flat_schedule_from_config(
+        venue_symbol: str,
+        *,
+        config_path: Any | None = None,
+    ) -> IntradayFlatSchedule | None:
+        """Resolve optional IntradayFlatSchedule from active venue SSOT YAML."""
+        from engine.shared.cost_model import load_cost_model
+
+        return load_cost_model(
+            venue_symbol, config_path=config_path
+        ).execution_profile.intraday_flat
 
     def track_position(self, pos: PositionState) -> None:
         """Register or update an active position in memory."""
@@ -437,15 +466,27 @@ class PositionManager:
         lot_step: float = 0.01,
     ) -> tuple[float, float]:
         """Calculate 50% partial close volume and remaining volume using instrument lot_step."""
+        from decimal import ROUND_FLOOR, Decimal
+
         if current_lot <= min_lot or lot_step <= 0.0:
-            return 0.0, round(current_lot, 2)
-        raw_close = current_lot * 0.5
-        steps = math.floor(round(raw_close / lot_step, 8))
-        close_lot = round(steps * lot_step, 2)
-        if close_lot < min_lot:
-            return 0.0, round(current_lot, 2)
-        remaining_lot = round(current_lot - close_lot, 2)
-        return close_lot, remaining_lot
+            step_dec_fb = Decimal(str(lot_step)) if lot_step > 0.0 else Decimal("0.01")
+            exp_fb = step_dec_fb.normalize().as_tuple().exponent
+            digits_fb = -exp_fb if isinstance(exp_fb, int) and exp_fb < 0 else 0
+            return 0.0, round(current_lot, digits_fb)
+
+        cur_dec = Decimal(f"{current_lot:.12g}")
+        min_dec = Decimal(f"{min_lot:.12g}")
+        step_dec = Decimal(f"{lot_step:.12g}")
+        exp = step_dec.normalize().as_tuple().exponent
+        digits = -exp if isinstance(exp, int) and exp < 0 else 0
+
+        raw_close = cur_dec * Decimal("0.5")
+        steps = (raw_close / step_dec).to_integral_value(rounding=ROUND_FLOOR)
+        close_dec = steps * step_dec
+        if close_dec < min_dec:
+            return 0.0, round(float(cur_dec), digits)
+        rem_dec = cur_dec - close_dec
+        return round(float(close_dec), digits), round(float(rem_dec), digits)
 
     def _execute_partial_close(
         self, pos: PositionState
@@ -632,6 +673,63 @@ class PositionManager:
             return pos, close_res
         return pos, None
 
+    def evaluate_intraday_flat_close(
+        self,
+        pos: PositionState,
+        current_utc: datetime | None = None,
+    ) -> tuple[PositionState, PartialCloseResult | None]:
+        """Force-close position when IntradayFlatSchedule cutoff is active.
+
+        NEVER deferred by ``is_in_news_exit_guard`` so intraday positions (e.g.
+        NDX100) cannot leak past daily rollover or Friday early-close into the weekend.
+        """
+        if pos.current_lot <= 0.0 or not self.is_intraday_flat_due(current_utc):
+            return pos, None
+        eval_utc = self._normalize_utc(current_utc)
+        news_guard_active = self.is_in_news_exit_guard(eval_utc)
+        logger.warning(
+            "INTRADAY_FLAT_FORCE_CLOSE ticket=%s symbol=%s lot=%s utc=%s news_guard_bypassed=%s",
+            pos.ticket,
+            pos.symbol,
+            pos.current_lot,
+            eval_utc.isoformat(),
+            news_guard_active,
+        )
+        close_res = self.bridge.close_partial_position(
+            ticket=pos.ticket,
+            position_identifier=pos.position_identifier,
+            symbol=pos.symbol,
+            direction=pos.direction,
+            close_lot=pos.current_lot,
+        )
+        if close_res.success:
+            pos = dataclasses.replace(pos, current_lot=0.0)
+        return pos, close_res
+
+    def evaluate_intraday_flat_only(
+        self,
+        current_utc: datetime | None = None,
+    ) -> list[tuple[PositionState, PartialCloseResult]]:
+        """Force-close all tracked positions if IntradayFlatSchedule cutoff is active.
+
+        Does NOT increment ``elapsed_bars_m15`` and does NOT wait for M15 bar close.
+        """
+        if not self.is_intraday_flat_due(current_utc):
+            return []
+        results: list[tuple[PositionState, PartialCloseResult]] = []
+        for pos in list(self.get_active_positions()):
+            res_pos, close_res = self.evaluate_intraday_flat_close(
+                pos, current_utc=current_utc
+            )
+            if close_res is None:
+                continue
+            if res_pos.current_lot <= 0.0:
+                self.untrack_position(pos.ticket)
+            else:
+                self.track_position(res_pos)
+            results.append((res_pos, close_res))
+        return results
+
     def evaluate_trailing_and_scaleout(
         self,
         pos: PositionState,
@@ -643,12 +741,17 @@ class PositionManager:
         current_atr: float | None = None,
         current_utc: datetime | None = None,
     ) -> tuple[PositionState, ModifyResult | None, PartialCloseResult | None]:
-        """Evaluate active position against +1.0R threshold, dynamic stop guard, and trailing logic.
+        """Evaluate active position against intraday-flat cutoff, +1.0R threshold, stop guard, and trailing.
 
-        All non-emergency client-side modifications (BE move, trailing stop, partial close,
-        time-invalidation) are deferred while inside ±news_exit_guard_minutes of a known
-        high-impact news event. Emergency FORCE_CLOSE_ALL is never blocked.
+        Mandatory pre-rollover/weekend IntradayFlatSchedule force-close runs FIRST and is
+        NEVER blocked by ``is_in_news_exit_guard``. Non-emergency client-side modifications
+        (BE move, trailing stop, partial close, time-invalidation) remain deferred inside
+        ±news_exit_guard_minutes of a known high-impact news event.
         """
+        pos, flat_res = self.evaluate_intraday_flat_close(pos, current_utc=current_utc)
+        if flat_res is not None:
+            return pos, None, flat_res
+
         pos, time_inv_res = self.evaluate_time_invalidation(
             pos,
             elapsed_bars_m15=elapsed_bars_m15,

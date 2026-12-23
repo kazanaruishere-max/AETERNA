@@ -11,6 +11,8 @@ Fail-fast: raises ``ConfigurationError`` when any required field is missing or i
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 DEFAULT_COST_CONFIG = Path("config/cost_models.yaml")
+COST_MODELS_ENV_VAR = "AETERNA_COST_MODELS_PATH"
 DEFAULT_GATES_CONFIG = Path("config/validation_gates.yaml")
 ALLOWED_EXIT_POLICIES: frozenset[str] = frozenset(
     {"BE_TRAIL_1_5", "BE_TRAIL_2_0", "FIXED", "INTRADAY_FLAT", "LEGACY_PARTIAL"}
@@ -248,21 +251,118 @@ def parse_execution_profile(raw: dict[str, Any], ctx: str) -> ExecutionProfile:
     )
 
 
-def load_cost_model(
-    symbol: str, *, config_path: Path | None = None
-) -> InstrumentCostModel:
-    """Load and validate an InstrumentCostModel by exact venue symbol (fail-fast)."""
-    path = config_path if config_path is not None else DEFAULT_COST_CONFIG
+def resolve_cost_config_path(
+    config_path: Path | str | None = None,
+    *,
+    env_vars: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve active venue cost_models YAML path from explicit arg, env var, or default."""
+    if config_path is not None:
+        raw_path = str(config_path).strip()
+        if not raw_path:
+            raise ConfigurationError("cost_config_path must not be empty")
+        return Path(raw_path)
+    env_val = (
+        env_vars.get(COST_MODELS_ENV_VAR)
+        if env_vars is not None
+        else os.getenv(COST_MODELS_ENV_VAR)
+    )
+    if env_val is not None and env_val.strip():
+        return Path(env_val.strip())
+    return DEFAULT_COST_CONFIG
+
+
+def _resolve_instrument_entry(
+    instruments: dict[str, Any], symbol: str, path: Path
+) -> tuple[str, dict[str, Any]]:
+    """Find an instrument block by YAML key, ``broker_symbol``, or ``instrument_id``."""
+    if symbol in instruments:
+        raw_obj: Any = instruments[symbol]
+        if not isinstance(raw_obj, dict):
+            raise ConfigurationError(
+                f"Invalid instrument block for '{symbol}' in {path}"
+            )
+        return symbol, cast(dict[str, Any], raw_obj)
+
+    for field in ("broker_symbol", "instrument_id"):
+        matches: list[tuple[str, dict[str, Any]]] = []
+        for key, raw_obj in instruments.items():
+            if not isinstance(raw_obj, dict):
+                continue
+            raw_dict = cast(dict[str, Any], raw_obj)
+            candidate = raw_dict.get(field)
+            if isinstance(candidate, str) and candidate.strip() == symbol:
+                matches.append((key, raw_dict))
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            keys = [k for k, _ in matches]
+            raise ConfigurationError(
+                f"Ambiguous {field} '{symbol}' matched {keys} in {path}"
+            )
+
+    raise ConfigurationError(f"Instrument '{symbol}' missing from {path}")
+
+
+def load_broker_symbol_map(
+    config_path: Path | str | None = None,
+) -> dict[str, str]:
+    """Load canonical ``instrument_id -> broker_symbol`` mapping from active venue YAML."""
+    path = resolve_cost_config_path(config_path)
     doc = _load_yaml(path)
     instruments_raw: Any = doc.get("instruments")
-    if not isinstance(instruments_raw, dict) or symbol not in instruments_raw:
+    if not isinstance(instruments_raw, dict):
+        raise ConfigurationError(f"Missing 'instruments' mapping in {path}")
+    instruments = cast(dict[str, Any], instruments_raw)
+    mapping: dict[str, str] = {}
+    for key, raw_obj in instruments.items():
+        if not isinstance(raw_obj, dict):
+            raise ConfigurationError(f"Invalid instrument block for '{key}' in {path}")
+        raw = cast(dict[str, Any], raw_obj)
+        ctx = f"{path}#instruments.{key}"
+        canonical_id = str(_require_key(raw, "instrument_id", ctx)).strip()
+        broker_sym_raw = raw.get("broker_symbol")
+        broker_sym = (
+            broker_sym_raw.strip()
+            if isinstance(broker_sym_raw, str) and broker_sym_raw.strip()
+            else str(key).strip()
+        )
+        if not canonical_id or not broker_sym:
+            raise ConfigurationError(f"Empty canonical/broker symbol in {ctx}")
+        if canonical_id in mapping:
+            raise ConfigurationError(
+                f"Duplicate instrument_id '{canonical_id}' in {path}"
+            )
+        mapping[canonical_id] = broker_sym
+    return mapping
+
+
+def resolve_broker_symbol(
+    canonical_id: str, *, config_path: Path | str | None = None
+) -> str:
+    """Resolve canonical instrument_id to exact broker symbol from active venue YAML."""
+    sym_map = load_broker_symbol_map(config_path)
+    key = canonical_id.strip()
+    if key not in sym_map:
+        path = resolve_cost_config_path(config_path)
+        raise ConfigurationError(
+            f"Canonical instrument '{key}' missing from venue config {path}"
+        )
+    return sym_map[key]
+
+
+def load_cost_model(
+    symbol: str, *, config_path: Path | str | None = None
+) -> InstrumentCostModel:
+    """Load and validate an InstrumentCostModel by YAML key or ``broker_symbol`` (fail-fast)."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    instruments_raw: Any = doc.get("instruments")
+    if not isinstance(instruments_raw, dict):
         raise ConfigurationError(f"Instrument '{symbol}' missing from {path}")
     instruments = cast(dict[str, Any], instruments_raw)
-    raw_obj: Any = instruments[symbol]
-    if not isinstance(raw_obj, dict):
-        raise ConfigurationError(f"Invalid instrument block for '{symbol}' in {path}")
-    raw = cast(dict[str, Any], raw_obj)
-    ctx = f"{path}#instruments.{symbol}"
+    entry_key, raw = _resolve_instrument_entry(instruments, symbol, path)
+    ctx = f"{path}#instruments.{entry_key}"
     prof_raw = _require_key(raw, "execution_profile", ctx)
     if not isinstance(prof_raw, dict):
         raise ConfigurationError(f"execution_profile must be a mapping in {ctx}")
@@ -270,8 +370,14 @@ def load_cost_model(
     triple_day = int(_require_key(raw, "swap_triple_day", ctx))
     if not (1 <= triple_day <= 7):
         raise ConfigurationError(f"swap_triple_day must be 1..7 in {ctx}")
+    broker_sym_raw = raw.get("broker_symbol")
+    resolved_symbol = (
+        broker_sym_raw.strip()
+        if isinstance(broker_sym_raw, str) and broker_sym_raw.strip()
+        else entry_key
+    )
     return InstrumentCostModel(
-        symbol=symbol,
+        symbol=resolved_symbol,
         instrument_id=str(_require_key(raw, "instrument_id", ctx)),
         asset_class=str(_require_key(raw, "asset_class", ctx)),
         tick_size=float(_require_key(raw, "tick_size", ctx)),

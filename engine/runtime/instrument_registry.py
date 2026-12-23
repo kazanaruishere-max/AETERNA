@@ -276,7 +276,9 @@ def load_calibrated_runtime_risk_profile(
             sigma_bt = float(db.get("sigma_bt", sigma_bt))
             matrix_raw = {
                 str(k): v
-                for k, v in raw.get("stage3_walkforward", {}).get("latest_regime_matrix", {}).items()
+                for k, v in raw.get("stage3_walkforward", {})
+                .get("latest_regime_matrix", {})
+                .items()
                 if v in ("ALLOW_1X", "HALF_SIZE_0_5X", "BLOCK_0X")
             }
         return CalibratedRiskProfile(
@@ -291,11 +293,18 @@ def load_calibrated_runtime_risk_profile(
             regime_matrix=RegimePermissionMatrix(matrix_raw),
         )
 
-    raise ValueError(f"No calibrated runtime risk profile for {instrument_id!r} (NO_ENTRY)")
+    raise ValueError(
+        f"No calibrated runtime risk profile for {instrument_id!r} (NO_ENTRY)"
+    )
 
 
-def resolve_atr_trailing_timeframe(venue_symbol: str) -> str:
-    """Resolve MT5 ATR trailing timeframe attribute strictly from config/cost_models.yaml."""
-    from engine.shared.cost_model import load_cost_model
+def resolve_atr_trailing_timeframe(
+    venue_symbol: str, *, config_path: Path | str | None = None
+) -> str:
+    """Resolve MT5 ATR trailing timeframe attribute strictly from active venue cost_models YAML."""
+    from engine.shared.cost_model import load_cost_model, resolve_cost_config_path
 
-    return load_cost_model(venue_symbol).execution_profile.atr_trailing_timeframe
+    eff_path = resolve_cost_config_path(config_path)
+    return load_cost_model(
+        venue_symbol, config_path=eff_path
+    ).execution_profile.atr_trailing_timeframe

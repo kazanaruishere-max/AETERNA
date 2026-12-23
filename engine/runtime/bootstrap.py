@@ -54,6 +54,11 @@ from engine.runtime.restart_replay import (
 )
 from engine.runtime.runtime_service import RuntimeService
 from engine.runtime.virtual_tracker import VirtualSignalTracker
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    load_cost_model,
+    resolve_cost_config_path,
+)
 from engine.shared.db.database import DatabaseManager
 from engine.state_machine.news_filter import NewsCalendarFilter
 from engine.state_machine.spread_filter import SpreadFilter
@@ -401,6 +406,7 @@ def _build_loops_and_tracker(
     replay_engine: RestartReplayEngine | None = None,
     replay_gate: asyncio.Event | None = None,
     regime_memo: _DeterministicH4RegimeMemo | None = None,
+    intraday_flat_schedule: IntradayFlatSchedule | None = None,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
@@ -429,6 +435,7 @@ def _build_loops_and_tracker(
         instrument=instrument,
         replay_engine=replay_engine,
         replay_gate=replay_gate,
+        intraday_flat_schedule=intraday_flat_schedule,
     )
     loop_b.last_closed_bar_ts_provider = lambda: loop_a.last_closed_bar_ts
     tracker = VirtualSignalTracker(
@@ -470,6 +477,7 @@ def build_runtime_bundle(
     execution_pipeline: Any | None = None,
     premium_publisher: PremiumCopyTradePublisher | None = None,
     ledger_provider: Callable[[], Any] | None = None,
+    cost_config_path: str | Path | None = None,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
@@ -490,6 +498,16 @@ def build_runtime_bundle(
         "POSITION_MANAGER_WIRING=%s",
         "ENABLED" if execution_enabled else "DISABLED",
     )
+    effective_cost_path = resolve_cost_config_path(cost_config_path)
+    resolved_intraday_flat: IntradayFlatSchedule | None = None
+    resolved_exit_profile: tuple[str, float, int] | None = None
+    if instrument is not None:
+        resolved_exit_profile = PositionManager.resolve_exit_profile_from_config(
+            symbol, config_path=effective_cost_path
+        )
+        resolved_intraday_flat = load_cost_model(
+            symbol, config_path=effective_cost_path
+        ).execution_profile.intraday_flat
     news_filter = _build_news_filter(
         events=news_events,
         calendar_snapshot_path=calendar_snapshot_path,
@@ -553,6 +571,7 @@ def build_runtime_bundle(
         replay_engine=effective_replay_engine,
         replay_gate=replay_gate,
         regime_memo=regime_memo,
+        intraday_flat_schedule=resolved_intraday_flat,
     )
 
     dashboard = SignalOnlyDashboard(
@@ -574,10 +593,8 @@ def build_runtime_bundle(
         effective_position_manager = position_manager
     else:
         bridge = ExnessBrokerBridge(client=exness_client)
-        if instrument is not None:
-            exit_mode, trail_atr_mult, max_hold_m15 = (
-                PositionManager.resolve_exit_profile(instrument.strategy_id)
-            )
+        if instrument is not None and resolved_exit_profile is not None:
+            exit_mode, trail_atr_mult, max_hold_m15 = resolved_exit_profile
             effective_position_manager = PositionManager(
                 bridge=bridge,
                 price_digits=_resolve_price_digits(instrument.tick_size),
@@ -588,6 +605,7 @@ def build_runtime_bundle(
                 exit_mode=exit_mode,
                 trail_atr_mult=trail_atr_mult,
                 news_filter=news_filter,
+                intraday_flat_schedule=resolved_intraday_flat,
             )
         else:
             effective_position_manager = PositionManager(
@@ -610,6 +628,7 @@ def build_runtime_bundle(
         execution_pipeline=execution_pipeline,
         premium_publisher=premium_publisher,
         ledger_provider=ledger_provider,
+        cost_config_path=effective_cost_path,
     )
 
     return RuntimeBundle(
