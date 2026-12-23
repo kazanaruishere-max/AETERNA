@@ -69,9 +69,10 @@ instruments:
     contract_size: 1.0
     is_24_7: true
     spread_bps: 4.2549
-    commission_bps_rt: 4.0             # 0.04% RT baseline (NEEDS_TRIAL_FILL_CHECK)
+    commission_bps_rt: 4.0             # 0.04% RT verified via FundingPips-Trial fill (-$0.19 entry / $0.00 exit on 0.01 lot @ 47120.75)
     commission_bps_rt_sensitivity: 8.0 # 0.04% per-side worst-case sensitivity
-    commission_status: NEEDS_TRIAL_FILL_CHECK
+    commission_status: VERIFIED_TRIAL_FILL
+    commission_evidence: "FundingPips-Trial deals 21707246 (in) / 21707279 (out), 0.01 lot @ 47120.75, notional=$471.21, comm=-$0.19 entry / $0.00 exit (0.0403% = 4.0 bps RT)"
     slippage_bps: 4.0
     slippage_source: ASSUMPTION_EXNESS_BASELINE
     swap_long_bps_per_night: -11.1389

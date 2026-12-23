@@ -278,10 +278,12 @@ class AnalysisLoopB:
     def _state_gate(self) -> BlockedReason | None:
         """Map the news state machine to the blocking audit reason, if any."""
         state = self.state_machine.state
-        if state == "PAUSED":
+        if state in ("PAUSED", "RECOVERY_CHECK"):
             return "state_machine_paused"
         if state == "PRE_NEWS_WATCH":
             return "state_machine_pre_news"
+        if state != "NORMAL":
+            return "state_machine_paused"
         return None
 
     def _evaluate(

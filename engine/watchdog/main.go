@@ -68,7 +68,10 @@ func startMonitorLoop(ctx context.Context, cb *CircuitBreaker, db DatabaseReader
 
 func main() {
 	cfg := DefaultConfig()
-	flag.StringVar(&cfg.IPCBindAddr, "bind", cfg.IPCBindAddr, "IPC bind address (localhost only)")
+	if envBind := os.Getenv("AETERNA_WATCHDOG_BIND_ADDR"); envBind != "" {
+		cfg.IPCBindAddr = envBind
+	}
+	flag.StringVar(&cfg.IPCBindAddr, "bind", cfg.IPCBindAddr, "IPC bind address (localhost only; env AETERNA_WATCHDOG_BIND_ADDR)")
 	flag.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database file path")
 	flag.StringVar(&cfg.PIDFilePath, "pid-file", cfg.PIDFilePath, "Python engine PID file path")
 	flag.Parse()

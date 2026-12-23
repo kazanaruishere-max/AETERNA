@@ -37,11 +37,13 @@ class ExnessClient:
         password: Any | None = None,
         server: str | None = None,
         symbol: str = "XAUUSD",
+        expected_trade_mode: int | None = None,
     ) -> None:
         self.login = login
         self.password = password
         self.server = server
         self.symbol = symbol
+        self.expected_trade_mode = expected_trade_mode
         self._connected = False
         self._mt5: Any = None
         self._lock = threading.RLock()
@@ -84,9 +86,43 @@ class ExnessClient:
         """Set MT5 module reference."""
         self._mt5 = value
 
-    def connect(self) -> bool:
-        """Initialize connection to local MetaTrader 5 terminal."""
+    def _account_matches_guard(self, acc: Any) -> tuple[bool, str]:
+        """Verify MT5 account login, server, and trade_mode against configured guards."""
+        if acc is None:
+            return False, "account_info_missing"
+        if self.login is not None and getattr(acc, "login", None) != int(self.login):
+            return False, f"login_mismatch:{getattr(acc, 'login', None)}"
+        if self.server is not None and self.server.strip():
+            actual_server = str(getattr(acc, "server", "") or "").strip()
+            if actual_server.lower() != self.server.strip().lower():
+                return False, f"server_mismatch:{actual_server}"
+        if self.expected_trade_mode is not None:
+            actual_mode = getattr(acc, "trade_mode", None)
+            if actual_mode != int(self.expected_trade_mode):
+                return False, f"trade_mode_mismatch:{actual_mode}"
+        return True, "ok"
+
+    def is_terminal_alive(self) -> bool:
+        """Check MT5 terminal connection health; reset _connected=False on failure."""
         with self._lock:
+            if not self._connected or self._mt5 is None:
+                return False
+            if hasattr(self._mt5, "terminal_info"):
+                try:
+                    tinfo = self._mt5.terminal_info()
+                except Exception:
+                    self._connected = False
+                    return False
+                if tinfo is not None and not bool(getattr(tinfo, "connected", False)):
+                    logger.warning("MT5 terminal disconnected; resetting connected=False.")
+                    self._connected = False
+                    return False
+            return True
+
+    def connect(self) -> bool:
+        """Initialize connection to local MetaTrader 5 terminal with strict guards."""
+        with self._lock:
+            self._connected = False
             try:
                 import MetaTrader5 as mt5  # type: ignore
 
@@ -100,13 +136,36 @@ class ExnessClient:
                 logger.error("MT5 initialize() failed with error: %s", err)
                 return False
 
-            # Check if terminal is already authorized with the target account
+            # Check if terminal is already authorized with the exact target account/server/mode
             already_authorized = False
             if hasattr(self._mt5, "account_info"):
                 acc = self._mt5.account_info()
-                if acc is not None and self.login and getattr(acc, "login", None) == int(self.login):
-                    already_authorized = True
-                    logger.info("MT5 terminal already active and authorized for account %s", self.login)
+                if acc is not None and self.login is not None:
+                    ok, reason = self._account_matches_guard(acc)
+                    if ok:
+                        already_authorized = True
+                        logger.info(
+                            "MT5 terminal already active and authorized for account %s (%s)",
+                            self.login,
+                            getattr(acc, "server", ""),
+                        )
+                    else:
+                        logger.warning(
+                            "Active MT5 account rejected by guard (%s); attempting explicit login.",
+                            reason,
+                        )
+                elif acc is not None and self.login is None:
+                    ok, reason = self._account_matches_guard(acc)
+                    if not ok:
+                        logger.error("MT5 account guard failed (fail-closed): %s", reason)
+                        return False
+
+            if not already_authorized and self.login is not None and not (self.password and self.server):
+                logger.error(
+                    "MT5 active account does not match login=%s and credentials are incomplete (fail-closed).",
+                    self.login,
+                )
+                return False
 
             if not already_authorized and self.login and self.password and self.server:
                 get_secret = getattr(self.password, "get_secret_value", None)
@@ -127,7 +186,12 @@ class ExnessClient:
                     logger.error("MT5 login failed: %s", err)
                     return False
 
-            self._connected = True
+                if hasattr(self._mt5, "account_info"):
+                    post_acc = self._mt5.account_info()
+                    ok, reason = self._account_matches_guard(post_acc)
+                    if not ok:
+                        logger.error("Post-login MT5 account guard failed (fail-closed): %s", reason)
+                        return False
 
             if hasattr(self._mt5, "symbol_info") and self._mt5.symbol_info(self.symbol) is None:
                 logger.error(
@@ -136,7 +200,8 @@ class ExnessClient:
                 )
                 return False
 
-            logger.info("Successfully connected to Exness MT5 (Symbol: %s)", self.symbol)
+            self._connected = True
+            logger.info("Successfully connected to MT5 (Symbol: %s, Server: %s)", self.symbol, self.server or "active")
             return True
 
     def disconnect(self) -> None:
@@ -165,6 +230,7 @@ class ExnessClient:
 
             if rates is None or len(rates) == 0:
                 err = self._mt5.last_error()
+                self._connected = False
                 raise ExnessIngestionError(f"Failed to copy rates for {self.symbol} ({timeframe}): {err}")
 
             return self.transform_rates_to_candles(rates, timeframe, self.symbol)

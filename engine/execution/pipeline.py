@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -44,7 +45,21 @@ from engine.shared.db.database import DatabaseManager
 
 logger = logging.getLogger("aeterna.execution.pipeline")
 
-DEFAULT_WATCHDOG_URL = "http://127.0.0.1:20130/v1/validate_order"
+DEFAULT_WATCHDOG_BIND_ADDR = "127.0.0.1:20129"
+DEFAULT_WATCHDOG_URL = f"http://{DEFAULT_WATCHDOG_BIND_ADDR}/v1/validate_order"
+
+
+def resolve_watchdog_url() -> str:
+    """Resolve Go Watchdog validation URL from SSOT env vars, defaulting to 127.0.0.1:20129."""
+    explicit_url = os.environ.get("AETERNA_WATCHDOG_URL", "").strip()
+    if explicit_url:
+        return explicit_url
+    bind_addr = os.environ.get("AETERNA_WATCHDOG_BIND_ADDR", "").strip()
+    if bind_addr:
+        if bind_addr.startswith(("http://", "https://")):
+            return f"{bind_addr.rstrip('/')}/v1/validate_order"
+        return f"http://{bind_addr.rstrip('/')}/v1/validate_order"
+    return DEFAULT_WATCHDOG_URL
 
 
 @dataclass(frozen=True)
@@ -81,12 +96,13 @@ class PipelineOutcome:
 def http_watchdog_validator(
     payload: dict[str, Any],
     *,
-    url: str = DEFAULT_WATCHDOG_URL,
+    url: str | None = None,
     timeout_s: float = 2.0,
 ) -> dict[str, Any]:
     """Call Go Watchdog /v1/validate_order with fail-closed error handling."""
+    effective_url = url if url is not None else resolve_watchdog_url()
     req = urllib.request.Request(
-        url,
+        effective_url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",

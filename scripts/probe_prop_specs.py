@@ -311,8 +311,13 @@ def _update_prop_yaml(
             if spec["spread_bps"] is not None
             else NEEDS_MANUAL_VERIFY
         )
-        blk["commission_bps_rt"] = NEEDS_MANUAL_VERIFY
-        blk["slippage_bps"] = NEEDS_MANUAL_VERIFY
+        # Preserve manually/live-fill verified fields on re-probe.
+        comm_status = str(blk.get("commission_status", "")).strip()
+        if comm_status not in ("VERIFIED_TRIAL_FILL", "VERIFIED_LIVE_FILL"):
+            blk["commission_bps_rt"] = NEEDS_MANUAL_VERIFY
+        slip_status = str(blk.get("slippage_status", "")).strip()
+        if slip_status not in ("VERIFIED_TRIAL_FILL", "VERIFIED_LIVE_FILL"):
+            blk["slippage_bps"] = NEEDS_MANUAL_VERIFY
         blk["swap_long_bps_per_night"] = (
             spec["swap_long_bps_per_night"]
             if spec["swap_long_bps_per_night"] is not None

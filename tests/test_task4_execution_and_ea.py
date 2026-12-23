@@ -285,9 +285,15 @@ async def test_record_close_and_runtime_service_downstream_wiring(tmp_path: Path
     )
     db.insert_signal_observation(obs)
 
+    from types import SimpleNamespace
+
     svc = RuntimeService(
         loop_a=MagicMock(),
-        loop_b=MagicMock(),
+        loop_b=MagicMock(
+            state_machine=SimpleNamespace(
+                state="NORMAL", z_score=0.0, z_threshold_pause=3.0
+            )
+        ),
         virtual_tracker=MagicMock(),
         dashboard=dash,
         db_manager=db,

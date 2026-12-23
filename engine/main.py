@@ -104,9 +104,10 @@ def build_ledger_snapshot(
     ``max_concurrent_positions = 1`` invariant shared by every worker.
 
     ``day_open_equity_usd`` is derived as ``equity - daily_pnl`` when not given;
-    ``drawdown_pct`` is therefore a conservative intraday proxy only - the
-    authoritative 10% peak-equity killswitch lives in the Go watchdog, since
-    ``system_state`` does not persist peak equity.
+    ``drawdown_pct`` is expressed as a ``0.0-1.0`` ratio (matching
+    ``AdapterContract.max_drawdown_pct = Decimal("0.10")``) and is a conservative
+    intraday proxy only - the authoritative peak-equity killswitch lives in the
+    Go watchdog, since ``system_state`` does not persist peak equity.
     """
     if account_info is None:
         return LedgerSnapshot(equity_usd=None, day_open_equity_usd=None)
@@ -121,7 +122,7 @@ def build_ledger_snapshot(
         else equity - daily_pnl
     )
     drawdown_pct = (
-        max(Decimal(0), (day_open - equity) / day_open * Decimal(100))
+        max(Decimal(0), (day_open - equity) / day_open)
         if day_open > Decimal(0)
         else Decimal(0)
     )

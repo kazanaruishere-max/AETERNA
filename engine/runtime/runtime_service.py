@@ -430,6 +430,13 @@ class RuntimeService:
             and self.execution_enabled
             and self.ledger_provider is not None
         ):
+            news_state, spread_state = self._resolve_live_gate_states()
+            sm_state: Any = news_state if news_state in (
+                "NORMAL",
+                "PRE_NEWS_WATCH",
+                "PAUSED",
+                "RECOVERY_CHECK",
+            ) else "PAUSED"
             cand = ExecutionCandidate(
                 signal_id=record.signal_id,
                 symbol=record.symbol,
@@ -442,8 +449,37 @@ class RuntimeService:
                 confidence_score=0.70,
                 hypothesis=f"{record.strategy_id} ({card.regime_bias})",
                 spread_at_entry=0.0,
+                state_machine_state=sm_state,
             )
-            self.execution_pipeline.execute_candidate(cand, self.ledger_provider())
+            self.execution_pipeline.execute_candidate(
+                cand,
+                self.ledger_provider(),
+                news_state=news_state,
+                spread_state=spread_state,
+            )
+
+    def _resolve_live_gate_states(self) -> tuple[str, str]:
+        """Resolve live (news_state, spread_state) fail-closed from state machine."""
+        sm = getattr(self.loop_b, "state_machine", None)
+        if sm is None:
+            sm = getattr(self.loop_a, "state_machine", None)
+        if sm is None:
+            return ("UNKNOWN", "UNKNOWN")
+        raw_state = getattr(sm, "state", None)
+        sm_state = str(raw_state).strip() if raw_state is not None else "UNKNOWN"
+        if sm_state != "NORMAL":
+            return (sm_state or "UNKNOWN", sm_state or "UNKNOWN")
+        z_score = getattr(sm, "z_score", None)
+        z_pause = getattr(sm, "z_threshold_pause", 3.0)
+        if (
+            isinstance(z_score, (int, float))
+            and not isinstance(z_score, bool)
+            and math.isfinite(float(z_score))
+            and isinstance(z_pause, (int, float))
+            and float(z_score) >= float(z_pause)
+        ):
+            return ("NORMAL", "SPIKE")
+        return ("NORMAL", "NORMAL")
 
     def _publish_card_with_optional_chart(
         self, card: ObservationCard, bar_ts: int
