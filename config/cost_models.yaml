@@ -53,6 +53,11 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H1
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
+      intraday_flat:
+        timezone: "America/New_York"
+        weekday_cutoff_edt_utc: "20:45"
+        weekday_cutoff_est_utc: "21:45"
+        friday_early_close_minutes: 60
   BTCUSDm:
     instrument_id: BTCUSD
     venue_id: exness_standard_mt5_local

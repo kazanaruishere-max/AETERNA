@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -28,8 +29,28 @@ ALLOWED_TIMEFRAMES: frozenset[str] = frozenset(
 )
 
 
+_TIMEFRAME_SECONDS: dict[str, int] = {
+    "TIMEFRAME_M15": 900,
+    "TIMEFRAME_H1": 3600,
+    "TIMEFRAME_H4": 14400,
+    "TIMEFRAME_D1": 86400,
+}
+
+
 class ConfigurationError(ValueError):
     """Raised when a required SSOT instrument/cost/exit config field is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class IntradayFlatSchedule:
+    """DST- and Friday-early-close-aware pre-rollover flat cutoff loaded from SSOT YAML."""
+
+    timezone: str
+    weekday_cutoff_edt_hour: int
+    weekday_cutoff_edt_minute: int
+    weekday_cutoff_est_hour: int
+    weekday_cutoff_est_minute: int
+    friday_early_close_minutes: int
 
 
 @dataclass(frozen=True)
@@ -44,6 +65,7 @@ class ExecutionProfile:
     atr_trailing_timeframe: str
     max_positions_per_instrument: int
     risk_per_trade_pct: float
+    intraday_flat: IntradayFlatSchedule | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +123,91 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return cast(dict[str, Any], raw)
 
 
+def _parse_hhmm(raw_val: Any, ctx: str) -> tuple[int, int]:
+    text = str(raw_val).strip()
+    parts = text.split(":")
+    if len(parts) != 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        raise ConfigurationError(f"Invalid HH:MM value '{text}' in {ctx}")
+    hh, mm = int(parts[0]), int(parts[1])
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ConfigurationError(f"Out-of-range HH:MM value '{text}' in {ctx}")
+    return hh, mm
+
+
+def parse_intraday_flat_schedule(raw: dict[str, Any], ctx: str) -> IntradayFlatSchedule:
+    """Validate and construct an immutable IntradayFlatSchedule (fail-fast)."""
+    tz_name = str(_require_key(raw, "timezone", ctx)).strip()
+    try:
+        ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ConfigurationError(f"Unknown timezone '{tz_name}' in {ctx}") from exc
+    edt_h, edt_m = _parse_hhmm(
+        _require_key(raw, "weekday_cutoff_edt_utc", ctx),
+        f"{ctx}.weekday_cutoff_edt_utc",
+    )
+    est_h, est_m = _parse_hhmm(
+        _require_key(raw, "weekday_cutoff_est_utc", ctx),
+        f"{ctx}.weekday_cutoff_est_utc",
+    )
+    fri_min = int(_require_key(raw, "friday_early_close_minutes", ctx))
+    if fri_min < 0 or fri_min > 360:
+        raise ConfigurationError(f"friday_early_close_minutes must be 0..360 in {ctx}")
+    return IntradayFlatSchedule(
+        timezone=tz_name,
+        weekday_cutoff_edt_hour=edt_h,
+        weekday_cutoff_edt_minute=edt_m,
+        weekday_cutoff_est_hour=est_h,
+        weekday_cutoff_est_minute=est_m,
+        friday_early_close_minutes=fri_min,
+    )
+
+
+def timeframe_seconds(timeframe: str) -> int:
+    """Return duration in seconds for a canonical MT5 timeframe label."""
+    tf = timeframe.strip().upper()
+    if tf not in _TIMEFRAME_SECONDS:
+        raise ConfigurationError(f"Unsupported timeframe '{timeframe}'")
+    return _TIMEFRAME_SECONDS[tf]
+
+
+def intraday_flat_cutoff_epoch(
+    bar_open_epoch: int, schedule: IntradayFlatSchedule
+) -> int:
+    """Return UTC epoch for causal pre-rollover flat cutoff on the bar's UTC date.
+
+    Mon-Thu use ``weekday_cutoff_edt_utc`` / ``weekday_cutoff_est_utc`` based on DST
+    in ``schedule.timezone``. Friday (``weekday == 4``) shifts earlier by
+    ``schedule.friday_early_close_minutes`` so intraday positions close before the
+    weekend market close and avoid 3x Friday triple-swap. Zero lookahead.
+    """
+    dt_utc = datetime.fromtimestamp(bar_open_epoch, tz=UTC)
+    dt_local = dt_utc.astimezone(ZoneInfo(schedule.timezone))
+    if dt_local.dst():
+        hh, mm = schedule.weekday_cutoff_edt_hour, schedule.weekday_cutoff_edt_minute
+    else:
+        hh, mm = schedule.weekday_cutoff_est_hour, schedule.weekday_cutoff_est_minute
+    cutoff_dt = datetime(dt_utc.year, dt_utc.month, dt_utc.day, hh, mm, 0, tzinfo=UTC)
+    if dt_utc.weekday() == 4 and schedule.friday_early_close_minutes > 0:
+        cutoff_dt -= timedelta(minutes=schedule.friday_early_close_minutes)
+    return int(cutoff_dt.timestamp())
+
+
+def is_intraday_flat_bar_close(
+    bar_open_epoch: int, bar_seconds: int, schedule: IntradayFlatSchedule
+) -> bool:
+    """True when the bar's close UTC reaches or passes the causal intraday-flat cutoff."""
+    return (bar_open_epoch + bar_seconds) >= intraday_flat_cutoff_epoch(
+        bar_open_epoch, schedule
+    )
+
+
+def is_at_or_after_intraday_flat_open(
+    bar_open_epoch: int, schedule: IntradayFlatSchedule
+) -> bool:
+    """True when the bar itself opens at or after the causal intraday-flat cutoff."""
+    return bar_open_epoch >= intraday_flat_cutoff_epoch(bar_open_epoch, schedule)
+
+
 def parse_execution_profile(raw: dict[str, Any], ctx: str) -> ExecutionProfile:
     """Validate and construct an immutable ExecutionProfile (fail-fast)."""
     exit_policy = str(_require_key(raw, "exit_policy", ctx)).strip().upper()
@@ -117,7 +224,17 @@ def parse_execution_profile(raw: dict[str, Any], ctx: str) -> ExecutionProfile:
     if min_rr <= 0 or max_hold <= 0 or time_inv <= 0 or max_pos <= 0:
         raise ConfigurationError(f"Non-positive execution parameter in {ctx}")
     if risk_pct <= 0.0 or risk_pct > 0.005:
-        raise ConfigurationError(f"risk_per_trade_pct {risk_pct} violates global ceiling (0, 0.005] in {ctx}")
+        raise ConfigurationError(
+            f"risk_per_trade_pct {risk_pct} violates global ceiling (0, 0.005] in {ctx}"
+        )
+    flat_sched: IntradayFlatSchedule | None = None
+    if "intraday_flat" in raw and raw["intraday_flat"] is not None:
+        flat_raw: Any = raw["intraday_flat"]
+        if not isinstance(flat_raw, dict):
+            raise ConfigurationError(f"intraday_flat must be a mapping in {ctx}")
+        flat_sched = parse_intraday_flat_schedule(
+            cast(dict[str, Any], flat_raw), f"{ctx}.intraday_flat"
+        )
     return ExecutionProfile(
         exit_policy=exit_policy,
         trail_atr_mult=float(_require_key(raw, "trail_atr_mult", ctx)),
@@ -127,10 +244,13 @@ def parse_execution_profile(raw: dict[str, Any], ctx: str) -> ExecutionProfile:
         atr_trailing_timeframe=tf,
         max_positions_per_instrument=max_pos,
         risk_per_trade_pct=risk_pct,
+        intraday_flat=flat_sched,
     )
 
 
-def load_cost_model(symbol: str, *, config_path: Path | None = None) -> InstrumentCostModel:
+def load_cost_model(
+    symbol: str, *, config_path: Path | None = None
+) -> InstrumentCostModel:
     """Load and validate an InstrumentCostModel by exact venue symbol (fail-fast)."""
     path = config_path if config_path is not None else DEFAULT_COST_CONFIG
     doc = _load_yaml(path)
@@ -159,14 +279,22 @@ def load_cost_model(symbol: str, *, config_path: Path | None = None) -> Instrume
         is_24_7=bool(_require_key(raw, "is_24_7", ctx)),
         spread_bps=float(_require_key(raw, "spread_bps", ctx)),
         slippage_bps=float(_require_key(raw, "slippage_bps", ctx)),
-        swap_long_bps_per_night=float(_require_key(raw, "swap_long_bps_per_night", ctx)),
-        swap_short_bps_per_night=float(_require_key(raw, "swap_short_bps_per_night", ctx)),
+        swap_long_bps_per_night=float(
+            _require_key(raw, "swap_long_bps_per_night", ctx)
+        ),
+        swap_short_bps_per_night=float(
+            _require_key(raw, "swap_short_bps_per_night", ctx)
+        ),
         swap_triple_day=triple_day,
-        execution_profile=parse_execution_profile(prof_dict, f"{ctx}.execution_profile"),
+        execution_profile=parse_execution_profile(
+            prof_dict, f"{ctx}.execution_profile"
+        ),
     )
 
 
-def load_validation_gate(mode: str = "STANDALONE_GATE", *, config_path: Path | None = None) -> ValidationGateSpec:
+def load_validation_gate(
+    mode: str = "STANDALONE_GATE", *, config_path: Path | None = None
+) -> ValidationGateSpec:
     """Load validation gate thresholds for STANDALONE_GATE or PORTFOLIO_SLEEVE_GATE."""
     path = config_path if config_path is not None else DEFAULT_GATES_CONFIG
     doc = _load_yaml(path)
@@ -185,7 +313,9 @@ def load_validation_gate(mode: str = "STANDALONE_GATE", *, config_path: Path | N
         min_trades_per_year=float(_require_key(raw, "min_trades_per_year", ctx)),
         min_mean_r=float(_require_key(raw, "min_mean_r", ctx)),
         min_annual_pos_frac=float(_require_key(raw, "min_annual_pos_frac", ctx)),
-        require_ci95_low_gt_zero=bool(_require_key(raw, "require_ci95_low_gt_zero", ctx)),
+        require_ci95_low_gt_zero=bool(
+            _require_key(raw, "require_ci95_low_gt_zero", ctx)
+        ),
         require_3x_positive=bool(_require_key(raw, "require_3x_positive", ctx)),
         max_daily_corr=float(_require_key(raw, "max_daily_corr", ctx)),
     )
@@ -241,7 +371,11 @@ def compute_symmetrical_cost_r(
     units = count_business_rollovers(
         entry_epoch, exit_epoch, model.triple_python_weekday, is_24_7=model.is_24_7
     )
-    bps_per_unit = model.swap_long_bps_per_night if direction >= 0 else model.swap_short_bps_per_night
+    bps_per_unit = (
+        model.swap_long_bps_per_night
+        if direction >= 0
+        else model.swap_short_bps_per_night
+    )
     swap_px = entry_px * (bps_per_unit / 10_000.0) * units
     swap_r = swap_px / sl_dist  # negative = cost
     total_cost_r = spread_slip_r - swap_r

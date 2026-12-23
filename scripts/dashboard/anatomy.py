@@ -20,6 +20,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_at_or_after_intraday_flat_open,
+    is_intraday_flat_bar_close,
+    load_cost_model,
+    timeframe_seconds,
+)
 from scripts.calibrate_eur_nas import (
     AssetBars,
     asset_trade_cost,
@@ -104,14 +111,22 @@ def _simulate_trade_detail(
     cost_1x_px: float,
     cost_3x_px: float,
     apply_btc_swap: bool,
+    intraday_flat: IntradayFlatSchedule | None = None,
+    bar_seconds: int = 3600,
 ) -> tuple[dict[str, Any], int]:
     """Simulate one trade with exact MAE, MFE (in-trade & full horizon), and exit label."""
     n_bars = len(c)
     atr = float(atr_arr[i])
     entry = float(o[i + 1])
+    entry_ep = int(epochs[i + 1])
+    entry_date = datetime.fromtimestamp(entry_ep, tz=UTC).date()
     sl_d = sl_mult * atr
     tp_d = rr_target * sl_d
-    trail_mult = 1.5 if exit_mode == "BE_TRAIL_1_5" else (2.0 if exit_mode == "BE_TRAIL_2_0" else 0.0)
+    trail_mult = (
+        1.5
+        if exit_mode == "BE_TRAIL_1_5"
+        else (2.0 if exit_mode == "BE_TRAIL_2_0" else 0.0)
+    )
     initial_stop = entry - sig * sl_d
     stop_px = initial_stop
     tp_px = entry + sig * tp_d
@@ -127,6 +142,13 @@ def _simulate_trade_detail(
     for k in range(i + 1, min(n_bars, i + 1 + max_hold)):
         hk = float(h[k])
         lk = float(l[k])
+        ep_k = int(epochs[k])
+        dt_k = datetime.fromtimestamp(ep_k, tz=UTC)
+        if intraday_flat is not None and dt_k.date() > entry_date:
+            raw_r = (sig * (float(o[k]) - entry)) / sl_d
+            exit_k = k
+            exit_reason = "INTRADAY_FLAT_GAP"
+            break
         fav_k = (hk - entry) / sl_d if sig == 1 else (entry - lk) / sl_d
         adv_k = (lk - entry) / sl_d if sig == 1 else (entry - hk) / sl_d
         mae_r = min(mae_r, adv_k)
@@ -168,6 +190,13 @@ def _simulate_trade_detail(
                     if cand < stop_px:
                         stop_px = cand
                         be_moved = True
+        if intraday_flat is not None and is_intraday_flat_bar_close(
+            ep_k, bar_seconds, intraday_flat
+        ):
+            raw_r = (sig * (float(c[k]) - entry)) / sl_d
+            exit_k = k
+            exit_reason = "INTRADAY_FLAT"
+            break
 
     if exit_reason == "MAX_HOLD":
         raw_r = (sig * (float(c[exit_k]) - entry)) / sl_d
@@ -175,7 +204,11 @@ def _simulate_trade_detail(
             mfe_in_r,
             float(
                 max(
-                    ((float(h[k]) - entry) / sl_d if sig == 1 else (entry - float(l[k])) / sl_d)
+                    (
+                        (float(h[k]) - entry) / sl_d
+                        if sig == 1
+                        else (entry - float(l[k])) / sl_d
+                    )
                     for k in range(i + 1, exit_k + 1)
                 )
             ),
@@ -184,14 +217,20 @@ def _simulate_trade_detail(
     # Full uncapped horizon MFE over [i+1 .. end_idx] (shows true runner potential even after early stop)
     mfe_horizon_r = 0.0
     for k in range(i + 1, end_idx + 1):
-        fav_k = (float(h[k]) - entry) / sl_d if sig == 1 else (entry - float(l[k])) / sl_d
+        fav_k = (
+            (float(h[k]) - entry) / sl_d if sig == 1 else (entry - float(l[k])) / sl_d
+        )
         mfe_horizon_r = max(mfe_horizon_r, fav_k)
 
     # Post-stop MFE: only meaningful when stopped out by SL or BE_TRAIL before end_idx
     post_exit_mfe_r = 0.0
     if exit_reason in ("SL", "BE_TRAIL") and exit_k < end_idx:
         for k in range(exit_k + 1, end_idx + 1):
-            fav_k = (float(h[k]) - entry) / sl_d if sig == 1 else (entry - float(l[k])) / sl_d
+            fav_k = (
+                (float(h[k]) - entry) / sl_d
+                if sig == 1
+                else (entry - float(l[k])) / sl_d
+            )
             post_exit_mfe_r = max(post_exit_mfe_r, fav_k)
 
     entry_ep = int(epochs[i + 1])
@@ -256,7 +295,12 @@ def _run_donchian_bars(
         atr = float(bars.atr[i])
         adx = float(bars.adx[i])
         atr_m = float(bars.atr_med[i])
-        if not math.isfinite(atr) or atr <= 0 or not math.isfinite(adx) or not math.isfinite(atr_m):
+        if (
+            not math.isfinite(atr)
+            or atr <= 0
+            or not math.isfinite(adx)
+            or not math.isfinite(atr_m)
+        ):
             continue
         sig = 0
         if np.isfinite(up_arr[i]) and bars.c[i] > up_arr[i]:
@@ -270,9 +314,21 @@ def _run_donchian_bars(
         entry = float(bars.o[i + 1])
         c1_px, c3_px = cost_fn(entry)
         tr, next_free = _simulate_trade_detail(
-            o=bars.o, h=bars.h, l=bars.l, c=bars.c, atr_arr=bars.atr, epochs=bars.epochs,
-            i=i, sig=sig, sl_mult=sl_mult, rr_target=rr_target, exit_mode=exit_mode,
-            max_hold=max_hold, cost_1x_px=c1_px, cost_3x_px=c3_px, apply_btc_swap=apply_btc_swap,
+            o=bars.o,
+            h=bars.h,
+            l=bars.l,
+            c=bars.c,
+            atr_arr=bars.atr,
+            epochs=bars.epochs,
+            i=i,
+            sig=sig,
+            sl_mult=sl_mult,
+            rr_target=rr_target,
+            exit_mode=exit_mode,
+            max_hold=max_hold,
+            cost_1x_px=c1_px,
+            cost_3x_px=c3_px,
+            apply_btc_swap=apply_btc_swap,
         )
         tr["adx"] = round(adx, 2)
         tr["atr_ratio"] = round(atr / max(atr_m, 1e-9), 3)
@@ -288,6 +344,8 @@ def _run_nas_bars(
     rr_target: float,
     exit_mode: str,
     max_hold: int,
+    intraday_flat: IntradayFlatSchedule | None = None,
+    bar_seconds: int = 3600,
 ) -> list[dict[str, Any]]:
     up_arr, lo_arr = bars.donchian[lookback]
     n_bars = len(bars.c)
@@ -300,7 +358,12 @@ def _run_nas_bars(
         atr = float(bars.atr[i])
         adx = float(bars.adx[i])
         atr_m = float(bars.atr_med[i])
-        if not math.isfinite(atr) or atr <= 0 or not math.isfinite(adx) or not math.isfinite(atr_m):
+        if (
+            not math.isfinite(atr)
+            or atr <= 0
+            or not math.isfinite(adx)
+            or not math.isfinite(atr_m)
+        ):
             continue
         hr = int(bars.hours[i])
         sig = 0
@@ -311,12 +374,32 @@ def _run_nas_bars(
                 sig = -1
         if sig == 0:
             continue
+        entry_ep = int(bars.epochs[i + 1])
+        if intraday_flat is not None and (
+            is_at_or_after_intraday_flat_open(entry_ep, intraday_flat)
+            or is_intraday_flat_bar_close(entry_ep, bar_seconds, intraday_flat)
+        ):
+            continue
         entry = float(bars.o[i + 1])
         c1_px, c3_px = asset_trade_cost("NAS100", entry)
         tr, next_free = _simulate_trade_detail(
-            o=bars.o, h=bars.h, l=bars.l, c=bars.c, atr_arr=bars.atr, epochs=bars.epochs,
-            i=i, sig=sig, sl_mult=sl_mult, rr_target=rr_target, exit_mode=exit_mode,
-            max_hold=max_hold, cost_1x_px=c1_px, cost_3x_px=c3_px, apply_btc_swap=False,
+            o=bars.o,
+            h=bars.h,
+            l=bars.l,
+            c=bars.c,
+            atr_arr=bars.atr,
+            epochs=bars.epochs,
+            i=i,
+            sig=sig,
+            sl_mult=sl_mult,
+            rr_target=rr_target,
+            exit_mode=exit_mode,
+            max_hold=max_hold,
+            cost_1x_px=c1_px,
+            cost_3x_px=c3_px,
+            apply_btc_swap=False,
+            intraday_flat=intraday_flat,
+            bar_seconds=bar_seconds,
         )
         tr["adx"] = round(adx, 2)
         tr["atr_ratio"] = round(atr / max(atr_m, 1e-9), 3)
@@ -338,7 +421,13 @@ def _run_btc_squeeze(bars: BtcPrecomputed, spec: AlphaSpec) -> list[dict[str, An
         adx = float(bars.adx[i])
         atr_m = float(bars.atr_med[i])
         es = float(bars.ema_slow[i])
-        if not math.isfinite(atr) or atr <= 0 or not math.isfinite(adx) or not math.isfinite(atr_m) or not math.isfinite(es):
+        if (
+            not math.isfinite(atr)
+            or atr <= 0
+            or not math.isfinite(adx)
+            or not math.isfinite(atr_m)
+            or not math.isfinite(es)
+        ):
             continue
         recent_sq = bool(np.nanmin(bars.atr_pct_rank[i - 6 : i + 1]) <= 0.35)
         sig = 0
@@ -353,9 +442,21 @@ def _run_btc_squeeze(bars: BtcPrecomputed, spec: AlphaSpec) -> list[dict[str, An
         entry = float(bars.o[i + 1])
         c1_px, c3_px = proportional_btc_cost(entry)
         tr, next_free = _simulate_trade_detail(
-            o=bars.o, h=bars.h, l=bars.l, c=bars.c, atr_arr=bars.atr, epochs=bars.epochs,
-            i=i, sig=sig, sl_mult=spec.sl_mult, rr_target=spec.rr_target, exit_mode=spec.exit_mode,
-            max_hold=spec.max_hold, cost_1x_px=c1_px, cost_3x_px=c3_px, apply_btc_swap=True,
+            o=bars.o,
+            h=bars.h,
+            l=bars.l,
+            c=bars.c,
+            atr_arr=bars.atr,
+            epochs=bars.epochs,
+            i=i,
+            sig=sig,
+            sl_mult=spec.sl_mult,
+            rr_target=spec.rr_target,
+            exit_mode=spec.exit_mode,
+            max_hold=spec.max_hold,
+            cost_1x_px=c1_px,
+            cost_3x_px=c3_px,
+            apply_btc_swap=True,
         )
         tr["adx"] = round(adx, 2)
         tr["atr_ratio"] = round(atr / max(atr_m, 1e-9), 3)
@@ -363,7 +464,9 @@ def _run_btc_squeeze(bars: BtcPrecomputed, spec: AlphaSpec) -> list[dict[str, An
     return trades
 
 
-def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_target: float) -> dict[str, Any]:
+def _summarize_trades(
+    trades: list[dict[str, Any]], *, span_years: float, rr_target: float
+) -> dict[str, Any]:
     if not trades:
         return {"status": "NO_DATA", "n_trades": 0}
     n = len(trades)
@@ -390,7 +493,9 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
             "net_1x_r_sum": round(sum(r["net_1x_r"] for r in rows), 3),
             "net_1x_r_mean": round(sum(r["net_1x_r"] for r in rows) / len(rows), 4),
             "avg_hold_bars": round(sum(r["hold_bars"] for r in rows) / len(rows), 2),
-            "avg_mfe_horizon_r": round(sum(r["mfe_horizon_r"] for r in rows) / len(rows), 3),
+            "avg_mfe_horizon_r": round(
+                sum(r["mfe_horizon_r"] for r in rows) / len(rows), 3
+            ),
         }
         for reason, rows in sorted(exit_buckets.items(), key=lambda kv: -len(kv[1]))
     ]
@@ -399,9 +504,18 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
     def _cut_stats(thresh: float) -> dict[str, Any]:
         hits = [t for t in trades if t["mfe_horizon_r"] >= thresh]
         if not hits:
-            return {"count": 0, "pct_of_trades": 0.0, "cut_by_be_trail": 0, "cut_by_max_hold": 0,
-                    "hit_tp": 0, "hit_sl_before_run": 0, "mean_realized_r": None,
-                    "mean_mfe_horizon_r": None, "mean_r_gap_be_trail": None, "total_r_gap_be_trail": 0.0}
+            return {
+                "count": 0,
+                "pct_of_trades": 0.0,
+                "cut_by_be_trail": 0,
+                "cut_by_max_hold": 0,
+                "hit_tp": 0,
+                "hit_sl_before_run": 0,
+                "mean_realized_r": None,
+                "mean_mfe_horizon_r": None,
+                "mean_r_gap_be_trail": None,
+                "total_r_gap_be_trail": 0.0,
+            }
         be = [t for t in hits if t["exit_reason"] == "BE_TRAIL"]
         mh = [t for t in hits if t["exit_reason"] == "MAX_HOLD"]
         tp = [t for t in hits if t["exit_reason"] == "TP"]
@@ -415,11 +529,19 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
             "hit_tp": len(tp),
             "hit_sl_before_run": len(sl),
             "mean_realized_r": _r4(float(np.mean([t["gross_r"] for t in hits]))),
-            "mean_mfe_horizon_r": _r4(float(np.mean([t["mfe_horizon_r"] for t in hits]))),
+            "mean_mfe_horizon_r": _r4(
+                float(np.mean([t["mfe_horizon_r"] for t in hits]))
+            ),
             "mean_r_gap_be_trail": _r4(float(np.mean(be_gap))) if be_gap else None,
             "total_r_gap_be_trail": round(float(sum(be_gap)), 2),
-            "mean_r_gap_max_hold": _r4(float(np.mean([t["mfe_horizon_r"] - t["gross_r"] for t in mh]))) if mh else None,
-            "total_r_gap_max_hold": round(float(sum(t["mfe_horizon_r"] - t["gross_r"] for t in mh)), 2),
+            "mean_r_gap_max_hold": _r4(
+                float(np.mean([t["mfe_horizon_r"] - t["gross_r"] for t in mh]))
+            )
+            if mh
+            else None,
+            "total_r_gap_max_hold": round(
+                float(sum(t["mfe_horizon_r"] - t["gross_r"] for t in mh)), 2
+            ),
         }
 
     # SL-too-tight check: SL exits whose post-exit MFE reached >= 2R inside max_hold
@@ -431,16 +553,18 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
     yearly_r: list[dict[str, Any]] = []
     for yr in years:
         yr_rows = [t for t in trades if t["year"] == yr]
-        yearly_r.append({
-            "year": yr,
-            "n": len(yr_rows),
-            "gross_r": round(sum(r["gross_r"] for r in yr_rows), 3),
-            "cost_1x_r": round(-sum(r["cost_1x_r"] for r in yr_rows), 3),
-            "cost_3x_r": round(-sum(r["cost_3x_r"] for r in yr_rows), 3),
-            "swap_r": round(sum(r["swap_r"] for r in yr_rows), 3),
-            "net_1x_r": round(sum(r["net_1x_r"] for r in yr_rows), 3),
-            "net_3x_r": round(sum(r["net_3x_r"] for r in yr_rows), 3),
-        })
+        yearly_r.append(
+            {
+                "year": yr,
+                "n": len(yr_rows),
+                "gross_r": round(sum(r["gross_r"] for r in yr_rows), 3),
+                "cost_1x_r": round(-sum(r["cost_1x_r"] for r in yr_rows), 3),
+                "cost_3x_r": round(-sum(r["cost_3x_r"] for r in yr_rows), 3),
+                "swap_r": round(sum(r["swap_r"] for r in yr_rows), 3),
+                "net_1x_r": round(sum(r["net_1x_r"] for r in yr_rows), 3),
+                "net_3x_r": round(sum(r["net_3x_r"] for r in yr_rows), 3),
+            }
+        )
 
     # UTC session breakdown
     sess_order = ["ASIA_00_06", "LONDON_07_12", "NY_13_20", "LATE_21_23"]
@@ -449,13 +573,17 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
         s_rows = [t for t in trades if t["session"] == s_name]
         if not s_rows:
             continue
-        sessions.append({
-            "session": s_name,
-            "n": len(s_rows),
-            "mean_gross_r": _r4(float(np.mean([r["gross_r"] for r in s_rows]))),
-            "mean_net_1x_r": _r4(float(np.mean([r["net_1x_r"] for r in s_rows]))),
-            "win_rate_pct": round(sum(1 for r in s_rows if r["net_1x_r"] > 0) / len(s_rows) * 100.0, 2),
-        })
+        sessions.append(
+            {
+                "session": s_name,
+                "n": len(s_rows),
+                "mean_gross_r": _r4(float(np.mean([r["gross_r"] for r in s_rows]))),
+                "mean_net_1x_r": _r4(float(np.mean([r["net_1x_r"] for r in s_rows]))),
+                "win_rate_pct": round(
+                    sum(1 for r in s_rows if r["net_1x_r"] > 0) / len(s_rows) * 100.0, 2
+                ),
+            }
+        )
 
     # Rolling 20-trade expectancy series
     win = 20
@@ -502,8 +630,12 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
             "mean_swap_r": _r4(float(np.mean(sw))),
             "mean_net_1x_r": _r4(mu),
             "mean_net_3x_r": _r4(float(np.mean(n3))),
-            "cost_1x_pct_of_gross": round(sum_c1 / abs(sum_gross) * 100.0, 2) if sum_gross != 0 else None,
-            "swap_pct_of_gross": round(abs(sum_sw) / abs(sum_gross) * 100.0, 2) if sum_gross != 0 else None,
+            "cost_1x_pct_of_gross": round(sum_c1 / abs(sum_gross) * 100.0, 2)
+            if sum_gross != 0
+            else None,
+            "swap_pct_of_gross": round(abs(sum_sw) / abs(sum_gross) * 100.0, 2)
+            if sum_gross != 0
+            else None,
             "yearly": yearly_r,
         },
         "exit_buckets": exit_rows,
@@ -512,15 +644,25 @@ def _summarize_trades(trades: list[dict[str, Any]], *, span_years: float, rr_tar
             "mfe_ge_4r": _cut_stats(4.0),
             "sl_count": len(sl_rows),
             "sl_then_mfe_ge_2r": sl_then_2r,
-            "sl_then_mfe_ge_2r_pct": round(sl_then_2r / len(sl_rows) * 100.0, 2) if sl_rows else 0.0,
+            "sl_then_mfe_ge_2r_pct": round(sl_then_2r / len(sl_rows) * 100.0, 2)
+            if sl_rows
+            else 0.0,
         },
         "mae_mfe_quantiles": {
             "mae_p50_r": _r4(float(np.percentile([t["mae_r"] for t in trades], 50))),
             "mae_p90_r": _r4(float(np.percentile([t["mae_r"] for t in trades], 10))),
-            "mfe_in_p50_r": _r4(float(np.percentile([t["mfe_in_r"] for t in trades], 50))),
-            "mfe_in_p90_r": _r4(float(np.percentile([t["mfe_in_r"] for t in trades], 90))),
-            "mfe_horizon_p75_r": _r4(float(np.percentile([t["mfe_horizon_r"] for t in trades], 75))),
-            "mfe_horizon_p90_r": _r4(float(np.percentile([t["mfe_horizon_r"] for t in trades], 90))),
+            "mfe_in_p50_r": _r4(
+                float(np.percentile([t["mfe_in_r"] for t in trades], 50))
+            ),
+            "mfe_in_p90_r": _r4(
+                float(np.percentile([t["mfe_in_r"] for t in trades], 90))
+            ),
+            "mfe_horizon_p75_r": _r4(
+                float(np.percentile([t["mfe_horizon_r"] for t in trades], 75))
+            ),
+            "mfe_horizon_p90_r": _r4(
+                float(np.percentile([t["mfe_horizon_r"] for t in trades], 90))
+            ),
         },
         "sessions_utc": sessions,
         "rolling_expectancy": {
@@ -574,10 +716,17 @@ def _dev_grid_xau_or_btc(
         row: list[float | None] = []
         for lb in lookbacks:
             tr = [
-                t for t in _run_donchian_bars(
-                    bars, lookback=lb, sl_mult=sl, rr_target=rr_target,
-                    exit_mode=exit_mode, max_hold=max_hold, hurst_min=hurst_min,
-                    cost_fn=cost_fn, apply_btc_swap=apply_btc_swap,
+                t
+                for t in _run_donchian_bars(
+                    bars,
+                    lookback=lb,
+                    sl_mult=sl,
+                    rr_target=rr_target,
+                    exit_mode=exit_mode,
+                    max_hold=max_hold,
+                    hurst_min=hurst_min,
+                    cost_fn=cost_fn,
+                    apply_btc_swap=apply_btc_swap,
                 )
                 if t["era"] == "DEV_2020_2023"
             ]
@@ -599,15 +748,31 @@ def _dev_grid_xau_or_btc(
 
 
 def _dev_grid_nas(
-    bars: AssetBars, *, lookbacks: list[int], sl_mults: list[float], rr_target: float, exit_mode: str, max_hold: int
+    bars: AssetBars,
+    *,
+    lookbacks: list[int],
+    sl_mults: list[float],
+    rr_target: float,
+    exit_mode: str,
+    max_hold: int,
+    intraday_flat: IntradayFlatSchedule | None = None,
+    bar_seconds: int = 3600,
 ) -> dict[str, Any]:
     z: list[list[float | None]] = []
     for sl in sl_mults:
         row: list[float | None] = []
         for lb in lookbacks:
             tr = [
-                t for t in _run_nas_bars(
-                    bars, lookback=lb, sl_mult=sl, rr_target=rr_target, exit_mode=exit_mode, max_hold=max_hold
+                t
+                for t in _run_nas_bars(
+                    bars,
+                    lookback=lb,
+                    sl_mult=sl,
+                    rr_target=rr_target,
+                    exit_mode=exit_mode,
+                    max_hold=max_hold,
+                    intraday_flat=intraday_flat,
+                    bar_seconds=bar_seconds,
                 )
                 if t["era"] == "DEV_2020_2023"
             ]
@@ -636,14 +801,19 @@ def _paired_summary(active: dict[str, Any], fixed: dict[str, Any]) -> dict[str, 
         "active_mode_mean_1x_r": active["cost_waterfall_r"]["mean_net_1x_r"],
         "fixed_mode_mean_1x_r": fixed["cost_waterfall_r"]["mean_net_1x_r"],
         "delta_active_minus_fixed_r": _r4(
-            active["cost_waterfall_r"]["mean_net_1x_r"] - fixed["cost_waterfall_r"]["mean_net_1x_r"]
+            active["cost_waterfall_r"]["mean_net_1x_r"]
+            - fixed["cost_waterfall_r"]["mean_net_1x_r"]
         ),
-        "active_mfe_ge_3r_be_cuts": active["runner_chokehold"]["mfe_ge_3r"]["cut_by_be_trail"],
+        "active_mfe_ge_3r_be_cuts": active["runner_chokehold"]["mfe_ge_3r"][
+            "cut_by_be_trail"
+        ],
         "fixed_mfe_ge_3r_tp_hits": fixed["runner_chokehold"]["mfe_ge_3r"]["hit_tp"],
     }
 
 
-def _bottleneck_tags(summary: dict[str, Any], *, risk_pct: float | None, swap_status: str) -> list[str]:
+def _bottleneck_tags(
+    summary: dict[str, Any], *, risk_pct: float | None, swap_status: str
+) -> list[str]:
     tags: list[str] = []
     if summary.get("status") != "OK":
         return ["NO_TRADE_ANATOMY_DATA"]
@@ -657,12 +827,19 @@ def _bottleneck_tags(summary: dict[str, Any], *, risk_pct: float | None, swap_st
         tags.append("NEGATIVE_NET_EXPECTANCY_1X")
     elif cw["mean_net_3x_r"] <= 0:
         tags.append("FRAGILE_AT_3X_COST")
-    if cw["cost_1x_pct_of_gross"] is not None and abs(cw["cost_1x_pct_of_gross"]) >= 25.0:
+    if (
+        cw["cost_1x_pct_of_gross"] is not None
+        and abs(cw["cost_1x_pct_of_gross"]) >= 25.0
+    ):
         tags.append(f"HIGH_COST_DRAG ({cw['cost_1x_pct_of_gross']}%_of_gross)")
     if ch["mfe_ge_3r"]["cut_by_be_trail"] > 0:
-        tags.append(f"BE_TRAIL_CUTS_3R_RUNNERS ({ch['mfe_ge_3r']['cut_by_be_trail']}/{ch['mfe_ge_3r']['count']})")
+        tags.append(
+            f"BE_TRAIL_CUTS_3R_RUNNERS ({ch['mfe_ge_3r']['cut_by_be_trail']}/{ch['mfe_ge_3r']['count']})"
+        )
     if ch["mfe_ge_3r"]["cut_by_max_hold"] > 0:
-        tags.append(f"MAX_HOLD_CUTS_3R_RUNNERS ({ch['mfe_ge_3r']['cut_by_max_hold']}/{ch['mfe_ge_3r']['count']})")
+        tags.append(
+            f"MAX_HOLD_CUTS_3R_RUNNERS ({ch['mfe_ge_3r']['cut_by_max_hold']}/{ch['mfe_ge_3r']['count']})"
+        )
     if swap_status == "UNKNOWN":
         tags.append("SWAP_UNKNOWN")
     return tags
@@ -692,13 +869,18 @@ def _xau_spread_check(df: pd.DataFrame) -> dict[str, Any]:
 def _fixed_cost_fn(cost_1x: float, cost_3x: float) -> Any:
     def _fn(_entry: float) -> tuple[float, float]:
         return (cost_1x, cost_3x)
+
     return _fn
 
 
 def compute_all_anatomy(root: Path) -> dict[str, Any]:
     """Compute real trade-level anatomy & DEV plateau grids for supported instruments."""
     # Cleanly reuse existing rate regime loader (uses repo RATES_CSV)
-    rate_events = _load_rate_regime_series() if (root / RATES_CSV).exists() or RATES_CSV.exists() else []
+    rate_events = (
+        _load_rate_regime_series()
+        if (root / RATES_CSV).exists() or RATES_CSV.exists()
+        else []
+    )
     out: dict[str, Any] = {}
 
     # 1. XAUUSDm (calibrated canonical: dc=16, sl=2.25, rr=3.0, BE_TRAIL_1_5, max_hold=48, cost=0.34)
@@ -706,23 +888,68 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
     if xau_path.exists():
         df_xau = pd.read_parquet(xau_path)
         span_x = _parquet_span_years(df_xau)
-        xbars = precompute_bars(df_xau, lookbacks=(12, 16, 20, 24, 28), is_24_7=False, rate_events=rate_events)
+        xbars = precompute_bars(
+            df_xau,
+            lookbacks=(12, 16, 20, 24, 28),
+            is_24_7=False,
+            rate_events=rate_events,
+        )
         x_cost = _fixed_cost_fn(0.34, 1.02)
         x_active = _summarize_trades(
-            _run_donchian_bars(xbars, lookback=16, sl_mult=2.25, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48, hurst_min=0.0, cost_fn=x_cost, apply_btc_swap=False),
-            span_years=span_x, rr_target=3.0,
+            _run_donchian_bars(
+                xbars,
+                lookback=16,
+                sl_mult=2.25,
+                rr_target=3.0,
+                exit_mode="BE_TRAIL_1_5",
+                max_hold=48,
+                hurst_min=0.0,
+                cost_fn=x_cost,
+                apply_btc_swap=False,
+            ),
+            span_years=span_x,
+            rr_target=3.0,
         )
         x_fixed = _summarize_trades(
-            _run_donchian_bars(xbars, lookback=16, sl_mult=2.25, rr_target=3.0, exit_mode="FIXED", max_hold=48, hurst_min=0.0, cost_fn=x_cost, apply_btc_swap=False),
-            span_years=span_x, rr_target=3.0,
+            _run_donchian_bars(
+                xbars,
+                lookback=16,
+                sl_mult=2.25,
+                rr_target=3.0,
+                exit_mode="FIXED",
+                max_hold=48,
+                hurst_min=0.0,
+                cost_fn=x_cost,
+                apply_btc_swap=False,
+            ),
+            span_years=span_x,
+            rr_target=3.0,
         )
         x_exness = _summarize_trades(
-            _run_donchian_bars(xbars, lookback=16, sl_mult=2.25, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48, hurst_min=0.0, cost_fn=_fixed_cost_fn(0.60, 1.80), apply_btc_swap=False),
-            span_years=span_x, rr_target=3.0,
+            _run_donchian_bars(
+                xbars,
+                lookback=16,
+                sl_mult=2.25,
+                rr_target=3.0,
+                exit_mode="BE_TRAIL_1_5",
+                max_hold=48,
+                hurst_min=0.0,
+                cost_fn=_fixed_cost_fn(0.60, 1.80),
+                apply_btc_swap=False,
+            ),
+            span_years=span_x,
+            rr_target=3.0,
         )
         x_grid = _dev_grid_xau_or_btc(
-            xbars, lookbacks=[12, 16, 20, 24, 28], sl_mults=[1.5, 1.75, 2.0, 2.25, 2.5],
-            rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48, hurst_min=0.0, cost_fn=x_cost, apply_btc_swap=False,
+            xbars,
+            lookbacks=[12, 16, 20, 24, 28],
+            sl_mults=[1.5, 1.75, 2.0, 2.25, 2.5],
+            rr_target=3.0,
+            exit_mode="BE_TRAIL_1_5",
+            max_hold=48,
+            hurst_min=0.0,
+            cost_fn=x_cost,
+            apply_btc_swap=False,
         )
         out["XAUUSDm"] = {
             "status": "OK",
@@ -733,34 +960,79 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
             "exness_proxy_sensitivity_0_60": {
                 "mean_net_1x_r": x_exness["cost_waterfall_r"]["mean_net_1x_r"],
                 "mean_net_3x_r": x_exness["cost_waterfall_r"]["mean_net_3x_r"],
-                "cost_1x_pct_of_gross": x_exness["cost_waterfall_r"]["cost_1x_pct_of_gross"],
+                "cost_1x_pct_of_gross": x_exness["cost_waterfall_r"][
+                    "cost_1x_pct_of_gross"
+                ],
             },
             "active": x_active,
             "paired_fixed": x_fixed,
             "paired_comparison": _paired_summary(x_active, x_fixed),
             "plateau_grid_dev": x_grid,
-            "bottlenecks": _bottleneck_tags(x_active, risk_pct=0.25, swap_status="UNKNOWN"),
+            "bottlenecks": _bottleneck_tags(
+                x_active, risk_pct=0.25, swap_status="UNKNOWN"
+            ),
         }
     else:
-        out["XAUUSDm"] = {"status": "NO_DATA", "reason": "xauusdm_2015_2026_h4.parquet missing"}
+        out["XAUUSDm"] = {
+            "status": "NO_DATA",
+            "reason": "xauusdm_2015_2026_h4.parquet missing",
+        }
 
     # 2. USTECm (NAS100 calibrated: NAS_H1_DONCHIAN_NY_V1, lb=20, sl=2.25, rr=2.5, BE_TRAIL_1_5, max_hold=36)
     nas_path = root / "data/historical/ustecm_2016_2026_h1.parquet"
     if nas_path.exists():
+        nas_model = load_cost_model(
+            "USTECm", config_path=root / "config/cost_models.yaml"
+        )
+        nas_flat = nas_model.execution_profile.intraday_flat
+        nas_bar_s = timeframe_seconds(
+            nas_model.execution_profile.atr_trailing_timeframe
+        )
         df_nas = pd.read_parquet(nas_path)
         span_n = _parquet_span_years(df_nas)
-        nbars = precompute_asset_bars(df_nas, dc_periods=(14, 18, 20, 24, 28), ema_periods=(20,), rate_events=rate_events)
+        nbars = precompute_asset_bars(
+            df_nas,
+            dc_periods=(14, 18, 20, 24, 28),
+            ema_periods=(20,),
+            rate_events=rate_events,
+        )
         n_active = _summarize_trades(
-            _run_nas_bars(nbars, lookback=20, sl_mult=2.25, rr_target=2.5, exit_mode="BE_TRAIL_1_5", max_hold=36),
-            span_years=span_n, rr_target=2.5,
+            _run_nas_bars(
+                nbars,
+                lookback=20,
+                sl_mult=2.25,
+                rr_target=2.5,
+                exit_mode="BE_TRAIL_1_5",
+                max_hold=36,
+                intraday_flat=nas_flat,
+                bar_seconds=nas_bar_s,
+            ),
+            span_years=span_n,
+            rr_target=2.5,
         )
         n_fixed = _summarize_trades(
-            _run_nas_bars(nbars, lookback=20, sl_mult=2.25, rr_target=2.5, exit_mode="FIXED", max_hold=36),
-            span_years=span_n, rr_target=2.5,
+            _run_nas_bars(
+                nbars,
+                lookback=20,
+                sl_mult=2.25,
+                rr_target=2.5,
+                exit_mode="FIXED",
+                max_hold=36,
+                intraday_flat=nas_flat,
+                bar_seconds=nas_bar_s,
+            ),
+            span_years=span_n,
+            rr_target=2.5,
         )
         n_grid = _dev_grid_nas(
-            nbars, lookbacks=[14, 18, 20, 24, 28], sl_mults=[1.5, 1.75, 2.0, 2.25, 2.5],
-            rr_target=2.5, exit_mode="BE_TRAIL_1_5", max_hold=36,
+            nbars,
+            lookbacks=[14, 18, 20, 24, 28],
+            sl_mults=[1.5, 1.75, 2.0, 2.25, 2.5],
+            rr_target=2.5,
+            exit_mode="BE_TRAIL_1_5",
+            max_hold=36,
+            intraday_flat=nas_flat,
+            bar_seconds=nas_bar_s,
         )
         out["USTECm"] = {
             "status": "OK",
@@ -771,34 +1043,95 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
             "paired_fixed": n_fixed,
             "paired_comparison": _paired_summary(n_active, n_fixed),
             "plateau_grid_dev": n_grid,
-            "bottlenecks": _bottleneck_tags(n_active, risk_pct=0.15, swap_status="UNKNOWN"),
+            "bottlenecks": _bottleneck_tags(
+                n_active, risk_pct=0.15, swap_status="UNKNOWN"
+            ),
         }
     else:
-        out["USTECm"] = {"status": "NO_DATA", "reason": "ustecm_2016_2026_h1.parquet missing"}
+        out["USTECm"] = {
+            "status": "NO_DATA",
+            "reason": "ustecm_2016_2026_h1.parquet missing",
+        }
 
     # 3. BTCUSDm (Task #6 canonical dc=28, sl=2.0, rr=3.5, FIXED, mh=32, hurst=0.54 + Squeeze candidate)
     btc_path = root / "data/historical/btcusdt_binance_2017_2026_h4.parquet"
     if btc_path.exists():
         df_btc = pd.read_parquet(btc_path)
         span_b = _parquet_span_years(df_btc)
-        bbars = precompute_bars(df_btc, lookbacks=(16, 20, 24, 28, 32), is_24_7=True, rate_events=rate_events)
+        bbars = precompute_bars(
+            df_btc,
+            lookbacks=(16, 20, 24, 28, 32),
+            is_24_7=True,
+            rate_events=rate_events,
+        )
         b_fixed = _summarize_trades(
-            _run_donchian_bars(bbars, lookback=28, sl_mult=2.0, rr_target=3.5, exit_mode="FIXED", max_hold=32, hurst_min=0.54, cost_fn=proportional_btc_cost, apply_btc_swap=True),
-            span_years=span_b, rr_target=3.5,
+            _run_donchian_bars(
+                bbars,
+                lookback=28,
+                sl_mult=2.0,
+                rr_target=3.5,
+                exit_mode="FIXED",
+                max_hold=32,
+                hurst_min=0.54,
+                cost_fn=proportional_btc_cost,
+                apply_btc_swap=True,
+            ),
+            span_years=span_b,
+            rr_target=3.5,
         )
         b_trail = _summarize_trades(
-            _run_donchian_bars(bbars, lookback=28, sl_mult=2.0, rr_target=3.5, exit_mode="BE_TRAIL_1_5", max_hold=32, hurst_min=0.54, cost_fn=proportional_btc_cost, apply_btc_swap=True),
-            span_years=span_b, rr_target=3.5,
+            _run_donchian_bars(
+                bbars,
+                lookback=28,
+                sl_mult=2.0,
+                rr_target=3.5,
+                exit_mode="BE_TRAIL_1_5",
+                max_hold=32,
+                hurst_min=0.54,
+                cost_fn=proportional_btc_cost,
+                apply_btc_swap=True,
+            ),
+            span_years=span_b,
+            rr_target=3.5,
         )
         # Squeeze expansion candidate (exact stage1_winner from data/btcusd_alpha_report.json)
-        sq_bars = precompute_btc_bars(df_btc, dc_periods=(16, 20, 24), ema_periods=(20,))
-        sq_spec_f = AlphaSpec("BTC_SQUEEZE_EXPANSION_V1", lookback=16, sl_mult=2.0, rr_target=3.0, exit_mode="FIXED", hurst_min=0.50, max_hold=36)
-        sq_spec_t = AlphaSpec("BTC_SQUEEZE_EXPANSION_V1", lookback=16, sl_mult=2.0, rr_target=3.0, exit_mode="BE_TRAIL_1_5", hurst_min=0.50, max_hold=36)
-        sq_fixed = _summarize_trades(_run_btc_squeeze(sq_bars, sq_spec_f), span_years=span_b, rr_target=3.0)
-        sq_trail = _summarize_trades(_run_btc_squeeze(sq_bars, sq_spec_t), span_years=span_b, rr_target=3.0)
+        sq_bars = precompute_btc_bars(
+            df_btc, dc_periods=(16, 20, 24), ema_periods=(20,)
+        )
+        sq_spec_f = AlphaSpec(
+            "BTC_SQUEEZE_EXPANSION_V1",
+            lookback=16,
+            sl_mult=2.0,
+            rr_target=3.0,
+            exit_mode="FIXED",
+            hurst_min=0.50,
+            max_hold=36,
+        )
+        sq_spec_t = AlphaSpec(
+            "BTC_SQUEEZE_EXPANSION_V1",
+            lookback=16,
+            sl_mult=2.0,
+            rr_target=3.0,
+            exit_mode="BE_TRAIL_1_5",
+            hurst_min=0.50,
+            max_hold=36,
+        )
+        sq_fixed = _summarize_trades(
+            _run_btc_squeeze(sq_bars, sq_spec_f), span_years=span_b, rr_target=3.0
+        )
+        sq_trail = _summarize_trades(
+            _run_btc_squeeze(sq_bars, sq_spec_t), span_years=span_b, rr_target=3.0
+        )
         b_grid = _dev_grid_xau_or_btc(
-            bbars, lookbacks=[16, 20, 24, 28, 32], sl_mults=[1.5, 2.0, 2.5, 3.0],
-            rr_target=3.5, exit_mode="FIXED", max_hold=32, hurst_min=0.54, cost_fn=proportional_btc_cost, apply_btc_swap=True,
+            bbars,
+            lookbacks=[16, 20, 24, 28, 32],
+            sl_mults=[1.5, 2.0, 2.5, 3.0],
+            rr_target=3.5,
+            exit_mode="FIXED",
+            max_hold=32,
+            hurst_min=0.54,
+            cost_fn=proportional_btc_cost,
+            apply_btc_swap=True,
         )
         out["BTCUSDm"] = {
             "status": "OK",
@@ -811,26 +1144,45 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
             "candidate_squeeze_fixed": sq_fixed,
             "candidate_squeeze_be_trail": sq_trail,
             "plateau_grid_dev": b_grid,
-            "bottlenecks": _bottleneck_tags(b_fixed, risk_pct=0.0, swap_status="VERIFIED"),
+            "bottlenecks": _bottleneck_tags(
+                b_fixed, risk_pct=0.0, swap_status="VERIFIED"
+            ),
         }
     else:
-        out["BTCUSDm"] = {"status": "NO_DATA", "reason": "btcusdt_binance_2017_2026_h4.parquet missing"}
+        out["BTCUSDm"] = {
+            "status": "NO_DATA",
+            "reason": "btcusdt_binance_2017_2026_h4.parquet missing",
+        }
 
     # 4. USDJPYm — ARCH06_LONG_SHORT_BE_TRAIL_1_5 (TSMOM 120b, z=0.5, SL=2.5, RR=3.0, BE_TRAIL_1_5, MH=48)
     jpy_path = root / "data/historical/usdjpym_2016_2026_h4.parquet"
     cost_yaml = root / "config/cost_models.yaml"
     if jpy_path.exists() and cost_yaml.exists():
-        from engine.shared.cost_model import compute_symmetrical_cost_r, load_cost_model
+        from engine.shared.cost_model import compute_symmetrical_cost_r
         from scripts.falsify_usdjpy_h4 import _build_arch06_signals, _load_bars
 
         jpy_model = load_cost_model("USDJPYm", config_path=cost_yaml)
         jpy_bars = _load_bars(jpy_path)
-        span_j = max(0.1, (int(jpy_bars.epochs[-1]) - int(jpy_bars.epochs[0])) / (365.25 * 86400.0))
+        span_j = max(
+            0.1,
+            (int(jpy_bars.epochs[-1]) - int(jpy_bars.epochs[0])) / (365.25 * 86400.0),
+        )
 
         def _run_usdjpy_arch06(
-            *, mom_lb: int, sl_mult: float, rr_target: float, exit_mode: str, max_hold: int
+            *,
+            mom_lb: int,
+            sl_mult: float,
+            rr_target: float,
+            exit_mode: str,
+            max_hold: int,
         ) -> list[dict[str, Any]]:
-            sigs = _build_arch06_signals(jpy_bars, mom_lb=mom_lb, z_thresh=0.5, vol_pct_floor=0.25, long_only=False)
+            sigs = _build_arch06_signals(
+                jpy_bars,
+                mom_lb=mom_lb,
+                z_thresh=0.5,
+                vol_pct_floor=0.25,
+                long_only=False,
+            )
             n_b = len(jpy_bars.c)
             next_free = 0
             rows: list[dict[str, Any]] = []
@@ -838,39 +1190,77 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
                 if idx < next_free:
                     continue
                 sig = int(sigs[idx])
-                if sig == 0 or not math.isfinite(jpy_bars.atr[idx]) or float(jpy_bars.atr[idx]) <= 0.0:
+                if (
+                    sig == 0
+                    or not math.isfinite(jpy_bars.atr[idx])
+                    or float(jpy_bars.atr[idx]) <= 0.0
+                ):
                     continue
                 entry = float(jpy_bars.o[idx + 1])
                 sl_d = sl_mult * float(jpy_bars.atr[idx])
                 c1_px = entry * (jpy_model.total_roundtrip_bps / 10_000.0)
                 c3_px = c1_px * 3.0
                 tr, next_free = _simulate_trade_detail(
-                    o=jpy_bars.o, h=jpy_bars.h, l=jpy_bars.l, c=jpy_bars.c,
-                    atr_arr=jpy_bars.atr, epochs=jpy_bars.epochs, i=idx, sig=sig,
-                    sl_mult=sl_mult, rr_target=rr_target, exit_mode=exit_mode,
-                    max_hold=max_hold, cost_1x_px=c1_px, cost_3x_px=c3_px, apply_btc_swap=False,
+                    o=jpy_bars.o,
+                    h=jpy_bars.h,
+                    l=jpy_bars.l,
+                    c=jpy_bars.c,
+                    atr_arr=jpy_bars.atr,
+                    epochs=jpy_bars.epochs,
+                    i=idx,
+                    sig=sig,
+                    sl_mult=sl_mult,
+                    rr_target=rr_target,
+                    exit_mode=exit_mode,
+                    max_hold=max_hold,
+                    cost_1x_px=c1_px,
+                    cost_3x_px=c3_px,
+                    apply_btc_swap=False,
                 )
                 # Apply verified SSOT proportional Exness swap (3x Wed, business-day rollover)
-                exit_ep = int(datetime.strptime(tr["exit_utc"], "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp())
+                exit_ep = int(
+                    datetime.strptime(tr["exit_utc"], "%Y-%m-%d %H:%M")
+                    .replace(tzinfo=UTC)
+                    .timestamp()
+                )
                 _, swap_r, _ = compute_symmetrical_cost_r(
-                    entry_px=entry, sl_dist=sl_d, entry_epoch=int(tr["epoch_s"]),
-                    exit_epoch=exit_ep, direction=sig, model=jpy_model, cost_mult=1.0,
+                    entry_px=entry,
+                    sl_dist=sl_d,
+                    entry_epoch=int(tr["epoch_s"]),
+                    exit_epoch=exit_ep,
+                    direction=sig,
+                    model=jpy_model,
+                    cost_mult=1.0,
                 )
                 tr["swap_r"] = round(float(swap_r), 4)
-                tr["net_1x_r"] = round(float(tr["gross_r"]) - float(tr["cost_1x_r"]) + float(swap_r), 4)
-                tr["net_3x_r"] = round(float(tr["gross_r"]) - float(tr["cost_3x_r"]) + float(swap_r), 4)
+                tr["net_1x_r"] = round(
+                    float(tr["gross_r"]) - float(tr["cost_1x_r"]) + float(swap_r), 4
+                )
+                tr["net_3x_r"] = round(
+                    float(tr["gross_r"]) - float(tr["cost_3x_r"]) + float(swap_r), 4
+                )
                 tr["adx"] = 0.0
                 tr["atr_ratio"] = 1.0
                 rows.append(tr)
             return rows
 
         j_active = _summarize_trades(
-            _run_usdjpy_arch06(mom_lb=120, sl_mult=2.5, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48),
-            span_years=span_j, rr_target=3.0,
+            _run_usdjpy_arch06(
+                mom_lb=120,
+                sl_mult=2.5,
+                rr_target=3.0,
+                exit_mode="BE_TRAIL_1_5",
+                max_hold=48,
+            ),
+            span_years=span_j,
+            rr_target=3.0,
         )
         j_fixed = _summarize_trades(
-            _run_usdjpy_arch06(mom_lb=120, sl_mult=2.5, rr_target=3.0, exit_mode="FIXED", max_hold=48),
-            span_years=span_j, rr_target=3.0,
+            _run_usdjpy_arch06(
+                mom_lb=120, sl_mult=2.5, rr_target=3.0, exit_mode="FIXED", max_hold=48
+            ),
+            span_years=span_j,
+            rr_target=3.0,
         )
         j_lbs = [60, 90, 120, 150, 180]
         j_sls = [1.75, 2.0, 2.5, 3.0, 3.5]
@@ -879,10 +1269,21 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
             j_row: list[float | None] = []
             for lb_m in j_lbs:
                 dev_tr = [
-                    t for t in _run_usdjpy_arch06(mom_lb=lb_m, sl_mult=sl_m, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48)
+                    t
+                    for t in _run_usdjpy_arch06(
+                        mom_lb=lb_m,
+                        sl_mult=sl_m,
+                        rr_target=3.0,
+                        exit_mode="BE_TRAIL_1_5",
+                        max_hold=48,
+                    )
                     if t["era"] == "DEV_2020_2023"
                 ]
-                j_row.append(_r4(float(np.mean([t["net_1x_r"] for t in dev_tr]))) if dev_tr else None)
+                j_row.append(
+                    _r4(float(np.mean([t["net_1x_r"] for t in dev_tr])))
+                    if dev_tr
+                    else None
+                )
             j_z.append(j_row)
         j_flat = [v for row in j_z for v in row if v is not None]
         j_grid = {
@@ -893,7 +1294,11 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
             "x": j_lbs,
             "y": j_sls,
             "z": j_z,
-            "positive_cell_frac": round(sum(1 for v in j_flat if v > 0) / len(j_flat), 3) if j_flat else None,
+            "positive_cell_frac": round(
+                sum(1 for v in j_flat if v > 0) / len(j_flat), 3
+            )
+            if j_flat
+            else None,
             "window": "DEV_2020_2023_ONLY",
         }
         out["USDJPYm"] = {
@@ -909,7 +1314,9 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
             "paired_fixed": j_fixed,
             "paired_comparison": _paired_summary(j_active, j_fixed),
             "plateau_grid_dev": j_grid,
-            "bottlenecks": _bottleneck_tags(j_active, risk_pct=0.12, swap_status="VERIFIED"),
+            "bottlenecks": _bottleneck_tags(
+                j_active, risk_pct=0.12, swap_status="VERIFIED"
+            ),
         }
     else:
         out["USDJPYm"] = {
@@ -925,9 +1332,13 @@ def build_diagnostic_summary(payload: dict[str, Any]) -> dict[str, Any]:
     inst_out: dict[str, Any] = {}
     for key, inst in payload["instruments"].items():
         an_raw = inst.get("anatomy")
-        an: dict[str, Any] = an_raw if isinstance(an_raw, dict) else {"status": "NO_DATA"}
+        an: dict[str, Any] = (
+            an_raw if isinstance(an_raw, dict) else {"status": "NO_DATA"}
+        )
         active_raw = an.get("active") if an.get("status") == "OK" else None
-        active: dict[str, Any] | None = active_raw if isinstance(active_raw, dict) else None
+        active: dict[str, Any] | None = (
+            active_raw if isinstance(active_raw, dict) else None
+        )
         entry: dict[str, Any] = {
             "verdict": inst["status"]["verdict"],
             "swap_status": inst["status"]["swap"],
@@ -957,7 +1368,9 @@ def build_diagnostic_summary(payload: dict[str, Any]) -> dict[str, Any]:
             entry["paired_comparison"] = an.get("paired_comparison")
             if "exness_spread_check" in an:
                 entry["exness_spread_check"] = an["exness_spread_check"]
-                entry["exness_proxy_sensitivity_0_60"] = an["exness_proxy_sensitivity_0_60"]
+                entry["exness_proxy_sensitivity_0_60"] = an[
+                    "exness_proxy_sensitivity_0_60"
+                ]
             if "candidate_squeeze_fixed" in an:
                 sqf: dict[str, Any] = an["candidate_squeeze_fixed"]
                 sqt: dict[str, Any] = an["candidate_squeeze_be_trail"]
@@ -968,7 +1381,16 @@ def build_diagnostic_summary(payload: dict[str, Any]) -> dict[str, Any]:
                         "trades_per_week": sqf.get("trades_per_week"),
                         "cost_waterfall_r": {
                             k: sqf["cost_waterfall_r"][k]
-                            for k in ("mean_gross_r", "mean_cost_1x_r", "mean_cost_3x_r", "mean_swap_r", "mean_net_1x_r", "mean_net_3x_r", "cost_1x_pct_of_gross", "swap_pct_of_gross")
+                            for k in (
+                                "mean_gross_r",
+                                "mean_cost_1x_r",
+                                "mean_cost_3x_r",
+                                "mean_swap_r",
+                                "mean_net_1x_r",
+                                "mean_net_3x_r",
+                                "cost_1x_pct_of_gross",
+                                "swap_pct_of_gross",
+                            )
                         },
                         "exit_buckets": sqf.get("exit_buckets"),
                         "runner_chokehold": sqf.get("runner_chokehold"),
@@ -978,7 +1400,16 @@ def build_diagnostic_summary(payload: dict[str, Any]) -> dict[str, Any]:
                         "trades_per_week": sqt.get("trades_per_week"),
                         "cost_waterfall_r": {
                             k: sqt["cost_waterfall_r"][k]
-                            for k in ("mean_gross_r", "mean_cost_1x_r", "mean_cost_3x_r", "mean_swap_r", "mean_net_1x_r", "mean_net_3x_r", "cost_1x_pct_of_gross", "swap_pct_of_gross")
+                            for k in (
+                                "mean_gross_r",
+                                "mean_cost_1x_r",
+                                "mean_cost_3x_r",
+                                "mean_swap_r",
+                                "mean_net_1x_r",
+                                "mean_net_3x_r",
+                                "cost_1x_pct_of_gross",
+                                "swap_pct_of_gross",
+                            )
                         },
                         "exit_buckets": sqt.get("exit_buckets"),
                         "runner_chokehold": sqt.get("runner_chokehold"),
@@ -1008,7 +1439,9 @@ def build_diagnostic_summary(payload: dict[str, Any]) -> dict[str, Any]:
             "real_status": payload["portfolio"]["real"]["status"],
             "real_message": payload["portfolio"]["real"]["message"],
             "correlation": payload["portfolio"]["correlation"],
-            "recommended_portfolio_xau_nas": payload["portfolio"]["exposure"]["recommended"],
+            "recommended_portfolio_xau_nas": payload["portfolio"]["exposure"][
+                "recommended"
+            ],
         },
         "instruments": inst_out,
     }

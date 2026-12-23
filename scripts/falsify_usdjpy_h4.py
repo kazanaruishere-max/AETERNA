@@ -87,12 +87,19 @@ def _load_bars(path: Path) -> BarData:
     df = pd.read_parquet(path)
     ts_col = "timestamp_utc" if "timestamp_utc" in df.columns else "ts"
     ts = pd.to_datetime(df[ts_col], utc=True)
-    df = df.assign(_ts=ts).sort_values("_ts").drop_duplicates(subset=["_ts"]).reset_index(drop=True)
+    df = (
+        df.assign(_ts=ts)
+        .sort_values("_ts")
+        .drop_duplicates(subset=["_ts"])
+        .reset_index(drop=True)
+    )
     o = pd.to_numeric(df["open"], errors="coerce").to_numpy(dtype=float)
     h = pd.to_numeric(df["high"], errors="coerce").to_numpy(dtype=float)
     l = pd.to_numeric(df["low"], errors="coerce").to_numpy(dtype=float)
     c = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
-    atr = calculate_atr(pd.Series(h), pd.Series(l), pd.Series(c), period=14).to_numpy(dtype=float)
+    atr = calculate_atr(pd.Series(h), pd.Series(l), pd.Series(c), period=14).to_numpy(
+        dtype=float
+    )
     epochs = (
         (df["_ts"] - pd.Timestamp("1970-01-01", tz="UTC"))
         .dt.total_seconds()
@@ -132,17 +139,31 @@ def _build_arch06_signals(
     """Candidate B (ARCH-06): Causal volatility-scaled TSMOM (Kakushadze & Serur Sec. 10.4)."""
     log_c = np.log(np.maximum(bars.c, 1e-12))
     ret1 = np.diff(log_c, prepend=log_c[0])
-    vol = pd.Series(ret1).rolling(mom_lb, min_periods=max(20, mom_lb // 2)).std().to_numpy(dtype=float)
+    vol = (
+        pd.Series(ret1)
+        .rolling(mom_lb, min_periods=max(20, mom_lb // 2))
+        .std()
+        .to_numpy(dtype=float)
+    )
     mom = np.full(len(bars.c), np.nan, dtype=float)
     mom[mom_lb:] = log_c[mom_lb:] - log_c[:-mom_lb]
     denom = vol * math.sqrt(float(mom_lb))
     z_mom = np.where(denom > 1e-12, mom / denom, np.nan)
 
-    atr_pct = pd.Series(bars.atr).rolling(240, min_periods=60).rank(pct=True).to_numpy(dtype=float)
+    atr_pct = (
+        pd.Series(bars.atr)
+        .rolling(240, min_periods=60)
+        .rank(pct=True)
+        .to_numpy(dtype=float)
+    )
     sig = np.zeros(len(bars.c), dtype=int)
     start = max(mom_lb + 20, 250)
     for i in range(start, len(bars.c)):
-        if not (math.isfinite(z_mom[i]) and math.isfinite(z_mom[i - 1]) and math.isfinite(atr_pct[i])):
+        if not (
+            math.isfinite(z_mom[i])
+            and math.isfinite(z_mom[i - 1])
+            and math.isfinite(atr_pct[i])
+        ):
             continue
         if atr_pct[i] < vol_pct_floor:
             continue
@@ -169,7 +190,11 @@ def _simulate_signals(
     n_bars = len(bars.c)
     next_free = 0
     trail_mult = 1.5 if exit_mode == "BE_TRAIL_1_5" else 0.0
-    rng = np.random.default_rng(random_sign_seed) if random_sign_seed is not None else None
+    rng = (
+        np.random.default_rng(random_sign_seed)
+        if random_sign_seed is not None
+        else None
+    )
     trades: list[dict[str, Any]] = []
     for i in range(n_bars - max_hold - 1):
         if i < next_free:
@@ -209,7 +234,10 @@ def _simulate_signals(
                 if trail_mult > 0.0:
                     peak_px = max(peak_px, hk)
                     if (peak_px - entry) >= sl_d and math.isfinite(bars.atr[k]):
-                        stop_px = max(stop_px, max(entry, peak_px - trail_mult * float(bars.atr[k])))
+                        stop_px = max(
+                            stop_px,
+                            max(entry, peak_px - trail_mult * float(bars.atr[k])),
+                        )
             else:
                 if hk >= stop_px:
                     raw_r = (entry - stop_px) / sl_d
@@ -222,40 +250,55 @@ def _simulate_signals(
                 if trail_mult > 0.0:
                     peak_px = min(peak_px, lk)
                     if (entry - peak_px) >= sl_d and math.isfinite(bars.atr[k]):
-                        stop_px = min(stop_px, min(entry, peak_px + trail_mult * float(bars.atr[k])))
+                        stop_px = min(
+                            stop_px,
+                            min(entry, peak_px + trail_mult * float(bars.atr[k])),
+                        )
         if exit_reason == "MAX_HOLD":
             raw_r = (sig * (float(bars.c[exit_k]) - entry)) / sl_d
 
         exit_ep = int(bars.epochs[exit_k])
         c1_r, swap_r, tot1_r = compute_symmetrical_cost_r(
-            entry_px=entry, sl_dist=sl_d, entry_epoch=entry_ep, exit_epoch=exit_ep,
-            direction=sig, model=model, cost_mult=1.0,
+            entry_px=entry,
+            sl_dist=sl_d,
+            entry_epoch=entry_ep,
+            exit_epoch=exit_ep,
+            direction=sig,
+            model=model,
+            cost_mult=1.0,
         )
         c3_r, _, tot3_r = compute_symmetrical_cost_r(
-            entry_px=entry, sl_dist=sl_d, entry_epoch=entry_ep, exit_epoch=exit_ep,
-            direction=sig, model=model, cost_mult=3.0,
+            entry_px=entry,
+            sl_dist=sl_d,
+            entry_epoch=entry_ep,
+            exit_epoch=exit_ep,
+            direction=sig,
+            model=model,
+            cost_mult=3.0,
         )
         units = count_business_rollovers(
             entry_ep, exit_ep, model.triple_python_weekday, is_24_7=model.is_24_7
         )
         exit_dt = datetime.fromtimestamp(exit_ep, tz=UTC)
-        trades.append({
-            "entry_epoch": entry_ep,
-            "exit_epoch": exit_ep,
-            "exit_date": exit_dt.date().isoformat(),
-            "year": exit_dt.year,
-            "era": _era(entry_ep),
-            "side": "LONG" if sig == 1 else "SHORT",
-            "exit_reason": exit_reason,
-            "swap_units": units,
-            "raw_r": float(raw_r),
-            "spread_slip_1x_r": float(c1_r),
-            "spread_slip_3x_r": float(c3_r),
-            "swap_r": float(swap_r),
-            "net_1x_noswap_r": float(raw_r - c1_r),
-            "net_1x_swap_r": float(raw_r - tot1_r),
-            "net_3x_swap_r": float(raw_r - tot3_r),
-        })
+        trades.append(
+            {
+                "entry_epoch": entry_ep,
+                "exit_epoch": exit_ep,
+                "exit_date": exit_dt.date().isoformat(),
+                "year": exit_dt.year,
+                "era": _era(entry_ep),
+                "side": "LONG" if sig == 1 else "SHORT",
+                "exit_reason": exit_reason,
+                "swap_units": units,
+                "raw_r": float(raw_r),
+                "spread_slip_1x_r": float(c1_r),
+                "spread_slip_3x_r": float(c3_r),
+                "swap_r": float(swap_r),
+                "net_1x_noswap_r": float(raw_r - c1_r),
+                "net_1x_swap_r": float(raw_r - tot1_r),
+                "net_3x_swap_r": float(raw_r - tot3_r),
+            }
+        )
         next_free = exit_k + 1
     return trades
 
@@ -296,13 +339,33 @@ def _evaluate_variant(
     oos_3x = np.asarray([t["net_3x_swap_r"] for t in oos_tr], dtype=float)
     oos_yrs = np.asarray([t["year"] for t in oos_tr], dtype=int)
     ctrl_oos_1x = np.asarray(
-        [t["net_1x_swap_r"] for t in control_trades if t["era"] != "PRE_2020"], dtype=float
+        [t["net_1x_swap_r"] for t in control_trades if t["era"] != "PRE_2020"],
+        dtype=float,
     )
 
     ci_lo, ci_hi = bootstrap_uplift_ci95(oos_1x, ctrl_oos_1x, n_boot=1000, seed=42)
     ann_oos = annual_positive_fraction(oos_1x, oos_yrs)
-    sleeve_eval = evaluate_falsifier_gate(oos_1x, oos_yrs, ctrl_oos_1x, mode="PORTFOLIO_SLEEVE_GATE")
-    standalone_eval = evaluate_falsifier_gate(oos_1x, oos_yrs, ctrl_oos_1x, mode="STANDALONE_GATE")
+    oos_span = (
+        max(0.1, (anchor_dates[-1] - anchor_dates[0]).days / 365.25)
+        if anchor_dates
+        else 0.1
+    )
+    sleeve_eval = evaluate_falsifier_gate(
+        oos_1x,
+        oos_yrs,
+        ctrl_oos_1x,
+        mode="PORTFOLIO_SLEEVE_GATE",
+        net_3x_r=oos_3x,
+        span_years=oos_span,
+    )
+    standalone_eval = evaluate_falsifier_gate(
+        oos_1x,
+        oos_yrs,
+        ctrl_oos_1x,
+        mode="STANDALONE_GATE",
+        net_3x_r=oos_3x,
+        span_years=oos_span,
+    )
 
     by_era: dict[str, Any] = {}
     for era_name in ("PRE_2020", "DEV_2020_2023", "RECENCY_2024_2026"):
@@ -311,7 +374,9 @@ def _evaluate_variant(
             "noswap_1x": _stats([t["net_1x_noswap_r"] for t in sub]),
             "swap_1x": _stats([t["net_1x_swap_r"] for t in sub]),
             "swap_3x": _stats([t["net_3x_swap_r"] for t in sub]),
-            "mean_swap_r": _r4(float(np.mean([t["swap_r"] for t in sub]))) if sub else None,
+            "mean_swap_r": _r4(float(np.mean([t["swap_r"] for t in sub])))
+            if sub
+            else None,
         }
 
     # Realized daily strategy return correlation vs 3-sleeve anchors (OOS 2020-2026)
@@ -337,19 +402,31 @@ def _evaluate_variant(
     if len(oos_tr) < sleeve_gate.min_trades:
         reasons.append(f"LOW_TRADES(n_oos={len(oos_tr)}<{sleeve_gate.min_trades})")
     if oos_tpy < sleeve_gate.min_trades_per_year:
-        reasons.append(f"LOW_FREQUENCY({oos_tpy:.1f}/yr<{sleeve_gate.min_trades_per_year})")
+        reasons.append(
+            f"LOW_FREQUENCY({oos_tpy:.1f}/yr<{sleeve_gate.min_trades_per_year})"
+        )
     if oos_mean_1x <= sleeve_gate.min_mean_r:
-        noswap_m = float(np.mean([t["net_1x_noswap_r"] for t in oos_tr])) if oos_tr else 0.0
+        noswap_m = (
+            float(np.mean([t["net_1x_noswap_r"] for t in oos_tr])) if oos_tr else 0.0
+        )
         if noswap_m > sleeve_gate.min_mean_r:
-            reasons.append(f"SWAP_DRAG(noswap={noswap_m:.4f}R->swap={oos_mean_1x:.4f}R)")
+            reasons.append(
+                f"SWAP_DRAG(noswap={noswap_m:.4f}R->swap={oos_mean_1x:.4f}R)"
+            )
         else:
-            reasons.append(f"ENTRY_NO_EDGE(mean_1x={oos_mean_1x:.4f}R<={sleeve_gate.min_mean_r})")
+            reasons.append(
+                f"ENTRY_NO_EDGE(mean_1x={oos_mean_1x:.4f}R<={sleeve_gate.min_mean_r})"
+            )
     if sleeve_gate.require_3x_positive and oos_mean_3x <= 0.0:
         reasons.append(f"COST_3X_NON_POSITIVE({oos_mean_3x:.4f}R)")
     if ann_oos < sleeve_gate.min_annual_pos_frac:
-        reasons.append(f"LOW_ANN_STABILITY({ann_oos:.2f}<{sleeve_gate.min_annual_pos_frac})")
+        reasons.append(
+            f"LOW_ANN_STABILITY({ann_oos:.2f}<{sleeve_gate.min_annual_pos_frac})"
+        )
     if max_abs_corr >= sleeve_gate.max_daily_corr:
-        reasons.append(f"CORR_BREACH(max_abs_corr={max_abs_corr:.4f}>={sleeve_gate.max_daily_corr})")
+        reasons.append(
+            f"CORR_BREACH(max_abs_corr={max_abs_corr:.4f}>={sleeve_gate.max_daily_corr})"
+        )
     rec_mean = by_era["RECENCY_2024_2026"]["swap_1x"]["mean_r"]
     dev_mean = by_era["DEV_2020_2023"]["swap_1x"]["mean_r"]
     era_note = "OK"
@@ -368,7 +445,9 @@ def _evaluate_variant(
             "before_swap_1x": _stats([t["net_1x_noswap_r"] for t in trades]),
             "after_swap_1x": _stats([t["net_1x_swap_r"] for t in trades]),
             "after_swap_3x": _stats([t["net_3x_swap_r"] for t in trades]),
-            "mean_swap_r": _r4(float(np.mean([t["swap_r"] for t in trades]))) if trades else None,
+            "mean_swap_r": _r4(float(np.mean([t["swap_r"] for t in trades])))
+            if trades
+            else None,
             "total_swap_units": int(sum(t["swap_units"] for t in trades)),
             "ann_pos_frac": round(annual_positive_fraction(full_1x, full_yrs), 3),
         },
@@ -379,11 +458,15 @@ def _evaluate_variant(
             "before_swap_1x": _stats([t["net_1x_noswap_r"] for t in oos_tr]),
             "after_swap_1x": _stats([t["net_1x_swap_r"] for t in oos_tr]),
             "after_swap_3x": _stats([t["net_3x_swap_r"] for t in oos_tr]),
-            "mean_swap_r": _r4(float(np.mean([t["swap_r"] for t in oos_tr]))) if oos_tr else None,
+            "mean_swap_r": _r4(float(np.mean([t["swap_r"] for t in oos_tr])))
+            if oos_tr
+            else None,
             "ann_pos_frac": round(ann_oos, 3),
             "uplift_vs_random_sign_ci95_low": _r4(ci_lo),
             "uplift_vs_random_sign_ci95_high": _r4(ci_hi),
-            "random_sign_ctrl_mean_1x_r": _r4(float(np.mean(ctrl_oos_1x))) if len(ctrl_oos_1x) else None,
+            "random_sign_ctrl_mean_1x_r": _r4(float(np.mean(ctrl_oos_1x)))
+            if len(ctrl_oos_1x)
+            else None,
             "sleeve_gate_verdict": sleeve_eval["verdict"],
             "standalone_gate_verdict": standalone_eval["verdict"],
         },
@@ -406,14 +489,32 @@ def _load_3sleeve_anchor_daily(root: Path) -> tuple[list[date], dict[str, np.nda
     from scripts.walkforward_long_horizon import RATES_CSV, _load_rate_regime_series
 
     cost_yaml = root / DEFAULT_COST_YAML
-    rate_events = _load_rate_regime_series() if (root / RATES_CSV).exists() or RATES_CSV.exists() else []
+    rate_events = (
+        _load_rate_regime_series()
+        if (root / RATES_CSV).exists() or RATES_CSV.exists()
+        else []
+    )
     xau_m = load_cost_model("XAUUSDm", config_path=cost_yaml)
     nas_m = load_cost_model("USTECm", config_path=cost_yaml)
     btc_m = load_cost_model("BTCUSDm", config_path=cost_yaml)
 
-    xb = precompute_bars(pd.read_parquet(root / "data/historical/xauusdm_2015_2026_h4.parquet"), lookbacks=(16,), is_24_7=xau_m.is_24_7, rate_events=rate_events)
-    nb = precompute_asset_bars(pd.read_parquet(root / "data/historical/ustecm_2016_2026_h1.parquet"), dc_periods=(20,), ema_periods=(20,), rate_events=rate_events)
-    bb = precompute_btc_bars(pd.read_parquet(root / "data/historical/btcusdt_binance_2017_2026_h4.parquet"), dc_periods=(16,), ema_periods=(20,))
+    xb = precompute_bars(
+        pd.read_parquet(root / "data/historical/xauusdm_2015_2026_h4.parquet"),
+        lookbacks=(16,),
+        is_24_7=xau_m.is_24_7,
+        rate_events=rate_events,
+    )
+    nb = precompute_asset_bars(
+        pd.read_parquet(root / "data/historical/ustecm_2016_2026_h1.parquet"),
+        dc_periods=(20,),
+        ema_periods=(20,),
+        rate_events=rate_events,
+    )
+    bb = precompute_btc_bars(
+        pd.read_parquet(root / "data/historical/btcusdt_binance_2017_2026_h4.parquet"),
+        dc_periods=(16,),
+        ema_periods=(20,),
+    )
 
     shared_end = min(int(xb.epochs[-1]), int(nb.epochs[-1]), int(bb.epochs[-1]))
     d0 = datetime.fromtimestamp(EPOCH_2020, tz=UTC).date()
@@ -428,28 +529,94 @@ def _load_3sleeve_anchor_daily(root: Path) -> tuple[list[date], dict[str, np.nda
             xs[i] = 1
         elif np.isfinite(x_lo[i]) and xb.c[i] < x_lo[i]:
             xs[i] = -1
-    xt = _simulate_sleeve(sleeve_name="XAUUSDm", o=xb.o, h=xb.h, l=xb.l, c=xb.c, atr=xb.atr, epochs=xb.epochs, signals=xs, sl_mult=2.25, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48, model=xau_m, bar_seconds=14400, min_entry_epoch=EPOCH_2020, max_epoch=shared_end)
+    xt = _simulate_sleeve(
+        sleeve_name="XAUUSDm",
+        o=xb.o,
+        h=xb.h,
+        l=xb.l,
+        c=xb.c,
+        atr=xb.atr,
+        epochs=xb.epochs,
+        signals=xs,
+        sl_mult=2.25,
+        rr_target=3.0,
+        exit_mode="BE_TRAIL_1_5",
+        max_hold=48,
+        model=xau_m,
+        bar_seconds=14400,
+        min_entry_epoch=EPOCH_2020,
+        max_epoch=shared_end,
+    )
 
     n_up, n_lo = nb.donchian[20]
     ns = np.zeros(len(nb.c), dtype=int)
     for i in range(140, len(nb.c)):
-        if 13 <= int(nb.hours[i]) <= 20 and math.isfinite(nb.adx[i]) and float(nb.adx[i]) >= 18.0:
+        if (
+            13 <= int(nb.hours[i]) <= 20
+            and math.isfinite(nb.adx[i])
+            and float(nb.adx[i]) >= 18.0
+        ):
             if np.isfinite(n_up[i]) and nb.c[i] > n_up[i]:
                 ns[i] = 1
             elif np.isfinite(n_lo[i]) and nb.c[i] < n_lo[i]:
                 ns[i] = -1
-    nt = _simulate_sleeve(sleeve_name="USTECm", o=nb.o, h=nb.h, l=nb.l, c=nb.c, atr=nb.atr, epochs=nb.epochs, signals=ns, sl_mult=2.25, rr_target=2.5, exit_mode="BE_TRAIL_1_5", max_hold=36, model=nas_m, hard_intraday_flat=True, bar_seconds=3600, min_entry_epoch=EPOCH_2020, max_epoch=shared_end)
+    nt = _simulate_sleeve(
+        sleeve_name="USTECm",
+        o=nb.o,
+        h=nb.h,
+        l=nb.l,
+        c=nb.c,
+        atr=nb.atr,
+        epochs=nb.epochs,
+        signals=ns,
+        sl_mult=2.25,
+        rr_target=2.5,
+        exit_mode="BE_TRAIL_1_5",
+        max_hold=36,
+        model=nas_m,
+        hard_intraday_flat=True,
+        bar_seconds=3600,
+        min_entry_epoch=EPOCH_2020,
+        max_epoch=shared_end,
+    )
 
     b_up, b_lo = bb.donchian[16]
     b_e20 = bb.emas[20]
     bs = np.zeros(len(bb.c), dtype=int)
     for i in range(140, len(bb.c)):
-        if float(bb.hurst[i]) > 0.50 and bool(np.nanmin(bb.atr_pct_rank[i - 6 : i + 1]) <= 0.35):
-            if np.isfinite(b_up[i]) and bb.c[i] > b_up[i] and float(b_e20[i]) > float(bb.ema_slow[i]):
+        if float(bb.hurst[i]) > 0.50 and bool(
+            np.nanmin(bb.atr_pct_rank[i - 6 : i + 1]) <= 0.35
+        ):
+            if (
+                np.isfinite(b_up[i])
+                and bb.c[i] > b_up[i]
+                and float(b_e20[i]) > float(bb.ema_slow[i])
+            ):
                 bs[i] = 1
-            elif np.isfinite(b_lo[i]) and bb.c[i] < b_lo[i] and float(b_e20[i]) < float(bb.ema_slow[i]):
+            elif (
+                np.isfinite(b_lo[i])
+                and bb.c[i] < b_lo[i]
+                and float(b_e20[i]) < float(bb.ema_slow[i])
+            ):
                 bs[i] = -1
-    bt = _simulate_sleeve(sleeve_name="BTCUSDm", o=bb.o, h=bb.h, l=bb.l, c=bb.c, atr=bb.atr, epochs=bb.epochs, signals=bs, sl_mult=2.0, rr_target=3.0, exit_mode="FIXED", max_hold=36, model=btc_m, bar_seconds=14400, min_entry_epoch=EPOCH_2020, max_epoch=shared_end)
+    bt = _simulate_sleeve(
+        sleeve_name="BTCUSDm",
+        o=bb.o,
+        h=bb.h,
+        l=bb.l,
+        c=bb.c,
+        atr=bb.atr,
+        epochs=bb.epochs,
+        signals=bs,
+        sl_mult=2.0,
+        rr_target=3.0,
+        exit_mode="FIXED",
+        max_hold=36,
+        model=btc_m,
+        bar_seconds=14400,
+        min_entry_epoch=EPOCH_2020,
+        max_epoch=shared_end,
+    )
 
     out: dict[str, np.ndarray] = {}
     for name, trs in (("XAUUSDm", xt), ("USTECm", nt), ("BTCUSDm", bt)):
@@ -462,26 +629,52 @@ def _load_3sleeve_anchor_daily(root: Path) -> tuple[list[date], dict[str, np.nda
     return dates, out
 
 
-def _dev_plateau_arch10(bars: BarData, model: InstrumentCostModel, exit_mode: str, long_only: bool) -> float:
+def _dev_plateau_arch10(
+    bars: BarData, model: InstrumentCostModel, exit_mode: str, long_only: bool
+) -> float:
     pos = 0
     total = 0
     for fast in (12, 16, 20, 24, 28):
         for slow in (40, 50, 60, 75, 90):
             sig = _build_arch10_signals(bars, fast=fast, slow=slow, long_only=long_only)
-            trs = _simulate_signals(bars, sig, sl_mult=2.0, rr_target=2.5, exit_mode=exit_mode, max_hold=42, model=model, min_epoch=EPOCH_2020, max_epoch=EPOCH_2024)
+            trs = _simulate_signals(
+                bars,
+                sig,
+                sl_mult=2.0,
+                rr_target=2.5,
+                exit_mode=exit_mode,
+                max_hold=42,
+                model=model,
+                min_epoch=EPOCH_2020,
+                max_epoch=EPOCH_2024,
+            )
             total += 1
             if trs and float(np.mean([t["net_1x_swap_r"] for t in trs])) > 0.0:
                 pos += 1
     return round(pos / max(total, 1), 3)
 
 
-def _dev_plateau_arch06(bars: BarData, model: InstrumentCostModel, exit_mode: str, long_only: bool) -> float:
+def _dev_plateau_arch06(
+    bars: BarData, model: InstrumentCostModel, exit_mode: str, long_only: bool
+) -> float:
     pos = 0
     total = 0
     for mom_lb in (60, 90, 120, 150, 180):
-        sig = _build_arch06_signals(bars, mom_lb=mom_lb, z_thresh=0.5, vol_pct_floor=0.25, long_only=long_only)
+        sig = _build_arch06_signals(
+            bars, mom_lb=mom_lb, z_thresh=0.5, vol_pct_floor=0.25, long_only=long_only
+        )
         for sl_m in (1.75, 2.0, 2.5, 3.0, 3.5):
-            trs = _simulate_signals(bars, sig, sl_mult=sl_m, rr_target=3.0, exit_mode=exit_mode, max_hold=48, model=model, min_epoch=EPOCH_2020, max_epoch=EPOCH_2024)
+            trs = _simulate_signals(
+                bars,
+                sig,
+                sl_mult=sl_m,
+                rr_target=3.0,
+                exit_mode=exit_mode,
+                max_hold=48,
+                model=model,
+                min_epoch=EPOCH_2020,
+                max_epoch=EPOCH_2024,
+            )
             total += 1
             if trs and float(np.mean([t["net_1x_swap_r"] for t in trs])) > 0.0:
                 pos += 1
@@ -495,7 +688,9 @@ def run_falsification(root: Path = ROOT) -> dict[str, Any]:
     sleeve_gate = load_validation_gate("PORTFOLIO_SLEEVE_GATE", config_path=gates_yaml)
     bars = _load_bars(root / "data/historical/usdjpym_2016_2026_h4.parquet")
 
-    span_years = max(0.1, (int(bars.epochs[-1]) - int(bars.epochs[0])) / (365.25 * 86400.0))
+    span_years = max(
+        0.1, (int(bars.epochs[-1]) - int(bars.epochs[0])) / (365.25 * 86400.0)
+    )
     oos_span_years = max(0.1, (int(bars.epochs[-1]) - EPOCH_2020) / (365.25 * 86400.0))
     anchor_dates, anchor_daily = _load_3sleeve_anchor_daily(root)
 
@@ -504,8 +699,25 @@ def run_falsification(root: Path = ROOT) -> dict[str, Any]:
     for dir_mode, lo in (("LONG_SHORT", False), ("LONG_ONLY", True)):
         sig = _build_arch10_signals(bars, fast=20, slow=60, long_only=lo)
         for ex in ("FIXED", "BE_TRAIL_1_5"):
-            tr = _simulate_signals(bars, sig, sl_mult=2.0, rr_target=2.5, exit_mode=ex, max_hold=42, model=model)
-            ctrl = _simulate_signals(bars, sig, sl_mult=2.0, rr_target=2.5, exit_mode=ex, max_hold=42, model=model, random_sign_seed=42)
+            tr = _simulate_signals(
+                bars,
+                sig,
+                sl_mult=2.0,
+                rr_target=2.5,
+                exit_mode=ex,
+                max_hold=42,
+                model=model,
+            )
+            ctrl = _simulate_signals(
+                bars,
+                sig,
+                sl_mult=2.0,
+                rr_target=2.5,
+                exit_mode=ex,
+                max_hold=42,
+                model=model,
+                random_sign_seed=42,
+            )
             plat = _dev_plateau_arch10(bars, model, ex, lo)
             variants.append(
                 _evaluate_variant(
@@ -526,10 +738,29 @@ def run_falsification(root: Path = ROOT) -> dict[str, Any]:
 
     # Candidate B: ARCH-06 (Volatility-Scaled TSMOM 120b, z=0.5, SL=2.5, RR=3.0, MH=48)
     for dir_mode, lo in (("LONG_SHORT", False), ("LONG_ONLY", True)):
-        sig = _build_arch06_signals(bars, mom_lb=120, z_thresh=0.5, vol_pct_floor=0.25, long_only=lo)
+        sig = _build_arch06_signals(
+            bars, mom_lb=120, z_thresh=0.5, vol_pct_floor=0.25, long_only=lo
+        )
         for ex in ("FIXED", "BE_TRAIL_1_5"):
-            tr = _simulate_signals(bars, sig, sl_mult=2.5, rr_target=3.0, exit_mode=ex, max_hold=48, model=model)
-            ctrl = _simulate_signals(bars, sig, sl_mult=2.5, rr_target=3.0, exit_mode=ex, max_hold=48, model=model, random_sign_seed=42)
+            tr = _simulate_signals(
+                bars,
+                sig,
+                sl_mult=2.5,
+                rr_target=3.0,
+                exit_mode=ex,
+                max_hold=48,
+                model=model,
+            )
+            ctrl = _simulate_signals(
+                bars,
+                sig,
+                sl_mult=2.5,
+                rr_target=3.0,
+                exit_mode=ex,
+                max_hold=48,
+                model=model,
+                random_sign_seed=42,
+            )
             plat = _dev_plateau_arch06(bars, model, ex, lo)
             variants.append(
                 _evaluate_variant(
@@ -549,7 +780,10 @@ def run_falsification(root: Path = ROOT) -> dict[str, Any]:
             )
 
     winners = [v for v in variants if v["composite_sleeve_pass"]]
-    winners.sort(key=lambda v: float(v["oos_2020_2026"]["after_swap_1x"]["mean_r"] or -99.0), reverse=True)
+    winners.sort(
+        key=lambda v: float(v["oos_2020_2026"]["after_swap_1x"]["mean_r"] or -99.0),
+        reverse=True,
+    )
     return {
         "meta": {
             "generated_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -570,7 +804,9 @@ def run_falsification(root: Path = ROOT) -> dict[str, Any]:
             "span_years_full": round(span_years, 3),
             "span_years_oos": round(oos_span_years, 3),
         },
-        "overall_verdict": "PASS_AT_LEAST_ONE_SLEEVE" if winners else "REJECT_ALL_CANDIDATES",
+        "overall_verdict": "PASS_AT_LEAST_ONE_SLEEVE"
+        if winners
+        else "REJECT_ALL_CANDIDATES",
         "best_winner_id": winners[0]["variant_id"] if winners else None,
         "winners_count": len(winners),
         "variants": variants,
@@ -578,7 +814,9 @@ def run_falsification(root: Path = ROOT) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Pre-registered USDJPYm H4 falsification.")
+    parser = argparse.ArgumentParser(
+        description="Pre-registered USDJPYm H4 falsification."
+    )
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args(argv)
@@ -587,7 +825,9 @@ def main(argv: list[str] | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
 
-    print(f"OVERALL={report['overall_verdict']} | BEST={report['best_winner_id']} | WINNERS={report['winners_count']}")
+    print(
+        f"OVERALL={report['overall_verdict']} | BEST={report['best_winner_id']} | WINNERS={report['winners_count']}"
+    )
     for v in report["variants"]:
         oos = v["oos_2020_2026"]
         print(

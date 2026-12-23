@@ -19,18 +19,21 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 import yaml
 
 from engine.shared.cost_model import (
+    ConfigurationError,
     InstrumentCostModel,
     compute_symmetrical_cost_r,
     count_business_rollovers,
+    is_at_or_after_intraday_flat_open,
+    is_intraday_flat_bar_close,
     load_cost_model,
     load_validation_gate,
+    timeframe_seconds,
 )
 from scripts.calibrate_eur_nas import precompute_asset_bars
 from scripts.calibrate_xau_btc import EPOCH_2020, precompute_bars
@@ -41,7 +44,6 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "data" / "portfolio_3sleeve_report.json"
 DEFAULT_COST_YAML = ROOT / "config" / "cost_models.yaml"
 DEFAULT_GATES_YAML = ROOT / "config" / "validation_gates.yaml"
-_NY_TZ = ZoneInfo("America/New_York")
 
 INITIAL_EQUITY_USD = 50_000.0
 MC_PATHS = 1000
@@ -91,33 +93,6 @@ def _load_global_ceilings(cost_yaml: Path) -> dict[str, float]:
     }
 
 
-def _dst_rollover_cutoff_epoch(bar_open_epoch: int) -> int:
-    """Return UTC epoch for the DST-aware pre-rollover buffer (20:45 EDT / 21:45 EST)."""
-    dt_utc = datetime.fromtimestamp(bar_open_epoch, tz=UTC)
-    dt_ny = dt_utc.astimezone(_NY_TZ)
-    cutoff_hour = 20 if bool(dt_ny.dst()) else 21
-    cutoff_dt = datetime(
-        dt_utc.year, dt_utc.month, dt_utc.day, cutoff_hour, 45, 0, tzinfo=UTC
-    )
-    return int(cutoff_dt.timestamp())
-
-
-def _is_pre_rollover_bar_close(bar_open_epoch: int, bar_seconds: int = 3600) -> bool:
-    """True when the bar's close reaches or passes the DST-aware pre-rollover cutoff UTC.
-
-    For H1 bars labeled by open time:
-      - In EDT (cutoff 20:45 UTC): the 20:00 UTC bar closes at 21:00 UTC >= 20:45 -> True.
-      - In EST (cutoff 21:45 UTC): the 21:00 UTC bar closes at 22:00 UTC >= 21:45 -> True.
-    Closing at that bar's close keeps trades flat before the Exness daily break / rollover.
-    """
-    return (bar_open_epoch + bar_seconds) >= _dst_rollover_cutoff_epoch(bar_open_epoch)
-
-
-def _is_at_or_after_cutoff_open(bar_open_epoch: int) -> bool:
-    """True when the bar itself opens at or after 20:45 EDT / 21:45 EST (no new entry)."""
-    return bar_open_epoch >= _dst_rollover_cutoff_epoch(bar_open_epoch)
-
-
 def _simulate_sleeve(
     *,
     sleeve_name: str,
@@ -145,6 +120,11 @@ def _simulate_sleeve(
         if exit_mode == "BE_TRAIL_1_5"
         else (2.0 if exit_mode == "BE_TRAIL_2_0" else 0.0)
     )
+    flat_sched = model.execution_profile.intraday_flat
+    if hard_intraday_flat and flat_sched is None:
+        raise ConfigurationError(
+            f"hard_intraday_flat=True requires execution_profile.intraday_flat in SSOT config for {model.symbol}"
+        )
     trades: list[TradeRecord] = []
     for i in range(n_bars - 2):
         if i < next_free:
@@ -157,9 +137,13 @@ def _simulate_sleeve(
             continue
         if max_epoch is not None and entry_ep > max_epoch:
             break
-        if hard_intraday_flat and (
-            _is_at_or_after_cutoff_open(entry_ep)
-            or _is_pre_rollover_bar_close(entry_ep, bar_seconds)
+        if (
+            hard_intraday_flat
+            and flat_sched is not None
+            and (
+                is_at_or_after_intraday_flat_open(entry_ep, flat_sched)
+                or is_intraday_flat_bar_close(entry_ep, bar_seconds, flat_sched)
+            )
         ):
             continue
         atr_v = float(atr[i])
@@ -218,7 +202,11 @@ def _simulate_sleeve(
                         stop_px = min(
                             stop_px, min(entry, peak_px + trail_mult * float(atr[k]))
                         )
-            if hard_intraday_flat and _is_pre_rollover_bar_close(ep_k, bar_seconds):
+            if (
+                hard_intraday_flat
+                and flat_sched is not None
+                and is_intraday_flat_bar_close(ep_k, bar_seconds, flat_sched)
+            ):
                 raw_r = (sig * (float(c[k]) - entry)) / sl_d
                 exit_k, exit_reason = k, "INTRADAY_FLAT"
                 break
@@ -301,7 +289,9 @@ def _corr_matrix(cols: list[str], mat: np.ndarray) -> dict[str, Any]:
     if np.any(stds <= 1e-12):
         return {"labels": cols, "n_obs": int(mat.shape[0]), "values": []}
     cc = np.corrcoef(mat, rowvar=False)
-    vals = [[round(float(cc[i, j]), 4) for j in range(len(cols))] for i in range(len(cols))]
+    vals = [
+        [round(float(cc[i, j]), 4) for j in range(len(cols))] for i in range(len(cols))
+    ]
     return {"labels": cols, "n_obs": int(mat.shape[0]), "values": vals}
 
 
@@ -471,11 +461,15 @@ def _evaluate_equity_curve(
             "trades_by_sleeve": yr_counts,
             "net_usd": round(y_net_usd, 2),
             "net_pct": round((y_net_usd / max(y_base, 1.0)) * 100.0, 2),
-            "pf_trade": round(y_tr_wins / y_tr_losses, 3) if y_tr_losses > 1e-9 else None,
+            "pf_trade": round(y_tr_wins / y_tr_losses, 3)
+            if y_tr_losses > 1e-9
+            else None,
             "max_dd_pct": round(yearly_dd_pct[yr], 2),
             "green_months": yr_green,
             "total_months": len(yr_months),
-            "pct_green": round(yr_green / len(yr_months) * 100.0, 2) if yr_months else 0.0,
+            "pct_green": round(yr_green / len(yr_months) * 100.0, 2)
+            if yr_months
+            else 0.0,
         }
 
     mc = _block_bootstrap_mc(daily_frac, compounding=compounding)
@@ -498,12 +492,16 @@ def _evaluate_equity_curve(
         "profit_factor_daily": round(pf_daily, 3) if pf_daily is not None else None,
         "max_empirical_dd_usd": round(max_dd_usd, 2),
         "max_empirical_dd_pct": round(max_dd_pct, 2),
-        "recovery_factor": round(recovery_factor, 2) if recovery_factor is not None else None,
+        "recovery_factor": round(recovery_factor, 2)
+        if recovery_factor is not None
+        else None,
         "mc_block_bootstrap": mc,
         "green_months_all": {
             "green_months": green_all,
             "total_months": len(all_months),
-            "pct_green": round(green_all / len(all_months) * 100.0, 2) if all_months else 0.0,
+            "pct_green": round(green_all / len(all_months) * 100.0, 2)
+            if all_months
+            else 0.0,
         },
         "green_months_2025_2026_22m_complete": _green_window(m_2025_2026_22),
         "green_months_2025_2026_23m_full_to_nov": _green_window(m_2025_2026_23),
@@ -533,7 +531,11 @@ def _search_target_max_safe(
     coarse_vals = [round(v, 4) for v in np.arange(0.0014, hi + 1e-9, 0.0004)]
 
     def _eval_candidate(rx: float, rn: float, rb: float) -> float | None:
-        if not (0.0012 <= rx <= max_risk_per_trade and 0.0012 <= rn <= max_risk_per_trade and 0.0012 <= rb <= max_risk_per_trade):
+        if not (
+            0.0012 <= rx <= max_risk_per_trade
+            and 0.0012 <= rn <= max_risk_per_trade
+            and 0.0012 <= rb <= max_risk_per_trade
+        ):
             return None
         daily_frac = daily_xau * rx + daily_nas * rn + daily_btc * rb
         mc_c = _block_bootstrap_mc(daily_frac, compounding=True)
@@ -582,17 +584,29 @@ def run_simulation(root: Path) -> dict[str, Any]:
     nas_model = load_cost_model("USTECm", config_path=cost_yaml)
     btc_model = load_cost_model("BTCUSDm", config_path=cost_yaml)
 
-    rate_events = _load_rate_regime_series() if (root / RATES_CSV).exists() or RATES_CSV.exists() else []
+    rate_events = (
+        _load_rate_regime_series()
+        if (root / RATES_CSV).exists() or RATES_CSV.exists()
+        else []
+    )
 
     df_xau = pd.read_parquet(root / "data/historical/xauusdm_2015_2026_h4.parquet")
     df_nas = pd.read_parquet(root / "data/historical/ustecm_2016_2026_h1.parquet")
-    df_btc = pd.read_parquet(root / "data/historical/btcusdt_binance_2017_2026_h4.parquet")
+    df_btc = pd.read_parquet(
+        root / "data/historical/btcusdt_binance_2017_2026_h4.parquet"
+    )
 
-    xbars = precompute_bars(df_xau, lookbacks=(16,), is_24_7=xau_model.is_24_7, rate_events=rate_events)
-    nbars = precompute_asset_bars(df_nas, dc_periods=(20,), ema_periods=(20,), rate_events=rate_events)
+    xbars = precompute_bars(
+        df_xau, lookbacks=(16,), is_24_7=xau_model.is_24_7, rate_events=rate_events
+    )
+    nbars = precompute_asset_bars(
+        df_nas, dc_periods=(20,), ema_periods=(20,), rate_events=rate_events
+    )
     bbars = precompute_btc_bars(df_btc, dc_periods=(16,), ema_periods=(20,))
 
-    shared_end_epoch = min(int(xbars.epochs[-1]), int(nbars.epochs[-1]), int(bbars.epochs[-1]))
+    shared_end_epoch = min(
+        int(xbars.epochs[-1]), int(nbars.epochs[-1]), int(bbars.epochs[-1])
+    )
     shared_start_date = datetime.fromtimestamp(EPOCH_2020, tz=UTC).date()
     shared_end_date = datetime.fromtimestamp(shared_end_epoch, tz=UTC).date()
     span_years = (shared_end_epoch - EPOCH_2020) / (365.25 * 86400.0)
@@ -607,27 +621,59 @@ def run_simulation(root: Path) -> dict[str, Any]:
             x_sig[i] = -1
     xau_trades = _simulate_sleeve(
         sleeve_name="XAUUSDm",
-        o=xbars.o, h=xbars.h, l=xbars.l, c=xbars.c, atr=xbars.atr, epochs=xbars.epochs,
-        signals=x_sig, sl_mult=2.25, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48,
-        model=xau_model, hard_intraday_flat=False, bar_seconds=14400,
-        min_entry_epoch=EPOCH_2020, max_epoch=shared_end_epoch,
+        o=xbars.o,
+        h=xbars.h,
+        l=xbars.l,
+        c=xbars.c,
+        atr=xbars.atr,
+        epochs=xbars.epochs,
+        signals=x_sig,
+        sl_mult=2.25,
+        rr_target=3.0,
+        exit_mode="BE_TRAIL_1_5",
+        max_hold=48,
+        model=xau_model,
+        hard_intraday_flat=False,
+        bar_seconds=timeframe_seconds(
+            xau_model.execution_profile.atr_trailing_timeframe
+        ),
+        min_entry_epoch=EPOCH_2020,
+        max_epoch=shared_end_epoch,
     )
 
     # Sleeve 2: USTECm H1 (NAS_H1_DONCHIAN_NY_V1, HARD INTRADAY FLAT with pre-rollover bar-close check)
     n_up, n_lo = nbars.donchian[20]
     n_sig = np.zeros(len(nbars.c), dtype=int)
     for i in range(140, len(nbars.c)):
-        if 13 <= int(nbars.hours[i]) <= 20 and math.isfinite(nbars.adx[i]) and float(nbars.adx[i]) >= 18.0:
+        if (
+            13 <= int(nbars.hours[i]) <= 20
+            and math.isfinite(nbars.adx[i])
+            and float(nbars.adx[i]) >= 18.0
+        ):
             if np.isfinite(n_up[i]) and nbars.c[i] > n_up[i]:
                 n_sig[i] = 1
             elif np.isfinite(n_lo[i]) and nbars.c[i] < n_lo[i]:
                 n_sig[i] = -1
     nas_trades = _simulate_sleeve(
         sleeve_name="USTECm",
-        o=nbars.o, h=nbars.h, l=nbars.l, c=nbars.c, atr=nbars.atr, epochs=nbars.epochs,
-        signals=n_sig, sl_mult=2.25, rr_target=2.5, exit_mode="BE_TRAIL_1_5", max_hold=36,
-        model=nas_model, hard_intraday_flat=True, bar_seconds=3600,
-        min_entry_epoch=EPOCH_2020, max_epoch=shared_end_epoch,
+        o=nbars.o,
+        h=nbars.h,
+        l=nbars.l,
+        c=nbars.c,
+        atr=nbars.atr,
+        epochs=nbars.epochs,
+        signals=n_sig,
+        sl_mult=2.25,
+        rr_target=2.5,
+        exit_mode="BE_TRAIL_1_5",
+        max_hold=36,
+        model=nas_model,
+        hard_intraday_flat=True,
+        bar_seconds=timeframe_seconds(
+            nas_model.execution_profile.atr_trailing_timeframe
+        ),
+        min_entry_epoch=EPOCH_2020,
+        max_epoch=shared_end_epoch,
     )
 
     # Sleeve 3: BTCUSDm H4 (BTC_SQUEEZE_EXPANSION_V1, FIXED)
@@ -635,17 +681,41 @@ def run_simulation(root: Path) -> dict[str, Any]:
     b_ema20 = bbars.emas[20]
     b_sig = np.zeros(len(bbars.c), dtype=int)
     for i in range(140, len(bbars.c)):
-        if float(bbars.hurst[i]) > 0.50 and bool(np.nanmin(bbars.atr_pct_rank[i - 6 : i + 1]) <= 0.35):
-            if np.isfinite(b_up[i]) and bbars.c[i] > b_up[i] and float(b_ema20[i]) > float(bbars.ema_slow[i]):
+        if float(bbars.hurst[i]) > 0.50 and bool(
+            np.nanmin(bbars.atr_pct_rank[i - 6 : i + 1]) <= 0.35
+        ):
+            if (
+                np.isfinite(b_up[i])
+                and bbars.c[i] > b_up[i]
+                and float(b_ema20[i]) > float(bbars.ema_slow[i])
+            ):
                 b_sig[i] = 1
-            elif np.isfinite(b_lo[i]) and bbars.c[i] < b_lo[i] and float(b_ema20[i]) < float(bbars.ema_slow[i]):
+            elif (
+                np.isfinite(b_lo[i])
+                and bbars.c[i] < b_lo[i]
+                and float(b_ema20[i]) < float(bbars.ema_slow[i])
+            ):
                 b_sig[i] = -1
     btc_trades = _simulate_sleeve(
         sleeve_name="BTCUSDm",
-        o=bbars.o, h=bbars.h, l=bbars.l, c=bbars.c, atr=bbars.atr, epochs=bbars.epochs,
-        signals=b_sig, sl_mult=2.0, rr_target=3.0, exit_mode="FIXED", max_hold=36,
-        model=btc_model, hard_intraday_flat=False, bar_seconds=14400,
-        min_entry_epoch=EPOCH_2020, max_epoch=shared_end_epoch,
+        o=bbars.o,
+        h=bbars.h,
+        l=bbars.l,
+        c=bbars.c,
+        atr=bbars.atr,
+        epochs=bbars.epochs,
+        signals=b_sig,
+        sl_mult=2.0,
+        rr_target=3.0,
+        exit_mode="FIXED",
+        max_hold=36,
+        model=btc_model,
+        hard_intraday_flat=False,
+        bar_seconds=timeframe_seconds(
+            btc_model.execution_profile.atr_trailing_timeframe
+        ),
+        min_entry_epoch=EPOCH_2020,
+        max_epoch=shared_end_epoch,
     )
 
     trades_by_sleeve = {
@@ -708,14 +778,28 @@ def run_simulation(root: Path) -> dict[str, Any]:
     profile_results: dict[str, Any] = {}
     for pname, (rx, rn, rb) in all_profiles.items():
         comp = _evaluate_equity_curve(
-            dates=dates, daily_xau=daily_xau, daily_nas=daily_nas, daily_btc=daily_btc,
-            trades_by_sleeve=trades_by_sleeve, risk_xau=rx, risk_nas=rn, risk_btc=rb,
-            span_years=span_years, compounding=True,
+            dates=dates,
+            daily_xau=daily_xau,
+            daily_nas=daily_nas,
+            daily_btc=daily_btc,
+            trades_by_sleeve=trades_by_sleeve,
+            risk_xau=rx,
+            risk_nas=rn,
+            risk_btc=rb,
+            span_years=span_years,
+            compounding=True,
         )
         flat = _evaluate_equity_curve(
-            dates=dates, daily_xau=daily_xau, daily_nas=daily_nas, daily_btc=daily_btc,
-            trades_by_sleeve=trades_by_sleeve, risk_xau=rx, risk_nas=rn, risk_btc=rb,
-            span_years=span_years, compounding=False,
+            dates=dates,
+            daily_xau=daily_xau,
+            daily_nas=daily_nas,
+            daily_btc=daily_btc,
+            trades_by_sleeve=trades_by_sleeve,
+            risk_xau=rx,
+            risk_nas=rn,
+            risk_btc=rb,
+            span_years=span_years,
+            compounding=False,
         )
         profile_results[pname] = {"compounding": comp, "flat": flat}
 
@@ -792,7 +876,9 @@ def main(argv: list[str] | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
 
-    print(f"ERA: {report['meta']['era_start_utc']} .. {report['meta']['era_end_utc']} ({report['meta']['span_years']} yr)")
+    print(
+        f"ERA: {report['meta']['era_start_utc']} .. {report['meta']['era_end_utc']} ({report['meta']['span_years']} yr)"
+    )
     for sname, sdata in report["sleeves"].items():
         os = sdata["oos_summary"]
         print(
@@ -803,7 +889,9 @@ def main(argv: list[str] | None = None) -> int:
     cr = report["strategy_return_correlation"]
     print(f"  CORR (daily all)   : {cr['daily_all_calendar_days']['values']}")
     print(f"  CORR (daily active): {cr['daily_active_trade_days_only']['values']}")
-    print(f"  USTEC x BTC corr   : {cr['ustec_x_btc_daily_corr']} (< 0.35: {cr['ustec_x_btc_below_threshold']})")
+    print(
+        f"  USTEC x BTC corr   : {cr['ustec_x_btc_daily_corr']} (< 0.35: {cr['ustec_x_btc_below_threshold']})"
+    )
     for pname, pdata in report["profiles"].items():
         for mode in ("compounding", "flat"):
             m = pdata[mode]
