@@ -1,0 +1,96 @@
+# FundingPips 2-Step Standard $50K Audit Schema (Master Swing conservative baseline).
+# MT5 live specs probed from FundingPips-Trial (2026-12-23T05:29:16Z).
+# Commissions use conservative Master Swing tier ($10/lot RT FX & Metals, $0/lot NDX100,
+# 0.04% = 4.0 bps RT BTCUSD with 8.0 bps per-side sensitivity). Evaluation tier ($5/lot RT
+# FX & Metals) is documented inline for reference.
+# Slippage uses ASSUMPTION_EXNESS_BASELINE until live FundingPips fills are recorded.
+
+version: 1.0.0
+broker_id: fundingpips
+venue_id: fundingpips_50k_mt5
+account_type: "2-Step Standard $50k (Master Swing baseline)"
+probe_status: VERIFIED_MT5_AND_RULES_SLIPPAGE_ASSUMPTION
+probed_utc: "2026-12-23T05:29:16Z"
+mt5_server_verified: FundingPips-Trial
+mt5_company_verified: FundingPips Corp
+
+challenge_rules_50k:
+  initial_balance_usd: 50000.0
+  phase1_profit_target_usd: 4000.0    # 8%
+  phase2_profit_target_usd: 2500.0    # 5%
+  max_daily_loss_usd: 2500.0          # 5%
+  max_total_loss_usd: 5000.0          # 10% (Static)
+  min_trading_days: 3
+  time_limit_days: null               # Unlimited
+  # Internal AETERNA guardrails remain STRICTER than external prop rules:
+  internal_daily_loss_cap_pct: 2.0
+  internal_p95_dd_target_pct: 6.0
+  ea_allowed_rule: "Custom EA full-auto allowed with proof of ownership (source code/git/dev files/live call); 3rd-party EA trade/risk manager only; VPS and VPN strictly prohibited"
+  news_trading_rule: "Evaluation: hold through news allowed, intentional news trading prohibited; Master: profit on trades opened/closed within +/-5 min of high-impact news may be deducted unless opened >=5 hours prior"
+  weekend_holding_rule: "Evaluation: overnight & weekend allowed; Master: auto-closed unless Swing add-on (+10% fee at checkout) is purchased (auto-close is not a breach)"
+  rollover_daily_break_utc: "Daily loss reset 22:00 UTC winter / 21:00 UTC summer; Master auto-close 21:45-22:00 UTC winter / 20:45-21:00 UTC summer; per-symbol MT5 Sessions break still NEEDS_MANUAL_VERIFY"
+
+instruments:
+  XAUUSD:
+    broker_symbol: XAUUSD
+    tick_size: 0.01
+    contract_size: 100.0
+    is_24_7: false
+    spread_bps: 0.9204
+    commission_bps_rt: 0.2789          # Master Swing $10/lot RT / ($358,521 notional); Eval $5/lot = 0.1395 bps
+    commission_usd_per_lot_rt_eval: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    slippage_bps: 0.38
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: -1.8963
+    swap_short_bps_per_night: 0.698
+    swap_triple_day: 3
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=3585.21, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)
+
+  NAS100:
+    broker_symbol: NDX100
+    tick_size: 0.01
+    contract_size: 20.0
+    is_24_7: false
+    spread_bps: 0.3651
+    commission_bps_rt: 0.0             # $0/lot both Eval & Master Swing
+    commission_usd_per_lot_rt_eval: 0.0
+    commission_usd_per_lot_rt_master_swing: 0.0
+    slippage_bps: 0.18
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: -2.0361
+    swap_short_bps_per_night: -0.3694
+    swap_triple_day: 5
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=27387.38, swap_mode=5, method=MT5_INTEREST_MODE_5_360D)
+
+  BTCUSD:
+    broker_symbol: BTCUSD
+    tick_size: 0.01
+    contract_size: 1.0
+    is_24_7: true
+    spread_bps: 4.2549
+    commission_bps_rt: 4.0             # 0.04% RT baseline (NEEDS_TRIAL_FILL_CHECK)
+    commission_bps_rt_sensitivity: 8.0 # 0.04% per-side worst-case sensitivity
+    commission_status: NEEDS_TRIAL_FILL_CHECK
+    slippage_bps: 4.0
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: -11.1389
+    swap_short_bps_per_night: 2.8056
+    swap_triple_day: 5
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=47004.35, swap_mode=5, method=MT5_INTEREST_MODE_5_360D)
+
+  USDJPY:
+    broker_symbol: USDJPY
+    tick_size: 0.001
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 0.0619
+    commission_bps_rt: 1.0             # Master Swing $10/lot RT / $100,000 notional; Eval $5/lot = 0.5000 bps
+    commission_usd_per_lot_rt_eval: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    slippage_bps: 0.2
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: 0.2809
+    swap_short_bps_per_night: -1.167
+    swap_triple_day: 3
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=161.681, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)
