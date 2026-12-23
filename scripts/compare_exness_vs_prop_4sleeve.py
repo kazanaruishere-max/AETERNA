@@ -505,6 +505,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(res, indent=2, allow_nan=False), encoding="utf-8")
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=args.root.resolve(),
+        script_name="scripts/compare_exness_vs_prop_4sleeve.py",
+        strategy_id="PORTFOLIO_4SLEEVE",
+        broker_venue=f"{args.broker}_50k",
+        report=res,
+        source_artifact=str(out_path),
+        cost_config=str(prop_yaml),
+    )
     print(f"PROP_COMPARE broker={args.broker} status={res['status']} out={out_path}")
     if res["status"] == "NEEDS_PROP_PROBE":
         print(

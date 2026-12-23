@@ -824,6 +824,17 @@ def main(argv: list[str] | None = None) -> int:
     report = run_falsification(args.root.resolve())
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=args.root.resolve(),
+        script_name="scripts/falsify_usdjpy_h4.py",
+        strategy_id=str(report.get("best_winner_id") or "USDJPY_H4_FALSIFICATION"),
+        broker_venue="exness",
+        report=report,
+        source_artifact=str(args.out),
+        cost_config="config/cost_models.yaml",
+    )
 
     print(
         f"OVERALL={report['overall_verdict']} | BEST={report['best_winner_id']} | WINNERS={report['winners_count']}"

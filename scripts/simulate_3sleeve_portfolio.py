@@ -875,6 +875,17 @@ def main(argv: list[str] | None = None) -> int:
     report = run_simulation(args.root.resolve())
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=args.root.resolve(),
+        script_name="scripts/simulate_3sleeve_portfolio.py",
+        strategy_id="PORTFOLIO_3SLEEVE_BASE",
+        broker_venue="exness",
+        report=report,
+        source_artifact=str(args.out),
+        cost_config="config/cost_models.yaml",
+    )
 
     print(
         f"ERA: {report['meta']['era_start_utc']} .. {report['meta']['era_end_utc']} ({report['meta']['span_years']} yr)"

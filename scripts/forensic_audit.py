@@ -565,6 +565,17 @@ def main(argv: list[str] | None = None) -> int:
     report = run_forensic_audit(root, summary_path=args.summary, db_path=args.db)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=root,
+        script_name="scripts/forensic_audit.py",
+        strategy_id="FORENSIC_AUDIT",
+        broker_venue="audit_readonly",
+        report=report,
+        source_artifact=str(out_path),
+        cost_config="read_only_audit",
+    )
 
     counts = report["counts"]
     print(f"FORENSIC_AUDIT verdict={report['verdict']} critical={counts['critical']} warn={counts['warn']} out={out_path}")

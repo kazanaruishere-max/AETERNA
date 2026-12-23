@@ -563,6 +563,17 @@ def main(argv: list[str] | None = None) -> int:
     report = run_4sleeve(args.root.resolve())
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=args.root.resolve(),
+        script_name="scripts/simulate_4sleeve_portfolio.py",
+        strategy_id="PORTFOLIO_4SLEEVE",
+        broker_venue="exness",
+        report=report,
+        source_artifact=str(args.out),
+        cost_config="config/cost_models.yaml",
+    )
 
     b = report["baseline_3sleeve"]["conservative"]["compounding"]
     print(

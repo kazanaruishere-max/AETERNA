@@ -54,7 +54,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help=f"Output JSON summary path (default: <root>/{DEFAULT_SUMMARY_OUT}).",
     )
-    parser.add_argument("--no-anatomy", action="store_true", help="Skip parquet trade-level anatomy.")
+    parser.add_argument(
+        "--no-anatomy", action="store_true", help="Skip parquet trade-level anatomy."
+    )
     parser.add_argument(
         "--generated-at",
         type=str,
@@ -112,13 +114,35 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.mc_seed,
         include_anatomy=not args.no_anatomy,
     )
-    html_text = render_html(payload)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html_text, encoding="utf-8")
     summary_doc = build_diagnostic_summary(payload)
-    summary_text = json.dumps(summary_doc, indent=2, ensure_ascii=False, allow_nan=False)
+    summary_text = json.dumps(
+        summary_doc, indent=2, ensure_ascii=False, allow_nan=False
+    )
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(summary_text, encoding="utf-8")
+
+    # Save full anatomy payload cache and append diagnostic snapshot into lab history
+    from scripts.lab_history import (
+        build_lab_data,
+        record_and_rebuild_lab,
+        save_payload_cache,
+    )
+
+    save_payload_cache(root, payload)
+    record_and_rebuild_lab(
+        root=root,
+        script_name="scripts/render_quant_dashboard.py",
+        strategy_id="DIAGNOSTIC_SUMMARY_4SLEEVE",
+        broker_venue="exness",
+        report=summary_doc,
+        source_artifact=str(summary_path),
+        cost_config="config/cost_models.yaml",
+        rebuild_html=False,
+    )
+    lab_data = build_lab_data(root, generated_at=args.generated_at)
+    html_text = render_html(payload, lab_data=lab_data)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html_text, encoding="utf-8")
     report = _summary(payload)
     report["out"] = str(out_path)
     report["summary_out"] = str(summary_path)

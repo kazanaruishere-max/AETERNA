@@ -95,31 +95,78 @@ footer{padding:16px 18px 30px;color:var(--muted);font-family:var(--mono);font-si
 ::-webkit-scrollbar-thumb{background:var(--elev);border:1px solid var(--border)}
 ::-webkit-scrollbar-track{background:var(--bg)}
 @media (max-width:1100px){.grid-2,.grid-3{grid-template-columns:1fr}.kpi-strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.btn-mini{font-family:var(--mono);font-size:10px;letter-spacing:.05em;padding:5px 9px;border:1px solid var(--border);background:var(--elev);color:var(--text);cursor:pointer;white-space:nowrap}
+.btn-mini:hover{border-color:var(--warn);color:var(--warn)}
+.filter-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:12px}
+.filter-bar label{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.filter-bar input,.filter-bar select{background:var(--elev);color:var(--text);border:1px solid var(--border);padding:5px 8px;font-family:var(--mono);font-size:11px;min-width:130px}
+.wp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}
+.wp-item{background:var(--elev);border:1px solid var(--border);padding:8px 10px;font-family:var(--mono)}
+.wp-item.ok{border-left:3px solid var(--pos)}
+.wp-item.miss{border-left:3px solid var(--warn)}
+.wp-id{font-size:11px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.wp-desc{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.35}
+.wp-meta{font-size:9px;color:var(--bench);margin-top:4px}
+.svg-wrap{width:100%;overflow-x:auto}
+.svg-chart{width:100%;height:auto;display:block}
+.delta-pos{color:var(--pos);font-weight:600}
+.delta-neg{color:var(--neg);font-weight:600}
+.delta-flat{color:var(--muted)}
+tr.row-click{cursor:pointer}
+tr.row-click:hover td{background:rgba(56,189,248,.07)}
+tr.row-sel-a td{background:rgba(56,189,248,.11)}
+tr.row-sel-b td{background:rgba(245,158,11,.12)}
+.diff-pickers{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:10px}
+.diff-pickers label{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase}
+.diff-pickers select{min-width:260px;max-width:460px;font-size:11px;padding:6px 8px}
+.detail-pre{background:var(--bg);border:1px solid var(--border);padding:10px;font-family:var(--mono);font-size:10px;max-height:260px;overflow:auto;white-space:pre-wrap;color:var(--text)}
+.banner-list{margin:6px 0 0;padding-left:16px}
+.banner-list li{margin:2px 0}
+.toast{font-family:var(--mono);font-size:10px;color:var(--pos);margin-left:6px}
 </style>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">AETERNA<span>VISUAL DIAGNOSTIC LAB</span></div>
   <nav class="tabs" role="tablist">
+    <button class="tab" data-tab="OVERVIEW">OVERVIEW</button>
+    <button class="tab" data-tab="HISTORY">HISTORY &amp; DIFF</button>
     <button class="tab" data-tab="PORTFOLIO">PORTFOLIO</button>
     <button class="tab" data-tab="STRATEGY">STRATEGY</button>
     <button class="tab" data-tab="BACKTEST">BACKTEST</button>
   </nav>
   <select id="instrument-select" aria-label="Instrument selector"></select>
+  <button class="btn-mini" id="btn-export-json" title="Download inline lab snapshot as JSON">Export JSON</button>
+  <button class="btn-mini" id="btn-copy-json" title="Copy latest snapshot summary to clipboard">Copy</button>
+  <span class="toast" id="copy-toast"></span>
   <div class="chips" id="status-chips"></div>
 </header>
 <main>
+  <section id="panel-overview" class="panel"></section>
+  <section id="panel-history" class="panel"></section>
   <section id="panel-portfolio" class="panel"></section>
   <section id="panel-strategy" class="panel"></section>
   <section id="panel-backtest" class="panel"></section>
 </main>
 <footer id="footer"></footer>
 <script src="__PLOTLY__" charset="utf-8"></script>
+<script>window.__AETERNA_LAB_DATA__ = __LAB_DATA__;</script>
 <script id="payload" type="application/json">__PAYLOAD__</script>
 <script>
 (function(){
   const P = JSON.parse(document.getElementById('payload').textContent);
-  const state = { tab: 'PORTFOLIO', instrument: P.meta.instrument_order[0], mode: 'DEMO' };
+  const LAB = window.__AETERNA_LAB_DATA__ || null;
+  const defaultTab = (LAB && (LAB.latest_compare || (LAB.runs && LAB.runs.length))) ? 'OVERVIEW' : 'PORTFOLIO';
+  const state = {
+    tab: defaultTab,
+    instrument: P.meta.instrument_order[0],
+    mode: 'DEMO',
+    filters: { date: '', venue: '', strategy: '', script: '', commit: '', q: '' },
+    diffA: null,
+    diffB: null,
+    selectedRunId: null
+  };
   let ledgerFilter = 'ALL';
   const COLORS = { pos:'#10B981', neg:'#EF4444', warn:'#F59E0B', bench:'#38BDF8', text:'#E6EDF3', muted:'#8B949E', surface:'#11141A', elev:'#161B22', border:'#1F2633' };
   const AX = { gridcolor:'#1F2633', zerolinecolor:'#263042', linecolor:'#1F2633', tickfont:{family:'JetBrains Mono',size:10,color:'#8B949E'} };
@@ -151,11 +198,53 @@ footer{padding:16px 18px 30px;color:var(--muted);font-family:var(--mono);font-si
   function headerChips(){
     const inst = P.instruments[state.instrument];
     const chips = [];
+    if(LAB){
+      const wps = LAB.wp_status || [];
+      const wpDone = wps.filter((w) => w.status === 'COMMITTED').length;
+      if(wps.length) chips.push(chip('WP ' + wpDone + '/' + wps.length, wpDone === wps.length ? 'pass' : 'warn'));
+      const fa = LAB.forensic_audit || {};
+      if(fa.status === 'OK' && fa.counts){
+        const crit = fa.counts.critical || 0;
+        const warn = fa.counts.warn || 0;
+        chips.push(chip('FORENSIC ' + crit + 'C/' + warn + 'W', crit > 0 ? 'reject' : (warn > 0 ? 'warn' : 'pass')));
+      }
+      chips.push(chip('RUNS ' + (LAB.runs_count != null ? LAB.runs_count : (LAB.runs || []).length), 'bench'));
+    }
     chips.push(chip('VERDICT ' + (inst.status.verdict || 'NO_DATA'), verdictClass(inst.status.verdict)));
     chips.push(chip('SWAP ' + inst.status.swap, inst.status.swap === 'VERIFIED' ? 'pass' : 'warn'));
     if(P.meta.phase) chips.push(chip(String(P.meta.phase).toUpperCase(), 'bench'));
     if(P.meta.mode) chips.push(chip(String(P.meta.mode), 'warn'));
     $('#status-chips').innerHTML = chips.join('');
+  }
+  function showToast(msg){
+    const el = $('#copy-toast');
+    if(!el) return;
+    el.textContent = msg;
+    setTimeout(() => { if(el.textContent === msg) el.textContent = ''; }, 2400);
+  }
+  function exportSnapshotJson(){
+    const blob = new Blob([JSON.stringify({lab_data: LAB, payload_meta: P.meta}, null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'aeterna_lab_snapshot_' + ((LAB && LAB.git_commit) || 'local') + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('exported');
+  }
+  function copySnapshotJson(){
+    const txt = JSON.stringify({
+      generated_wib: LAB ? LAB.generated_wib : P.meta.generated_utc,
+      git_commit: LAB ? LAB.git_commit : 'N/A',
+      runs_count: LAB ? LAB.runs_count : 0,
+      forensic_audit: LAB && LAB.forensic_audit ? {verdict: LAB.forensic_audit.verdict, counts: LAB.forensic_audit.counts} : null,
+      latest_compare_status: LAB && LAB.latest_compare ? LAB.latest_compare.status : null
+    }, null, 2);
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(() => showToast('copied'), () => showToast('copy failed'));
+    } else {
+      showToast('clipboard n/a');
+    }
   }
   function initHeader(){
     const sel = $('#instrument-select');
@@ -163,23 +252,505 @@ footer{padding:16px 18px 30px;color:var(--muted);font-family:var(--mono);font-si
     sel.value = state.instrument;
     sel.addEventListener('change', () => { state.instrument = sel.value; ledgerFilter = 'ALL'; render(); });
     document.querySelectorAll('.tab').forEach((btn) => btn.addEventListener('click', () => setTab(btn.dataset.tab)));
-    $('#footer').innerHTML = 'Generated ' + esc(P.meta.generated_utc) + ' by <code>' + esc(P.meta.generator) + '</code> (read-only). ' + esc(P.meta.disclaimer) +
-      '<br>Bootstrap/MC: paths=' + esc(P.meta.mc_params.paths) + ' block=' + esc(P.meta.mc_params.block) + ' seed=' + esc(P.meta.mc_params.seed) + '. Static HTML — no network calls except Plotly/Google Fonts CDNs.';
+    const expBtn = $('#btn-export-json');
+    if(expBtn) expBtn.addEventListener('click', exportSnapshotJson);
+    const cpBtn = $('#btn-copy-json');
+    if(cpBtn) cpBtn.addEventListener('click', copySnapshotJson);
+    const labNote = LAB ? (' · Ledger: <code>' + esc(LAB.history_ledger_path || 'data/lab_history/runs.jsonl') + '</code> (' + esc(LAB.runs_count || 0) + ' runs) · Commit <code>' + esc(LAB.git_commit || 'UNKNOWN') + '</code> (' + esc(LAB.git_branch || 'UNKNOWN') + ') · WIB ' + esc(LAB.generated_wib || 'N/A')) : '';
+    $('#footer').innerHTML = 'Generated ' + esc(P.meta.generated_utc) + ' by <code>' + esc(P.meta.generator) + '</code> (read-only). ' + esc(P.meta.disclaimer) + labNote +
+      '<br>Bootstrap/MC: paths=' + esc(P.meta.mc_params.paths) + ' block=' + esc(P.meta.mc_params.block) + ' seed=' + esc(P.meta.mc_params.seed) + '. Self-contained file:// HTML — OVERVIEW &amp; HISTORY charts use inline SVG (zero CDN required).';
   }
   function setTab(tab){
     state.tab = tab;
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + tab.toLowerCase()));
+    const sel = $('#instrument-select');
+    if(sel) sel.style.display = (tab === 'STRATEGY' || tab === 'BACKTEST') ? '' : 'none';
     render();
   }
   function render(){
     headerChips();
-    if(state.tab === 'PORTFOLIO') renderPortfolio();
+    if(state.tab === 'OVERVIEW') renderOverview();
+    else if(state.tab === 'HISTORY') renderHistory();
+    else if(state.tab === 'PORTFOLIO') renderPortfolio();
     else if(state.tab === 'STRATEGY') renderStrategy();
     else renderBacktest();
   }
   function kpi(label, value, sub, cls){
     return '<div class="kpi"><div class="l">' + esc(label) + '</div><div class="v ' + (cls||'') + '">' + value + '</div>' + (sub ? '<div class="s">' + esc(sub) + '</div>' : '') + '</div>';
+  }
+
+  /* ---------------- OVERVIEW & HISTORY (INLINE SVG, ZERO-CDN) ---------------- */
+  const fxNA = (v, d, sfx) => isNum(v) ? v.toFixed(d == null ? 2 : d) + (sfx || '') : 'N/A';
+  const fintNA = (v) => isNum(v) ? Math.round(v).toLocaleString('en-US') : 'N/A';
+  const naStr = (v) => (v == null || v === '') ? 'N/A' : String(v);
+  const wibDate = (run) => (run && run.timestamp_wib) ? String(run.timestamp_wib).slice(0, 10) : '';
+  const wibShort = (ts) => ts ? String(ts).replace('T', ' ').replace('+07:00', ' WIB') : 'N/A';
+  function weightedSleeveMetric(sleeves, field){
+    if(!sleeves) return null;
+    let tn = 0, ts = 0;
+    Object.keys(sleeves).forEach((k) => {
+      const s = sleeves[k];
+      if(!s) return;
+      const n = s.n_trades;
+      const v = s[field];
+      if(isNum(n) && n > 0 && isNum(v)){ ts += v * n; tn += n; }
+    });
+    return tn > 0 ? ts / tn : null;
+  }
+  function fmtDelta(a, b, d, sfx, lowerBetter){
+    if(!isNum(a) || !isNum(b)) return '<span class="delta-flat">N/A</span>';
+    const diff = b - a;
+    if(Math.abs(diff) < 1e-9) return '<span class="delta-flat">0.00' + (sfx || '') + '</span>';
+    const good = lowerBetter ? diff < 0 : diff > 0;
+    const cls = good ? 'delta-pos' : 'delta-neg';
+    const arrow = diff > 0 ? '▲ +' : '▼ ';
+    return '<span class="' + cls + '">' + arrow + diff.toFixed(d == null ? 2 : d) + (sfx || '') + '</span>';
+  }
+  function runPortfolioMetric(run, key){
+    if(!run || !run.metrics) return null;
+    const p = run.metrics.portfolio || {};
+    if(key === 'mean_r') return isNum(p.mean_r) ? p.mean_r : weightedSleeveMetric(run.metrics.sleeves, 'mean_net_1x_r');
+    if(key === 'mean_swap_r') return isNum(p.mean_swap_r) ? p.mean_swap_r : weightedSleeveMetric(run.metrics.sleeves, 'mean_swap_r');
+    return isNum(p[key]) ? p[key] : null;
+  }
+  function svgLineChart(title, points, opts){
+    const o = opts || {};
+    const valid = points.filter((pt) => isNum(pt.y));
+    if(!valid.length) return '<div class="nodata"><b>N/A</b> — no numeric points recorded for ' + esc(title) + '</div>';
+    const W = 540, H = 190, L = 48, R = 18, T = 22, B = 42;
+    const pw = W - L - R, ph = H - T - B;
+    const ys = valid.map((p) => p.y);
+    if(isNum(o.refLine)) ys.push(o.refLine);
+    let minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    if(minY === maxY){ minY -= 1; maxY += 1; }
+    const pad = (maxY - minY) * 0.12;
+    minY -= pad; maxY += pad;
+    const xPos = (i) => valid.length === 1 ? L + pw / 2 : L + (i / (valid.length - 1)) * pw;
+    const yPos = (y) => T + (1 - (y - minY) / (maxY - minY)) * ph;
+    let svg = '<div class="svg-wrap"><svg class="svg-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">';
+    svg += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#11141A"/>';
+    for(let g = 0; g <= 4; g++){
+      const gy = T + (g / 4) * ph;
+      const gv = maxY - (g / 4) * (maxY - minY);
+      svg += '<line x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + (W - R) + '" y2="' + gy.toFixed(1) + '" stroke="#1F2633" stroke-width="1"/>';
+      svg += '<text x="' + (L - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" fill="#8B949E" font-family="JetBrains Mono,monospace" font-size="9">' + gv.toFixed(o.dec != null ? o.dec : 2) + (o.sfx || '') + '</text>';
+    }
+    if(isNum(o.refLine)){
+      const ry = yPos(o.refLine);
+      svg += '<line x1="' + L + '" y1="' + ry.toFixed(1) + '" x2="' + (W - R) + '" y2="' + ry.toFixed(1) + '" stroke="#EF4444" stroke-width="1.2" stroke-dasharray="4,3"/>';
+      svg += '<text x="' + (W - R) + '" y="' + (ry - 4).toFixed(1) + '" text-anchor="end" fill="#EF4444" font-family="JetBrains Mono,monospace" font-size="9">' + esc(o.refLabel || ('limit ' + o.refLine)) + '</text>';
+    }
+    const pathD = valid.map((p, i) => (i === 0 ? 'M' : 'L') + xPos(i).toFixed(1) + ',' + yPos(p.y).toFixed(1)).join(' ');
+    svg += '<path d="' + pathD + '" fill="none" stroke="' + (o.color || '#38BDF8') + '" stroke-width="2"/>';
+    valid.forEach((p, i) => {
+      const cx = xPos(i).toFixed(1), cy = yPos(p.y).toFixed(1);
+      const dotColor = p.color || (o.color || '#38BDF8');
+      svg += '<circle cx="' + cx + '" cy="' + cy + '" r="3.6" fill="' + dotColor + '" stroke="#090B0E" stroke-width="1"><title>' + esc(p.tip || (p.label + ': ' + p.y)) + '</title></circle>';
+      if(i === 0 || i === valid.length - 1 || (valid.length <= 8)){
+        svg += '<text x="' + cx + '" y="' + (H - B + 14) + '" text-anchor="middle" fill="#8B949E" font-family="JetBrains Mono,monospace" font-size="8.5">' + esc(p.label) + '</text>';
+      }
+    });
+    svg += '<text x="' + L + '" y="14" fill="#E6EDF3" font-family="JetBrains Mono,monospace" font-size="10" font-weight="600">' + esc(title) + '</text>';
+    svg += '</svg></div>';
+    return svg;
+  }
+  function svgGroupedBarChart(title, labels, exVals, fpVals, opts){
+    const o = opts || {};
+    const all = exVals.concat(fpVals).filter(isNum);
+    if(!all.length) return '<div class="nodata"><b>N/A</b> — no sleeve values available</div>';
+    const W = 540, H = 200, L = 46, R = 16, T = 26, B = 32;
+    const pw = W - L - R, ph = H - T - B;
+    let minY = Math.min(0, Math.min.apply(null, all));
+    let maxY = Math.max(0, Math.max.apply(null, all));
+    if(minY === maxY){ maxY = 1; }
+    const pad = (maxY - minY) * 0.14;
+    if(maxY > 0) maxY += pad;
+    if(minY < 0) minY -= pad;
+    const yPos = (y) => T + (1 - (y - minY) / (maxY - minY)) * ph;
+    const y0 = yPos(0);
+    const groupW = pw / labels.length;
+    const barW = Math.min(34, groupW * 0.3);
+    let svg = '<div class="svg-wrap"><svg class="svg-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">';
+    svg += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#11141A"/>';
+    svg += '<line x1="' + L + '" y1="' + y0.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y0.toFixed(1) + '" stroke="#303846" stroke-width="1"/>';
+    for(let g = 0; g <= 3; g++){
+      const gy = T + (g / 3) * ph;
+      const gv = maxY - (g / 3) * (maxY - minY);
+      svg += '<line x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + (W - R) + '" y2="' + gy.toFixed(1) + '" stroke="#1F2633" stroke-width="1"/>';
+      svg += '<text x="' + (L - 5) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" fill="#8B949E" font-family="JetBrains Mono,monospace" font-size="9">' + gv.toFixed(o.dec != null ? o.dec : 2) + '</text>';
+    }
+    labels.forEach((lbl, i) => {
+      const gx = L + i * groupW + groupW / 2;
+      const ev = exVals[i], fv = fpVals[i];
+      if(isNum(ev)){
+        const y = yPos(Math.max(0, ev)), h = Math.abs(yPos(ev) - y0);
+        svg += '<rect x="' + (gx - barW - 2).toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1, h).toFixed(1) + '" fill="#38BDF8"><title>' + esc(lbl + ' Exness: ' + ev) + '</title></rect>';
+      }
+      if(isNum(fv)){
+        const y = yPos(Math.max(0, fv)), h = Math.abs(yPos(fv) - y0);
+        svg += '<rect x="' + (gx + 2).toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1, h).toFixed(1) + '" fill="#F59E0B"><title>' + esc(lbl + ' FundingPips: ' + fv) + '</title></rect>';
+      }
+      svg += '<text x="' + gx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" fill="#E6EDF3" font-family="JetBrains Mono,monospace" font-size="10">' + esc(lbl) + '</text>';
+    });
+    svg += '<text x="' + L + '" y="14" fill="#E6EDF3" font-family="JetBrains Mono,monospace" font-size="10" font-weight="600">' + esc(title) + '</text>';
+    svg += '<rect x="' + (W - 170) + '" y="6" width="9" height="9" fill="#38BDF8"/><text x="' + (W - 157) + '" y="14" fill="#8B949E" font-family="JetBrains Mono,monospace" font-size="9">Exness</text>';
+    svg += '<rect x="' + (W - 108) + '" y="6" width="9" height="9" fill="#F59E0B"/><text x="' + (W - 95) + '" y="14" fill="#8B949E" font-family="JetBrains Mono,monospace" font-size="9">FundingPips</text>';
+    svg += '</svg></div>';
+    return svg;
+  }
+  function renderOverview(){
+    const panel = $('#panel-overview');
+    if(!LAB){
+      panel.innerHTML = nd('window.__AETERNA_LAB_DATA__ is absent. Run uv run python scripts/lab_history.py --backfill-existing --rebuild');
+      return;
+    }
+    const th = LAB.thresholds || {};
+    const ddLim = isNum(th.p95_dd_target_pct) ? th.p95_dd_target_pct : null;
+    const dlLim = isNum(th.daily_loss_cap_pct) ? th.daily_loss_cap_pct : null;
+    const fa = LAB.forensic_audit || {};
+    const faCrit = fa.counts ? fa.counts.critical : null;
+    const faWarn = fa.counts ? fa.counts.warn : null;
+    const cmp = LAB.latest_compare;
+    const wps = LAB.wp_status || [];
+    const wpDone = wps.filter((w) => w.status === 'COMMITTED').length;
+
+    let html = '';
+    // Provenance & Warning Banner
+    const assumptions = LAB.assumptions || [];
+    const hasCrit = assumptions.some((a) => a.level === 'CRITICAL') || (isNum(faCrit) && faCrit > 0);
+    html += '<div class="banner ' + (hasCrit ? '' : (assumptions.length ? 'warn' : 'ok')) + '">';
+    html += '<strong>PROVENANCE &amp; ACTIVE WARNINGS</strong> — git <code>' + esc(LAB.git_commit || 'UNKNOWN') + '</code> (' + esc(LAB.git_branch || 'UNKNOWN') + ')' +
+      ' · Dashboard built: ' + esc(wibShort(LAB.generated_wib)) + ' (' + esc(LAB.generated_utc || 'N/A') + ')' +
+      (cmp ? ' · Compare source: <code>' + esc(cmp.source_artifact) + '</code> @ ' + esc(wibShort(cmp.timestamp_wib)) : '') +
+      (fa.generated_utc ? ' · Forensic: <code>' + esc(fa.source_artifact) + '</code> @ ' + esc(fa.generated_utc) : '');
+    if(assumptions.length){
+      html += '<ul class="banner-list">' + assumptions.map((a) => '<li><strong class="' + (a.level === 'CRITICAL' ? 'neg' : 'warn') + '">[' + esc(a.kind) + ']</strong> ' + esc(a.text) + '</li>').join('') + '</ul>';
+    }
+    html += '</div>';
+
+    // KPI Strip from FundingPips adjusted_012_cons (fallback N/A)
+    const fpCons = cmp && cmp.prop_50k && cmp.prop_50k.profiles ? cmp.prop_50k.profiles.adjusted_012_cons : null;
+    const fpTgt = cmp && cmp.prop_50k && cmp.prop_50k.profiles ? cmp.prop_50k.profiles.adjusted_012_target : null;
+    html += '<div class="kpi-strip">' +
+      kpi('FP Cons CAGR', fpCons ? fxNA(fpCons.cagr_pct, 2, '%') : 'N/A', 'target: ' + (fpTgt ? fxNA(fpTgt.cagr_pct, 2, '%') : 'N/A'), fpCons && fpCons.cagr_pct > 0 ? 'pos' : '') +
+      kpi('FP Cons PF', fpCons ? fxNA(fpCons.profit_factor, 3) : 'N/A', 'recovery: ' + (fpCons ? fxNA(fpCons.recovery_factor, 2) : 'N/A'), fpCons && fpCons.profit_factor >= 1.2 ? 'pos' : '') +
+      kpi('FP Cons MC p95 DD', fpCons ? fxNA(fpCons.mc_p95_max_dd_pct, 2, '%') : 'N/A', 'limit < ' + fxNA(ddLim, 1, '%') + ' · target ' + (fpTgt ? fxNA(fpTgt.mc_p95_max_dd_pct, 2, '%') : 'N/A'), fpCons && isNum(ddLim) && fpCons.mc_p95_max_dd_pct < ddLim ? 'pos' : 'neg') +
+      kpi('FP p99 Daily Loss', fpCons ? fxNA(fpCons.mc_p99_daily_loss_pct, 2, '%') : 'N/A', 'limit < ' + fxNA(dlLim, 1, '%') + ' · emp DD ' + (fpCons ? fxNA(fpCons.max_empirical_dd_pct, 2, '%') : 'N/A'), fpCons && isNum(dlLim) && fpCons.mc_p99_daily_loss_pct < dlLim ? 'pos' : 'neg') +
+      kpi('Forensic Audit', fa.verdict ? esc(fa.verdict) : 'N/A', 'critical=' + naStr(faCrit) + ' · warn=' + naStr(faWarn), fa.verdict === 'PASS' ? 'pos' : (fa.verdict === 'FAIL' ? 'neg' : 'warn')) +
+      kpi('WP-1..WP-7', wpDone + ' / ' + wps.length, 'runs logged: ' + naStr(LAB.runs_count), wpDone === wps.length ? 'pos' : 'warn') +
+      '</div>';
+
+    // Overall 4-Sleeve Scorecard: Exness vs FundingPips (adjusted_012_cons & adjusted_012_target)
+    html += '<div class="card"><h3>Overall 4-Sleeve Scorecard — FundingPips 50K vs Exness Baseline</h3>';
+    if(cmp && cmp.exness && cmp.prop_50k){
+      const ec = cmp.exness.profiles.adjusted_012_cons || {};
+      const et = cmp.exness.profiles.adjusted_012_target || {};
+      const fc = cmp.prop_50k.profiles.adjusted_012_cons || {};
+      const ft = cmp.prop_50k.profiles.adjusted_012_target || {};
+      const exMeanR = weightedSleeveMetric(cmp.exness.sleeves, 'mean_net_1x_r');
+      const fpMeanR = weightedSleeveMetric(cmp.prop_50k.sleeves, 'mean_net_1x_r');
+      const exSwapR = weightedSleeveMetric(cmp.exness.sleeves, 'mean_swap_r');
+      const fpSwapR = weightedSleeveMetric(cmp.prop_50k.sleeves, 'mean_swap_r');
+      const rows = [
+        ['CAGR %', ec.cagr_pct, fc.cagr_pct, et.cagr_pct, ft.cagr_pct, 2, '%', false],
+        ['Net Profit %', ec.net_profit_pct, fc.net_profit_pct, et.net_profit_pct, ft.net_profit_pct, 2, '%', false],
+        ['Profit Factor', ec.profit_factor, fc.profit_factor, et.profit_factor, ft.profit_factor, 3, '', false],
+        ['Recovery Factor', ec.recovery_factor, fc.recovery_factor, et.recovery_factor, ft.recovery_factor, 2, '', false],
+        ['Emp Max DD %', ec.max_empirical_dd_pct, fc.max_empirical_dd_pct, et.max_empirical_dd_pct, ft.max_empirical_dd_pct, 2, '%', true],
+        ['MC p95 DD % (limit < ' + fxNA(ddLim, 1, '%') + ')', ec.mc_p95_max_dd_pct, fc.mc_p95_max_dd_pct, et.mc_p95_max_dd_pct, ft.mc_p95_max_dd_pct, 2, '%', true],
+        ['p99 Daily Loss % (limit < ' + fxNA(dlLim, 1, '%') + ')', ec.mc_p99_daily_loss_pct, fc.mc_p99_daily_loss_pct, et.mc_p99_daily_loss_pct, ft.mc_p99_daily_loss_pct, 2, '%', true],
+        ['Mean R (weighted)', exMeanR, fpMeanR, exMeanR, fpMeanR, 4, 'R', false],
+        ['Swap / Trade (R, weighted)', exSwapR, fpSwapR, exSwapR, fpSwapR, 4, 'R', false],
+        ['Green Months (all %)', ec.green_months_pct, fc.green_months_pct, et.green_months_pct, ft.green_months_pct, 2, '%', false],
+        ['Trades / Week', ec.trades_per_week, fc.trades_per_week, et.trades_per_week, ft.trades_per_week, 2, '', false],
+        ['Total Trades', ec.total_trades, fc.total_trades, et.total_trades, ft.total_trades, 0, '', false]
+      ];
+      html += '<div class="table-wrap"><table><thead><tr><th class="l">Metric</th><th>Exness Cons</th><th>FP Cons</th><th>Δ Cons</th><th>Exness Target</th><th>FP Target</th><th>Δ Target</th></tr></thead><tbody>';
+      rows.forEach((r) => {
+        html += '<tr><td class="l">' + esc(r[0]) + '</td>' +
+          '<td>' + fxNA(r[1], r[5], r[6]) + '</td><td>' + fxNA(r[2], r[5], r[6]) + '</td><td>' + fmtDelta(r[1], r[2], r[5], r[6], r[7]) + '</td>' +
+          '<td>' + fxNA(r[3], r[5], r[6]) + '</td><td>' + fxNA(r[4], r[5], r[6]) + '</td><td>' + fmtDelta(r[3], r[4], r[5], r[6], r[7]) + '</td></tr>';
+      });
+      html += '</tbody></table></div>';
+      html += '<div class="subnote">Status: <strong>' + esc(naStr(cmp.status)) + '</strong> · Profiles: <code>adjusted_012_cons</code> &amp; <code>adjusted_012_target</code> · Source: <code>' + esc(cmp.source_artifact) + '</code>';
+      if(cmp.prop_50k_btc_sensitivity){
+        const sc = (cmp.prop_50k_btc_sensitivity.profiles || {}).adjusted_012_cons || {};
+        const st = (cmp.prop_50k_btc_sensitivity.profiles || {}).adjusted_012_target || {};
+        html += '<br>BTC ' + esc(cmp.prop_50k_btc_sensitivity.btc_commission_bps_rt) + ' bps RT sensitivity — Cons: CAGR ' + fxNA(sc.cagr_pct, 2, '%') + ' / PF ' + fxNA(sc.profit_factor, 3) + ' / p95 DD ' + fxNA(sc.mc_p95_max_dd_pct, 2, '%') +
+          ' · Target: CAGR ' + fxNA(st.cagr_pct, 2, '%') + ' / PF ' + fxNA(st.profit_factor, 3) + ' / p95 DD ' + fxNA(st.mc_p95_max_dd_pct, 2, '%');
+      }
+      html += '</div>';
+    } else {
+      html += nd('data/exness_vs_fundingpips_4sleeve_report.json not present');
+    }
+    html += '</div>';
+
+    // Per-Sleeve Breakdown & Inline SVG Comparison Charts
+    const sleeveOrder = LAB.sleeve_order || ['XAUUSD', 'NDX100', 'BTCUSD', 'USDJPY'];
+    html += '<div class="grid grid-2">';
+    html += '<div class="card"><h3>Per-Sleeve Breakdown (Exness vs FundingPips)</h3>';
+    if(cmp && cmp.exness && cmp.prop_50k){
+      html += '<div class="table-wrap"><table><thead><tr><th class="l">Sleeve</th><th>n</th><th>EX bps</th><th>FP bps</th><th>EX MeanR</th><th>FP MeanR</th><th>EX PF</th><th>FP PF</th><th>EX Swap/Tr</th><th>FP Swap/Tr</th></tr></thead><tbody>';
+      sleeveOrder.forEach((s) => {
+        const es = cmp.exness.sleeves[s] || {};
+        const fs = cmp.prop_50k.sleeves[s] || {};
+        html += '<tr><td class="l"><strong>' + esc(s) + '</strong></td>' +
+          '<td>' + fintNA(fs.n_trades != null ? fs.n_trades : es.n_trades) + '</td>' +
+          '<td>' + fxNA(es.rt_bps, 2) + '</td><td>' + fxNA(fs.rt_bps, 2) + '</td>' +
+          '<td class="' + signCls(es.mean_net_1x_r) + '">' + fxNA(es.mean_net_1x_r, 4) + '</td>' +
+          '<td class="' + signCls(fs.mean_net_1x_r) + '">' + fxNA(fs.mean_net_1x_r, 4) + '</td>' +
+          '<td>' + fxNA(es.pf_1x, 3) + '</td><td>' + fxNA(fs.pf_1x, 3) + '</td>' +
+          '<td class="' + signCls(es.mean_swap_r) + '">' + fxNA(es.mean_swap_r, 4) + '</td>' +
+          '<td class="' + signCls(fs.mean_swap_r) + '">' + fxNA(fs.mean_swap_r, 4) + '</td></tr>';
+      });
+      html += '</tbody></table></div>';
+    } else {
+      html += nd('No 4-sleeve comparison artifact');
+    }
+    html += '</div>';
+
+    html += '<div class="card"><h3>Per-Sleeve Visual Comparison (Inline SVG)</h3>';
+    if(cmp && cmp.exness && cmp.prop_50k){
+      html += svgGroupedBarChart('Mean Net 1x R per Sleeve', sleeveOrder,
+        sleeveOrder.map((s) => (cmp.exness.sleeves[s] || {}).mean_net_1x_r),
+        sleeveOrder.map((s) => (cmp.prop_50k.sleeves[s] || {}).mean_net_1x_r),
+        {dec: 3});
+      html += svgGroupedBarChart('Profit Factor (1x) per Sleeve', sleeveOrder,
+        sleeveOrder.map((s) => (cmp.exness.sleeves[s] || {}).pf_1x),
+        sleeveOrder.map((s) => (cmp.prop_50k.sleeves[s] || {}).pf_1x),
+        {dec: 2});
+    } else {
+      html += nd('No 4-sleeve comparison artifact');
+    }
+    html += '</div></div>';
+
+    // Cross-Run Trend Charts (Inline SVG)
+    const runs = (LAB.runs || []).filter((r) => r.broker_venue !== 'audit_readonly');
+    const makePts = (key, labelFn) => runs.map((r) => {
+      const y = runPortfolioMetric(r, key);
+      return {
+        y: y,
+        label: wibDate(r).slice(5) || 'run',
+        color: String(r.broker_venue || '').indexOf('fundingpips') >= 0 ? '#F59E0B' : '#38BDF8',
+        tip: wibShort(r.timestamp_wib) + ' | ' + r.broker_venue + ' | ' + r.strategy_id + ' | ' + (labelFn ? labelFn(y) : fxNA(y, 3))
+      };
+    });
+    html += '<div class="grid grid-2">' +
+      '<div class="card">' + svgLineChart('Trend Antar-Run: Profit Factor', makePts('profit_factor'), {color:'#10B981', dec:2}) + '</div>' +
+      '<div class="card">' + svgLineChart('Trend Antar-Run: Mean Net 1x R', makePts('mean_r'), {color:'#38BDF8', dec:3, sfx:'R'}) + '</div>' +
+      '</div>';
+    html += '<div class="grid grid-2">' +
+      '<div class="card">' + svgLineChart('Trend Antar-Run: CAGR %', makePts('cagr_pct'), {color:'#F59E0B', dec:2, sfx:'%'}) + '</div>' +
+      '<div class="card">' + svgLineChart('Trend Antar-Run: MC p95 DD %', makePts('mc_p95_max_dd_pct'), {color:'#A78BFA', dec:2, sfx:'%', refLine:ddLim, refLabel:'guardrail < ' + fxNA(ddLim, 1, '%')}) + '</div>' +
+      '</div>';
+
+    // Equity/DD series honesty check
+    const latestWithSeries = (LAB.runs || []).slice().reverse().find((r) => r.metrics && r.metrics.series && Array.isArray(r.metrics.series.equity) && r.metrics.series.equity.length);
+    html += '<div class="card"><h3>Portfolio Equity / Drawdown Series</h3>';
+    if(latestWithSeries){
+      const ser = latestWithSeries.metrics.series;
+      const ePts = ser.equity.map((v, i) => ({y: v, label: (ser.dates && ser.dates[i]) ? String(ser.dates[i]).slice(2, 10) : String(i), tip: ((ser.dates && ser.dates[i]) || i) + ': ' + v}));
+      html += svgLineChart('Equity (' + latestWithSeries.strategy_id + ' · ' + latestWithSeries.broker_venue + ')', ePts, {color:'#10B981', dec:0});
+    } else {
+      html += nd('N/A — no portfolio equity/DD time series embedded in source JSON artifacts. Synthetic curves are strictly forbidden.');
+    }
+    html += '</div>';
+
+    // WP-1..WP-7 status + Forensic Findings
+    html += '<div class="grid grid-2">';
+    html += '<div class="card"><h3>WP-1..WP-7 Readiness (from git log)</h3><div class="wp-grid">' +
+      wps.map((w) => '<div class="wp-item ' + (w.status === 'COMMITTED' ? 'ok' : 'miss') + '">' +
+        '<div class="wp-id"><span>' + esc(w.id) + '</span><span class="' + (w.status === 'COMMITTED' ? 'pos' : 'warn') + '">' + esc(w.status) + '</span></div>' +
+        '<div class="wp-desc">' + esc(w.label) + '</div>' +
+        '<div class="wp-meta">commit: ' + esc(w.commit) + ' · ' + esc(w.date) + '</div></div>').join('') +
+      '</div></div>';
+
+    html += '<div class="card"><h3>Forensic Audit Flags (' + esc(naStr(fa.verdict)) + ' — ' + naStr(faCrit) + ' CRIT / ' + naStr(faWarn) + ' WARN)</h3>';
+    if(fa.status === 'OK' && Array.isArray(fa.findings) && fa.findings.length){
+      html += '<div class="table-wrap" style="max-height:280px"><table><thead><tr><th class="l">Sev</th><th class="l">Check</th><th class="l">Title</th><th class="l">Evidence</th></tr></thead><tbody>' +
+        fa.findings.map((f) => '<tr><td class="l ' + (f.severity === 'CRITICAL' ? 'neg' : 'warn') + '">' + esc(f.severity) + '</td><td class="l">' + esc(f.check) + '</td><td class="l">' + esc(f.title) + '</td><td class="l muted">' + esc(f.evidence) + '</td></tr>').join('') +
+        '</tbody></table></div>';
+    } else if(fa.status === 'OK'){
+      html += '<div class="subnote pos">0 findings reported.</div>';
+    } else {
+      html += nd('data/forensic_audit.json missing. Run uv run python scripts/forensic_audit.py');
+    }
+    html += '</div></div>';
+    panel.innerHTML = html;
+  }
+
+  function filteredRuns(){
+    const all = (LAB && Array.isArray(LAB.runs)) ? LAB.runs.slice().reverse() : [];
+    const f = state.filters;
+    const q = (f.q || '').trim().toLowerCase();
+    return all.filter((r) => {
+      if(f.date && wibDate(r) !== f.date) return false;
+      if(f.venue && r.broker_venue !== f.venue) return false;
+      if(f.strategy && r.strategy_id !== f.strategy) return false;
+      if(f.script && r.script_name !== f.script) return false;
+      if(f.commit && r.git_commit !== f.commit) return false;
+      if(q){
+        const hay = [r.run_id, r.broker_venue, r.strategy_id, r.script_name, r.verdict, r.git_commit, r.source_artifact, (r.honesty_flags || []).join(' ')].join(' ').toLowerCase();
+        if(hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+  }
+  function ensureDefaultDiff(all){
+    if(!all.length) return;
+    const ids = {};
+    all.forEach((r) => { ids[r.run_id] = r; });
+    if(!state.diffB || !ids[state.diffB]) state.diffB = all[0].run_id;
+    if(!state.diffA || !ids[state.diffA]){
+      const fp = all.find((r) => r.broker_venue === 'fundingpips_50k');
+      const ex = all.find((r) => r.broker_venue === 'exness' && r.script_name === 'scripts/compare_exness_vs_prop_4sleeve.py');
+      if(fp && ex){ state.diffA = ex.run_id; state.diffB = fp.run_id; }
+      else { state.diffA = all.length > 1 ? all[1].run_id : all[0].run_id; }
+    }
+    if(!state.selectedRunId || !ids[state.selectedRunId]) state.selectedRunId = state.diffB;
+  }
+  function runOptionLabel(r){
+    return wibShort(r.timestamp_wib) + ' | ' + r.broker_venue + ' | ' + r.strategy_id + ' [' + r.verdict + '] (' + r.git_commit + ')';
+  }
+  function renderHistory(){
+    const panel = $('#panel-history');
+    if(!LAB){
+      panel.innerHTML = nd('window.__AETERNA_LAB_DATA__ is absent.');
+      return;
+    }
+    const allDesc = (LAB.runs || []).slice().reverse();
+    ensureDefaultDiff(allDesc);
+    const rows = filteredRuns();
+    const uniq = (fn) => Array.from(new Set(allDesc.map(fn).filter(Boolean))).sort();
+    const optHtml = (vals, cur) => '<option value="">ALL</option>' + vals.map((v) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
+
+    let html = '<div class="card"><h3>History Filters (Append-Only Ledger · ' + allDesc.length + ' total runs)</h3>' +
+      '<div class="filter-bar">' +
+      '<label>Tanggal (WIB)<select id="flt-date">' + optHtml(uniq(wibDate), state.filters.date) + '</select></label>' +
+      '<label>Broker / Venue<select id="flt-venue">' + optHtml(uniq((r) => r.broker_venue), state.filters.venue) + '</select></label>' +
+      '<label>Strategi<select id="flt-strategy">' + optHtml(uniq((r) => r.strategy_id), state.filters.strategy) + '</select></label>' +
+      '<label>Skrip<select id="flt-script">' + optHtml(uniq((r) => r.script_name), state.filters.script) + '</select></label>' +
+      '<label>Git Commit<select id="flt-commit">' + optHtml(uniq((r) => r.git_commit), state.filters.commit) + '</select></label>' +
+      '<label>Search<input id="flt-q" type="text" placeholder="id / flag / source" value="' + esc(state.filters.q) + '"></label>' +
+      '<button class="btn-mini" id="flt-reset">Reset</button>' +
+      '</div></div>';
+
+    // A/B Comparison Diff
+    const runA = allDesc.find((r) => r.run_id === state.diffA) || null;
+    const runB = allDesc.find((r) => r.run_id === state.diffB) || null;
+    const diffOpts = (selId) => allDesc.map((r) => '<option value="' + esc(r.run_id) + '"' + (r.run_id === selId ? ' selected' : '') + '>' + esc(runOptionLabel(r)) + '</option>').join('');
+    html += '<div class="card"><h3>A/B Comparison Diff (Baseline A → Target B)</h3>';
+    if(allDesc.length){
+      html += '<div class="diff-pickers">' +
+        '<label>Run A (Baseline)<select id="diff-a">' + diffOpts(state.diffA) + '</select></label>' +
+        '<label>Run B (Target)<select id="diff-b">' + diffOpts(state.diffB) + '</select></label>' +
+        '<button class="btn-mini" id="btn-diff-latest">Latest vs Prev</button>' +
+        '<button class="btn-mini" id="btn-diff-venues">Exness vs FundingPips</button>' +
+        '</div>';
+      const diffRows = [
+        ['CAGR %', 'cagr_pct', 2, '%', false],
+        ['Net Profit %', 'net_profit_pct', 2, '%', false],
+        ['Profit Factor', 'profit_factor', 3, '', false],
+        ['Recovery Factor', 'recovery_factor', 2, '', false],
+        ['Emp Max DD %', 'max_empirical_dd_pct', 2, '%', true],
+        ['MC p95 DD %', 'mc_p95_max_dd_pct', 2, '%', true],
+        ['p99 Daily Loss %', 'mc_p99_daily_loss_pct', 2, '%', true],
+        ['Mean Net 1x R', 'mean_r', 4, 'R', false],
+        ['Swap / Trade (R)', 'mean_swap_r', 4, 'R', false],
+        ['Total Trades', 'total_trades', 0, '', false]
+      ];
+      html += '<div class="grid grid-2">';
+      html += '<div class="table-wrap"><table><thead><tr><th class="l">Portfolio Metric</th><th>Run A</th><th>Run B</th><th>Delta (B−A)</th></tr></thead><tbody>' +
+        diffRows.map((dr) => {
+          const va = runPortfolioMetric(runA, dr[1]);
+          const vb = runPortfolioMetric(runB, dr[1]);
+          return '<tr><td class="l">' + esc(dr[0]) + '</td><td>' + fxNA(va, dr[2], dr[3]) + '</td><td>' + fxNA(vb, dr[2], dr[3]) + '</td><td>' + fmtDelta(va, vb, dr[2], dr[3], dr[4]) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+
+      const sleeveOrder = LAB.sleeve_order || ['XAUUSD', 'NDX100', 'BTCUSD', 'USDJPY'];
+      html += '<div class="table-wrap"><table><thead><tr><th class="l">Sleeve</th><th>A MeanR</th><th>B MeanR</th><th>Δ MeanR</th><th>A PF</th><th>B PF</th><th>Δ PF</th><th>Δ Swap</th></tr></thead><tbody>' +
+        sleeveOrder.map((s) => {
+          const sa = (runA && runA.metrics && runA.metrics.sleeves && runA.metrics.sleeves[s]) || {};
+          const sb = (runB && runB.metrics && runB.metrics.sleeves && runB.metrics.sleeves[s]) || {};
+          return '<tr><td class="l"><strong>' + esc(s) + '</strong></td>' +
+            '<td>' + fxNA(sa.mean_net_1x_r, 4) + '</td><td>' + fxNA(sb.mean_net_1x_r, 4) + '</td><td>' + fmtDelta(sa.mean_net_1x_r, sb.mean_net_1x_r, 4, 'R', false) + '</td>' +
+            '<td>' + fxNA(sa.pf_1x, 3) + '</td><td>' + fxNA(sb.pf_1x, 3) + '</td><td>' + fmtDelta(sa.pf_1x, sb.pf_1x, 3, '', false) + '</td>' +
+            '<td>' + fmtDelta(sa.mean_swap_r, sb.mean_swap_r, 4, 'R', false) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+    } else {
+      html += nd('No runs recorded yet.');
+    }
+    html += '</div>';
+
+    // Timeline Table
+    html += '<div class="card"><h3>History Timeline (' + rows.length + ' / ' + allDesc.length + ' shown — click=Target B &amp; detail, Shift+click=Baseline A)</h3>';
+    html += '<div class="table-wrap" style="max-height:380px"><table><thead><tr>' +
+      '<th class="l">Timestamp WIB</th><th class="l">Venue</th><th class="l">Strategy</th><th class="l">Script</th><th class="l">Verdict</th><th class="l">Commit</th>' +
+      '<th>CAGR</th><th>PF</th><th>p95 DD</th><th>Mean R</th><th>Swap/Tr</th><th class="l">Flags</th></tr></thead><tbody>';
+    if(!rows.length){
+      html += '<tr><td colspan="12" class="l muted">No runs match current filter.</td></tr>';
+    } else {
+      rows.forEach((r) => {
+        const cls = 'row-click' + (r.run_id === state.diffB ? ' row-sel-b' : (r.run_id === state.diffA ? ' row-sel-a' : ''));
+        const fl = (r.honesty_flags || []).join(', ') || '—';
+        html += '<tr class="' + cls + '" data-run="' + esc(r.run_id) + '">' +
+          '<td class="l">' + esc(wibShort(r.timestamp_wib)) + '</td>' +
+          '<td class="l">' + esc(r.broker_venue) + '</td>' +
+          '<td class="l">' + esc(r.strategy_id) + '</td>' +
+          '<td class="l muted">' + esc(String(r.script_name || '').replace('scripts/', '')) + '</td>' +
+          '<td class="l ' + verdictClass(r.verdict) + '">' + esc(r.verdict) + '</td>' +
+          '<td class="l"><code>' + esc(r.git_commit) + '</code></td>' +
+          '<td>' + fxNA(runPortfolioMetric(r, 'cagr_pct'), 2, '%') + '</td>' +
+          '<td>' + fxNA(runPortfolioMetric(r, 'profit_factor'), 3) + '</td>' +
+          '<td>' + fxNA(runPortfolioMetric(r, 'mc_p95_max_dd_pct'), 2, '%') + '</td>' +
+          '<td>' + fxNA(runPortfolioMetric(r, 'mean_r'), 4) + '</td>' +
+          '<td>' + fxNA(runPortfolioMetric(r, 'mean_swap_r'), 4) + '</td>' +
+          '<td class="l muted">' + esc(fl.slice(0, 72)) + (fl.length > 72 ? '…' : '') + '</td></tr>';
+      });
+    }
+    html += '</tbody></table></div></div>';
+
+    // Selected run detail drawer
+    const selRun = allDesc.find((r) => r.run_id === state.selectedRunId) || null;
+    if(selRun){
+      html += '<div class="card"><h3>Selected Run Snapshot — <code>' + esc(selRun.run_id) + '</code></h3>' +
+        '<div class="subnote">Source: <code>' + esc(naStr(selRun.source_artifact)) + '</code> · Cost config: <code>' + esc(naStr(selRun.cost_config)) + '</code> · Hash: <code>' + esc(naStr(selRun.payload_hash)) + '</code></div>' +
+        '<pre class="detail-pre">' + esc(JSON.stringify(selRun, null, 2)) + '</pre></div>';
+    }
+
+    panel.innerHTML = html;
+    const bindFlt = (id, key) => {
+      const el = document.getElementById(id);
+      if(el) el.addEventListener(id === 'flt-q' ? 'input' : 'change', () => { state.filters[key] = el.value; renderHistory(); });
+    };
+    bindFlt('flt-date', 'date');
+    bindFlt('flt-venue', 'venue');
+    bindFlt('flt-strategy', 'strategy');
+    bindFlt('flt-script', 'script');
+    bindFlt('flt-commit', 'commit');
+    bindFlt('flt-q', 'q');
+    const rst = document.getElementById('flt-reset');
+    if(rst) rst.addEventListener('click', () => { state.filters = {date:'',venue:'',strategy:'',script:'',commit:'',q:''}; renderHistory(); });
+    const dA = document.getElementById('diff-a');
+    if(dA) dA.addEventListener('change', () => { state.diffA = dA.value; renderHistory(); });
+    const dB = document.getElementById('diff-b');
+    if(dB) dB.addEventListener('change', () => { state.diffB = dB.value; state.selectedRunId = dB.value; renderHistory(); });
+    const bLatest = document.getElementById('btn-diff-latest');
+    if(bLatest) bLatest.addEventListener('click', () => {
+      if(allDesc.length >= 2){ state.diffB = allDesc[0].run_id; state.diffA = allDesc[1].run_id; state.selectedRunId = state.diffB; renderHistory(); }
+    });
+    const bVenues = document.getElementById('btn-diff-venues');
+    if(bVenues) bVenues.addEventListener('click', () => {
+      const fp = allDesc.find((r) => r.broker_venue === 'fundingpips_50k');
+      const ex = allDesc.find((r) => r.broker_venue === 'exness' && r.script_name === 'scripts/compare_exness_vs_prop_4sleeve.py');
+      if(fp && ex){ state.diffA = ex.run_id; state.diffB = fp.run_id; state.selectedRunId = fp.run_id; renderHistory(); }
+    });
+    panel.querySelectorAll('tr.row-click').forEach((tr) => tr.addEventListener('click', (ev) => {
+      const rid = tr.dataset.run;
+      if(ev.shiftKey){ state.diffA = rid; } else { state.diffB = rid; state.selectedRunId = rid; }
+      renderHistory();
+    }));
   }
 
   /* ---------------- PORTFOLIO ---------------- */
@@ -702,7 +1273,7 @@ footer{padding:16px 18px 30px;color:var(--muted);font-family:var(--mono);font-si
   }
 
   initHeader();
-  setTab('PORTFOLIO');
+  setTab(defaultTab);
 })();
 </script>
 </body>
@@ -710,8 +1281,24 @@ footer{padding:16px 18px 30px;color:var(--muted);font-family:var(--mono);font-si
 """
 
 
-def render_html(payload: dict[str, Any]) -> str:
-    """Return the complete static HTML document with the payload embedded."""
-    payload_json = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+def render_html(
+    payload: dict[str, Any],
+    lab_data: dict[str, Any] | None = None,
+) -> str:
+    """Return the complete static HTML document with payload and optional lab history embedded."""
+    payload_json = json.dumps(
+        payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    )
     payload_json = payload_json.replace("</", "<\\/")
-    return HTML_TEMPLATE.replace("__PLOTLY__", PLOTLY_CDN).replace("__PAYLOAD__", payload_json)
+    lab_json = (
+        json.dumps(
+            lab_data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).replace("</", "<\\/")
+        if lab_data is not None
+        else "null"
+    )
+    return (
+        HTML_TEMPLATE.replace("__PLOTLY__", PLOTLY_CDN)
+        .replace("__LAB_DATA__", lab_json)
+        .replace("__PAYLOAD__", payload_json)
+    )

@@ -523,6 +523,17 @@ def main(argv: list[str] | None = None) -> int:
     report = run_recalibration(args.root.resolve())
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=args.root.resolve(),
+        script_name="scripts/recalibrate_symmetrical.py",
+        strategy_id="CLEAN_RECAL_XAU_NAS_BTC",
+        broker_venue="exness",
+        report=report,
+        source_artifact=str(args.out),
+        cost_config="config/cost_models.yaml",
+    )
 
     x = report["XAUUSDm"]["result"]
     no = report["USTECm"]["overnight_allowed"]
