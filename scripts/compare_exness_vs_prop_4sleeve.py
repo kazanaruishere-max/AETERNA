@@ -24,10 +24,12 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from engine.runtime.loop_a import trading_day_start_utc
 from engine.shared.cost_model import (
     ExecutionProfile,
     InstrumentCostModel,
     load_cost_model,
+    parse_execution_profile,
     timeframe_seconds,
 )
 from scripts.calibrate_eur_nas import precompute_asset_bars
@@ -155,6 +157,12 @@ def _build_prop_cost_models(
                 f"Invalid swap_triple_day={triple_day} for prop {prop_key}"
             )
         exec_prof: ExecutionProfile = ex_m.execution_profile
+        prop_prof_raw = blk.get("execution_profile")
+        if isinstance(prop_prof_raw, dict):
+            exec_prof = parse_execution_profile(
+                cast(dict[str, Any], prop_prof_raw),
+                f"instruments.{prop_key}.execution_profile",
+            )
         models[ex_sym] = InstrumentCostModel(
             symbol=str(_extract_broker_symbol(blk)),
             instrument_id=prop_key,
@@ -170,6 +178,83 @@ def _build_prop_cost_models(
             execution_profile=exec_prof,
         )
     return models
+
+
+def compute_fundingpips_daily_loss_stats(
+    trade_events: list[tuple[int, float]],
+    *,
+    initial_equity_usd: float = 50_000.0,
+    opening_equity_by_day: dict[str, float] | None = None,
+    min_intraday_equity_by_day: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Audit FundingPips daily loss using max(opening_balance, opening_equity) per NY 17:00 day.
+
+    ``trade_events`` is a list of ``(exit_epoch_utc, realized_pnl_usd)``.
+    When ``opening_equity_by_day`` / ``min_intraday_equity_by_day`` are omitted, reports
+    ``intraday_floating_status = UNAVAILABLE_TRADE_CLOSE_ONLY`` honestly without fabricating
+    an intraday floating curve.
+    """
+    pnl_by_day: dict[str, float] = {}
+    for exit_epoch, pnl_usd in sorted(trade_events, key=lambda x: x[0]):
+        dt_utc = datetime.fromtimestamp(exit_epoch, tz=UTC)
+        day_key = trading_day_start_utc(dt_utc).strftime("%Y-%m-%d")
+        pnl_by_day[day_key] = pnl_by_day.get(day_key, 0.0) + float(pnl_usd)
+
+    balance = float(initial_equity_usd)
+    worst_loss_pct = 0.0
+    worst_day: str | None = None
+    worst_base_usd = balance
+    worst_open_bal = balance
+    worst_open_eq = balance
+    daily_losses_pct: list[float] = []
+    has_floating = bool(opening_equity_by_day) or bool(min_intraday_equity_by_day)
+
+    for day_key in sorted(pnl_by_day.keys()):
+        open_bal = balance
+        open_eq = (
+            float(opening_equity_by_day[day_key])
+            if (opening_equity_by_day is not None and day_key in opening_equity_by_day)
+            else open_bal
+        )
+        daily_base = max(open_bal, open_eq)
+        end_bal = open_bal + pnl_by_day[day_key]
+        low_eq = (
+            min(
+                end_bal,
+                float(min_intraday_equity_by_day[day_key]),
+            )
+            if (
+                min_intraday_equity_by_day is not None
+                and day_key in min_intraday_equity_by_day
+            )
+            else end_bal
+        )
+        loss_usd = max(0.0, daily_base - low_eq)
+        loss_pct = (loss_usd / daily_base) * 100.0 if daily_base > 0.0 else 0.0
+        daily_losses_pct.append(loss_pct)
+        if loss_pct >= worst_loss_pct:
+            worst_loss_pct = loss_pct
+            worst_day = day_key
+            worst_base_usd = daily_base
+            worst_open_bal = open_bal
+            worst_open_eq = open_eq
+        balance = end_bal
+
+    p99 = float(np.percentile(daily_losses_pct, 99)) if daily_losses_pct else 0.0
+    return {
+        "basis_formula": "max(opening_balance, opening_equity)",
+        "reset_boundary": "17:00 America/New_York (22:00 UTC EST / 21:00 UTC EDT)",
+        "intraday_floating_status": (
+            "PROVIDED" if has_floating else "UNAVAILABLE_TRADE_CLOSE_ONLY"
+        ),
+        "n_trading_days_with_exits": len(daily_losses_pct),
+        "p99_daily_loss_active_days_pct": round(p99, 4),
+        "worst_daily_loss_pct": round(worst_loss_pct, 4),
+        "worst_day": worst_day,
+        "worst_day_open_balance_usd": round(worst_open_bal, 2),
+        "worst_day_open_equity_usd": round(worst_open_eq, 2),
+        "worst_day_daily_base_usd": round(worst_base_usd, 2),
+    }
 
 
 def _simulate_4sleeve_with_models(
@@ -396,8 +481,25 @@ def _simulate_4sleeve_with_models(
             span_years=span_years,
             compounding=True,
         )
+        # FundingPips NY 17:00 daily-loss audit (trade-close only; honest about missing intraday floating).
+        eq_tmp = 50_000.0
+        trade_events: list[tuple[int, float]] = []
+        raw_ev: list[tuple[int, str, float]] = []
+        for s_name, trs in (("XAUUSDm", xt), ("USTECm", nt), ("BTCUSDm", bt)):
+            for t in trs:
+                raw_ev.append((t.exit_epoch, s_name, t.net_1x_swap_r))
+        for t in jt:
+            raw_ev.append((int(t["exit_epoch"]), "USDJPYm", float(t["net_1x_swap_r"])))
+        for ep, s_name, net_r in sorted(raw_ev, key=lambda x: x[0]):
+            pnl_usd = eq_tmp * float(net_r) * float(alloc[s_name])
+            eq_tmp = max(eq_tmp + pnl_usd, 1.0)
+            trade_events.append((ep, pnl_usd))
+        fp_daily_audit = compute_fundingpips_daily_loss_stats(
+            trade_events, initial_equity_usd=50_000.0
+        )
         out_profs[pname] = {
             **comp,
+            "fundingpips_daily_loss_audit": fp_daily_audit,
             "pass_p95_dd_lt_6": comp["mc_p95_max_dd_pct"] < 6.0,
             "pass_daily_loss_lt_2": comp["mc_p99_daily_loss_pct"] < 2.0,
         }

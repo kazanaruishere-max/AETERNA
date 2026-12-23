@@ -81,6 +81,7 @@ func createTestDB(t *testing.T) (string, func()) {
 		trade_mode INTEGER,
 		initial_balance_usd REAL,
 		peak_equity_usd REAL,
+		day_open_balance_usd REAL,
 		day_open_equity_usd REAL,
 		day_open_utc TEXT,
 		last_heartbeat_utc TEXT
@@ -99,12 +100,12 @@ func createTestDB(t *testing.T) (string, func()) {
 		active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
 		last_news_event, last_updated_utc,
 		account_login, broker_server, trade_mode,
-		initial_balance_usd, peak_equity_usd, day_open_equity_usd,
+		initial_balance_usd, peak_equity_usd, day_open_balance_usd, day_open_equity_usd,
 		day_open_utc, last_heartbeat_utc
 	) VALUES (
 		1, 'NORMAL', 1.2, 1.2, 0.0, 0, 10000.0, 0.0, 0, NULL, '2026-11-01T12:00:00Z',
 		NULL, NULL, 0,
-		10000.0, 10000.0, 10000.0,
+		10000.0, 10000.0, 10000.0, 10000.0,
 		'2026-11-01T00:00:00Z', '2026-11-01T12:00:00Z'
 	);
 	`

@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS system_state (
     trade_mode INTEGER,
     initial_balance_usd REAL,
     peak_equity_usd REAL,
+    day_open_balance_usd REAL,
     day_open_equity_usd REAL,
     day_open_utc TEXT,
     last_heartbeat_utc TEXT

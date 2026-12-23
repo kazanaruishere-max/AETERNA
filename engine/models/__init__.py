@@ -143,6 +143,7 @@ class SystemStateRecord:
     trade_mode: int | None = None
     initial_balance_usd: float | None = None
     peak_equity_usd: float | None = None
+    day_open_balance_usd: float | None = None
     day_open_equity_usd: float | None = None
     day_open_utc: str | None = None
     last_heartbeat_utc: str | None = None

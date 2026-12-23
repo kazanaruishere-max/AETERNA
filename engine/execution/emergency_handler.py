@@ -336,6 +336,11 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 peak_equity_usd=getattr(existing, "peak_equity_usd", None)
                 if existing
                 else None,
+                day_open_balance_usd=(
+                    getattr(existing, "day_open_balance_usd", None)
+                    if existing
+                    else None
+                ),
                 day_open_equity_usd=(
                     getattr(existing, "day_open_equity_usd", None) if existing else None
                 ),

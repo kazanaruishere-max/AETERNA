@@ -267,13 +267,33 @@ class FastTickLoopA:
             else (existing_peak or None)
         )
 
+        current_day_start = trading_day_start_utc(now_wall_utc)
         floating_pnl = (
             _real_float(getattr(acc, "profit", None)) if acc is not None else 0.0
         )
         trades_today = _real_int(getattr(existing, "trades_today_count", 0)) or 0
         closed_pnl_today = 0.0
+        get_summary_since = getattr(
+            self.db_manager, "get_trades_summary_since_utc", None
+        )
         get_summary = getattr(self.db_manager, "get_trades_summary_for_utc_date", None)
-        if callable(get_summary):
+        if callable(get_summary_since):
+            try:
+                summary_res = get_summary_since(
+                    current_day_start,
+                    account_login=acct_login_int,
+                    broker_server=srv_str,
+                )
+                if isinstance(summary_res, tuple):
+                    summary_tuple = cast(tuple[Any, ...], summary_res)
+                    if len(summary_tuple) == 2:
+                        trades_today = max(0, min(5, int(summary_tuple[0])))
+                        closed_pnl_today = float(summary_tuple[1])
+            except Exception:
+                logger.exception(
+                    "Failed to read FundingPips-day trades summary for system_state sync"
+                )
+        elif callable(get_summary):
             try:
                 summary_res = get_summary(
                     now_date_utc,
@@ -296,12 +316,14 @@ class FastTickLoopA:
             else (_real_float(getattr(existing, "daily_pnl_usd", 0.0)) or 0.0)
         )
 
-        current_day_start = trading_day_start_utc(now_wall_utc)
         existing_day_open_utc = (
             getattr(existing, "day_open_utc", None) if existing is not None else None
         )
         existing_day_open_eq = _real_float(
             getattr(existing, "day_open_equity_usd", None)
+        )
+        existing_day_open_bal = _real_float(
+            getattr(existing, "day_open_balance_usd", None)
         )
         existing_day_start = (
             trading_day_start_utc(parsed)
@@ -318,9 +340,22 @@ class FastTickLoopA:
             day_open_equity_usd = (
                 equity_usd - daily_pnl_usd if equity_usd > 0.0 else existing_day_open_eq
             )
+            day_open_balance_usd = (
+                live_balance - closed_pnl_today
+                if (live_balance is not None and live_balance > 0.0)
+                else existing_day_open_bal
+            )
         else:
             day_open_utc = existing_day_open_utc
             day_open_equity_usd = existing_day_open_eq
+            if existing_day_open_bal is None or existing_day_open_bal <= 0.0:
+                day_open_balance_usd = (
+                    live_balance - closed_pnl_today
+                    if (live_balance is not None and live_balance > 0.0)
+                    else existing_day_open_bal
+                )
+            else:
+                day_open_balance_usd = existing_day_open_bal
 
         open_count = _real_int(getattr(existing, "active_positions_count", 0)) or 0
         if live_positions is not None:
@@ -373,6 +408,7 @@ class FastTickLoopA:
                 trade_mode=trade_mode_int,
                 initial_balance_usd=initial_balance_usd,
                 peak_equity_usd=peak_equity_usd,
+                day_open_balance_usd=day_open_balance_usd,
                 day_open_equity_usd=day_open_equity_usd,
                 day_open_utc=day_open_utc,
                 last_heartbeat_utc=now_wall_utc.isoformat(),

@@ -172,9 +172,9 @@ def test_fundingpips_overlay_symbol_map_and_intraday_flat_ssot() -> None:
     assert ndx.execution_profile.intraday_flat == IntradayFlatSchedule(
         timezone="America/New_York",
         weekday_cutoff_edt_hour=20,
-        weekday_cutoff_edt_minute=45,
+        weekday_cutoff_edt_minute=30,
         weekday_cutoff_est_hour=21,
-        weekday_cutoff_est_minute=45,
+        weekday_cutoff_est_minute=30,
         friday_early_close_minutes=60,
     )
 
@@ -450,18 +450,18 @@ def test_broker_bridge_dynamic_volume_min_and_step_no_001_hardcode() -> None:
 @pytest.mark.parametrize(
     ("dt_utc", "blocked"),
     [
-        # Summer EDT Mon-Thu cutoff 20:45 UTC
-        (datetime(2024, 7, 16, 20, 44, tzinfo=UTC), False),
-        (datetime(2024, 7, 16, 20, 45, tzinfo=UTC), True),
-        # Winter EST Mon-Thu cutoff 21:45 UTC
-        (datetime(2024, 1, 16, 21, 44, tzinfo=UTC), False),
-        (datetime(2024, 1, 16, 21, 45, tzinfo=UTC), True),
-        # Friday EDT early close (-60m -> 19:45 UTC)
-        (datetime(2024, 7, 19, 19, 44, tzinfo=UTC), False),
-        (datetime(2024, 7, 19, 19, 45, tzinfo=UTC), True),
-        # Friday EST early close (-60m -> 20:45 UTC)
-        (datetime(2024, 1, 19, 20, 44, tzinfo=UTC), False),
-        (datetime(2024, 1, 19, 20, 45, tzinfo=UTC), True),
+        # Summer EDT Mon-Thu cutoff 20:30 UTC (-15m buffer before Master auto-close)
+        (datetime(2024, 7, 16, 20, 29, tzinfo=UTC), False),
+        (datetime(2024, 7, 16, 20, 30, tzinfo=UTC), True),
+        # Winter EST Mon-Thu cutoff 21:30 UTC (-15m buffer before Master auto-close)
+        (datetime(2024, 1, 16, 21, 29, tzinfo=UTC), False),
+        (datetime(2024, 1, 16, 21, 30, tzinfo=UTC), True),
+        # Friday EDT early close (-60m -> 19:30 UTC)
+        (datetime(2024, 7, 19, 19, 29, tzinfo=UTC), False),
+        (datetime(2024, 7, 19, 19, 30, tzinfo=UTC), True),
+        # Friday EST early close (-60m -> 20:30 UTC)
+        (datetime(2024, 1, 19, 20, 29, tzinfo=UTC), False),
+        (datetime(2024, 1, 19, 20, 30, tzinfo=UTC), True),
     ],
 )
 def test_entry_gate_blocks_ndx100_at_dst_and_friday_cutoffs(
@@ -649,7 +649,7 @@ def test_runtime_service_intraday_flat_poll_closes_without_waiting_for_m15_close
     # Before Friday EDT cutoff: no close
     before = asyncio.run(
         svc.evaluate_intraday_flat_once(
-            current_utc=datetime(2024, 7, 19, 19, 44, tzinfo=UTC)
+            current_utc=datetime(2024, 7, 19, 19, 29, tzinfo=UTC)
         )
     )
     assert before == []
@@ -658,7 +658,7 @@ def test_runtime_service_intraday_flat_poll_closes_without_waiting_for_m15_close
     # At Friday EDT cutoff: closes and untracks immediately
     after = asyncio.run(
         svc.evaluate_intraday_flat_once(
-            current_utc=datetime(2024, 7, 19, 19, 45, tzinfo=UTC)
+            current_utc=datetime(2024, 7, 19, 19, 30, tzinfo=UTC)
         )
     )
     assert len(after) == 1

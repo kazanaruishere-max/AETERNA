@@ -37,6 +37,7 @@ type SystemState struct {
 	TradeMode            sql.NullInt64   `json:"trade_mode"`
 	InitialBalanceUSD    sql.NullFloat64 `json:"initial_balance_usd"`
 	PeakEquityUSD        sql.NullFloat64 `json:"peak_equity_usd"`
+	DayOpenBalanceUSD    sql.NullFloat64 `json:"day_open_balance_usd"`
 	DayOpenEquityUSD     sql.NullFloat64 `json:"day_open_equity_usd"`
 	DayOpenUTC           sql.NullString  `json:"day_open_utc"`
 	LastHeartbeatUTC     sql.NullString  `json:"last_heartbeat_utc"`
@@ -103,7 +104,7 @@ func (r *ReadOnlyDB) GetSystemState(ctx context.Context) (*SystemState, error) {
 		active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
 		last_news_event, last_updated_utc,
 		account_login, broker_server, trade_mode,
-		initial_balance_usd, peak_equity_usd, day_open_equity_usd,
+		initial_balance_usd, peak_equity_usd, day_open_balance_usd, day_open_equity_usd,
 		day_open_utc, last_heartbeat_utc
 		FROM system_state WHERE id = 1`
 
@@ -126,6 +127,7 @@ func (r *ReadOnlyDB) GetSystemState(ctx context.Context) (*SystemState, error) {
 		&s.TradeMode,
 		&s.InitialBalanceUSD,
 		&s.PeakEquityUSD,
+		&s.DayOpenBalanceUSD,
 		&s.DayOpenEquityUSD,
 		&s.DayOpenUTC,
 		&s.LastHeartbeatUTC,

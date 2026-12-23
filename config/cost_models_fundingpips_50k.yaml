@@ -28,7 +28,7 @@ challenge_rules_50k:
   ea_allowed_rule: "Custom EA full-auto allowed with proof of ownership (source code/git/dev files/live call); 3rd-party EA trade/risk manager only; VPS and VPN strictly prohibited"
   news_trading_rule: "Evaluation: hold through news allowed, intentional news trading prohibited; Master: profit on trades opened/closed within +/-5 min of high-impact news may be deducted unless opened >=5 hours prior"
   weekend_holding_rule: "Evaluation: overnight & weekend allowed; Master: auto-closed unless Swing add-on (+10% fee at checkout) is purchased (auto-close is not a breach)"
-  rollover_daily_break_utc: "Daily loss reset 22:00 UTC winter / 21:00 UTC summer; Master auto-close 21:45-22:00 UTC winter / 20:45-21:00 UTC summer; per-symbol MT5 Sessions break still NEEDS_MANUAL_VERIFY"
+  rollover_daily_break_utc: "Daily loss reset 22:00 UTC winter / 21:00 UTC summer; Master auto-close 21:45-22:00 UTC winter / 20:45-21:00 UTC summer; AETERNA internal hard flat shifted -15m to 21:30 UTC winter / 20:30 UTC summer; per-symbol MT5 Sessions break still NEEDS_MANUAL_VERIFY"
 
 instruments:
   XAUUSD:
@@ -37,6 +37,7 @@ instruments:
     broker_symbol: XAUUSD
     tick_size: 0.01
     contract_size: 100.0
+    tick_value_parity_warning: "CRITICAL_PROBE_2026-12-23: FundingPips-Trial reports trade_tick_value=0.01 (100x too low) while mt5.order_calc_profit(1.0 lot, $6 SL)=$600.00 (-99.0% deviation). MUST verify/size via OrderCalcProfit() before live/demo execution."
     is_24_7: false
     spread_bps: 0.9204
     commission_bps_rt: 0.2789          # Master Swing $10/lot RT / ($358,521 notional); Eval $5/lot = 0.1395 bps
@@ -86,8 +87,8 @@ instruments:
       risk_per_trade_pct: 0.0012
       intraday_flat:
         timezone: "America/New_York"
-        weekday_cutoff_edt_utc: "20:45"
-        weekday_cutoff_est_utc: "21:45"
+        weekday_cutoff_edt_utc: "20:30"
+        weekday_cutoff_est_utc: "21:30"
         friday_early_close_minutes: 60
 
   BTCUSD:
@@ -152,3 +153,76 @@ portfolio_allocations:
     NAS100: 0.0012
     BTCUSD: 0.0015
     USDJPY: 0.0015
+
+# Candidate research FX pairs (NOT in production instrument_registry.py or portfolio_allocations).
+# Probed read-only on FundingPips-Trial at 2026-12-23T16:09:03Z (data/fundingpips_fx_candidates_probe.json).
+candidate_research_instruments:
+  EURUSD:
+    instrument_id: EURUSD
+    status: CANDIDATE_RESEARCH
+    broker_symbol: EURUSD
+    digits: 5
+    point: 0.00001
+    tick_size: 0.00001
+    tick_value: 1.0
+    trade_tick_value_loss: 1.0
+    contract_size: 100000.0
+    volume_min: 0.01
+    volume_step: 0.01
+    volume_max: 20.0
+    ref_bid: 1.06691
+    ref_ask: 1.06692
+    spread_pts: 1.0
+    spread_bps: 0.0937
+    commission_usd_per_lot_rt_standard: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    commission_bps_rt_standard: 0.4686
+    commission_bps_rt_master_swing: 0.9373
+    commission_note: "Standard non-Swing $5/lot RT vs Master Swing $10/lot RT; NOT live-fill verified"
+    slippage_bps: NEEDS_MANUAL_VERIFY
+    slippage_source: "ASSUMPTION_EXNESS_BASELINE / NEEDS_TRIAL_FILL_CHECK"
+    swap_mode: 1
+    swap_long: -8.191
+    swap_short: 3.857
+    swap_long_bps_per_night: -0.7677
+    swap_short_bps_per_night: 0.3615
+    swap_triple_day: 3
+    sessions_daily: NEEDS_MANUAL_VERIFY
+    sessions_friday: NEEDS_MANUAL_VERIFY
+    order_calc_profit_deviation_pct: 0.0
+    swap_source: "FundingPips 50K MT5 probe 2026-12-23T16:09:03Z (server=FundingPips-Trial, ref_bid=1.06691, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)"
+
+  GBPUSD:
+    instrument_id: GBPUSD
+    status: CANDIDATE_RESEARCH
+    broker_symbol: GBPUSD
+    digits: 5
+    point: 0.00001
+    tick_size: 0.00001
+    tick_value: 1.0
+    trade_tick_value_loss: 1.0
+    contract_size: 100000.0
+    volume_min: 0.01
+    volume_step: 0.01
+    volume_max: 20.0
+    ref_bid: 1.27412
+    ref_ask: 1.27413
+    spread_pts: 2.0
+    spread_bps: 0.157
+    commission_usd_per_lot_rt_standard: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    commission_bps_rt_standard: 0.3924
+    commission_bps_rt_master_swing: 0.7849
+    commission_note: "Standard non-Swing $5/lot RT vs Master Swing $10/lot RT; NOT live-fill verified"
+    slippage_bps: NEEDS_MANUAL_VERIFY
+    slippage_source: "ASSUMPTION_EXNESS_BASELINE / NEEDS_TRIAL_FILL_CHECK"
+    swap_mode: 1
+    swap_long: -2.872
+    swap_short: -1.38
+    swap_long_bps_per_night: -0.2254
+    swap_short_bps_per_night: -0.1083
+    swap_triple_day: 3
+    sessions_daily: NEEDS_MANUAL_VERIFY
+    sessions_friday: NEEDS_MANUAL_VERIFY
+    order_calc_profit_deviation_pct: 0.0
+    swap_source: "FundingPips 50K MT5 probe 2026-12-23T16:09:03Z (server=FundingPips-Trial, ref_bid=1.27412, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)"

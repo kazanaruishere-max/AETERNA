@@ -174,6 +174,46 @@ func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*Order
 		return &OrderResponse{Allowed: false, Reason: "account_bankrupt"}, nil
 	}
 
+	// Pre-entry FundingPips daily loss guard: dailyBase = max(day_open_balance_usd, day_open_equity_usd).
+	// Pre-migration NULL day_open_balance_usd logs a warning and falls back to valid day_open_equity_usd.
+	dailyBase, _, _, baseErr := resolveDailyLossBase(state, g.cfg.InitialDailyEquity)
+	if baseErr != nil {
+		return &OrderResponse{Allowed: false, Reason: "invalid_daily_open_base"}, nil
+	}
+	if !isFinitePositive(dailyBase) {
+		return &OrderResponse{Allowed: false, Reason: "invalid_daily_open_base"}, nil
+	}
+	if g.cfg.MaxDailyLossPct > 0 {
+		stateInCurrentDay := true
+		dayStartUTC, tzErr := TradingDayStartUTC(nowUTC, g.cfg.DailyResetTimezone, g.cfg.DailyResetHour, g.cfg.DailyResetMinute)
+		if tzErr != nil {
+			return &OrderResponse{Allowed: false, Reason: "database_error"}, tzErr
+		}
+		if state.DayOpenUTC.Valid && strings.TrimSpace(state.DayOpenUTC.String) != "" {
+			dayOpenTs, parseErr := parseTimestampUTC(state.DayOpenUTC.String)
+			if parseErr != nil {
+				return &OrderResponse{Allowed: false, Reason: "database_error"}, fmt.Errorf("invalid day_open_utc %q: %w", state.DayOpenUTC.String, parseErr)
+			}
+			dayOpenStart, startErr := TradingDayStartUTC(dayOpenTs, g.cfg.DailyResetTimezone, g.cfg.DailyResetHour, g.cfg.DailyResetMinute)
+			if startErr != nil {
+				return &OrderResponse{Allowed: false, Reason: "database_error"}, startErr
+			}
+			stateInCurrentDay = !dayOpenStart.Before(dayStartUTC)
+		}
+		if stateInCurrentDay {
+			dailyDrop := dailyBase - state.EquityUSD
+			if dailyDrop < 0 {
+				dailyDrop = 0
+			}
+			if state.DailyPnLUSD < 0 && math.Abs(state.DailyPnLUSD) > dailyDrop {
+				dailyDrop = math.Abs(state.DailyPnLUSD)
+			}
+			if dailyDrop > 0 && (dailyDrop/dailyBase) >= g.cfg.MaxDailyLossPct {
+				return &OrderResponse{Allowed: false, Reason: "daily_loss_limit_exceeded"}, nil
+			}
+		}
+	}
+
 	if strings.TrimSpace(req.Pair) == "" {
 		return &OrderResponse{Allowed: false, Reason: "missing_pair"}, nil
 	}

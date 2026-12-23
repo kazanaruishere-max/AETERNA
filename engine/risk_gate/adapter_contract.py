@@ -307,3 +307,64 @@ def build_adapter_contract_from_mt5_symbol_info(
         return exc
     except (TypeError, ValueError, ArithmeticError):
         return AdapterContractError("adapter_contract_invalid")
+
+
+def estimate_loss_per_lot_mt5(
+    mt5_module: Any,
+    *,
+    venue_symbol: str,
+    direction: str,
+    entry_price: Decimal,
+    sl_price: Decimal,
+    lot: Decimal = Decimal("1.0"),
+) -> Decimal | AdapterContractError:
+    """Read-only MT5 ``order_calc_profit`` wrapper returning positive USD loss per ``lot``.
+
+    Strictly fail-closed: returns ``AdapterContractError`` if MT5 is missing,
+    ``order_calc_profit`` returns ``None`` / non-finite / ``>= 0`` (not a loss for SL),
+    or inputs are invalid. Keeps ``universal_sizer.py`` pure and MT5-free.
+    """
+    try:
+        sym = venue_symbol.strip()
+        if not sym:
+            return AdapterContractError("mt5_symbol_missing")
+        if mt5_module is None or not hasattr(mt5_module, "order_calc_profit"):
+            return AdapterContractError("mt5_order_calc_profit_unavailable")
+        if (
+            not entry_price.is_finite()
+            or not sl_price.is_finite()
+            or not lot.is_finite()
+            or entry_price <= Decimal(0)
+            or sl_price <= Decimal(0)
+            or lot <= Decimal(0)
+        ):
+            return AdapterContractError("invalid_risk_geometry")
+
+        norm_dir = direction.strip().upper()
+        if norm_dir in ("BUY", "LONG"):
+            if sl_price >= entry_price:
+                return AdapterContractError("invalid_risk_geometry")
+            action = int(getattr(mt5_module, "ORDER_TYPE_BUY", 0))
+        elif norm_dir in ("SELL", "SHORT"):
+            if sl_price <= entry_price:
+                return AdapterContractError("invalid_risk_geometry")
+            action = int(getattr(mt5_module, "ORDER_TYPE_SELL", 1))
+        else:
+            return AdapterContractError("invalid_direction")
+
+        raw = mt5_module.order_calc_profit(
+            action, sym, float(lot), float(entry_price), float(sl_price)
+        )
+        if raw is None or isinstance(raw, bool):
+            return AdapterContractError("mt5_order_calc_profit_none")
+        val = _dec(raw)
+        if val is None or val >= Decimal(0):
+            return AdapterContractError("mt5_order_calc_profit_non_negative")
+        loss_usd = -val
+        if loss_usd <= Decimal(0):
+            return AdapterContractError("mt5_order_calc_profit_non_positive")
+        return loss_usd
+    except AdapterContractError as exc:
+        return exc
+    except (TypeError, ValueError, ArithmeticError, RuntimeError, OSError):
+        return AdapterContractError("mt5_order_calc_profit_failed")

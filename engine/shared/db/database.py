@@ -214,6 +214,7 @@ class DatabaseManager:
                 ("trade_mode", "INTEGER"),
                 ("initial_balance_usd", "REAL"),
                 ("peak_equity_usd", "REAL"),
+                ("day_open_balance_usd", "REAL"),
                 ("day_open_equity_usd", "REAL"),
                 ("day_open_utc", "TEXT"),
                 ("last_heartbeat_utc", "TEXT"),
@@ -300,6 +301,7 @@ class DatabaseManager:
                         trade_mode INTEGER,
                         initial_balance_usd REAL,
                         peak_equity_usd REAL,
+                        day_open_balance_usd REAL,
                         day_open_equity_usd REAL,
                         day_open_utc TEXT,
                         last_heartbeat_utc TEXT
@@ -312,15 +314,15 @@ class DatabaseManager:
                         id, state, current_spread, spread_baseline, spread_z_score,
                         active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
                         last_news_event, last_updated_utc, account_login, broker_server,
-                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_equity_usd,
-                        day_open_utc, last_heartbeat_utc
+                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_balance_usd,
+                        day_open_equity_usd, day_open_utc, last_heartbeat_utc
                     )
                     SELECT
                         id, state, current_spread, spread_baseline, spread_z_score,
                         active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
                         last_news_event, last_updated_utc, account_login, broker_server,
-                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_equity_usd,
-                        day_open_utc, last_heartbeat_utc
+                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_balance_usd,
+                        day_open_equity_usd, day_open_utc, last_heartbeat_utc
                     FROM system_state;
                     """
                 )
@@ -563,6 +565,86 @@ class DatabaseManager:
                 float(pnl_row["p"]) if pnl_row is not None else 0.0,
             )
 
+    def get_trades_summary_since_utc(
+        self,
+        start_utc: Any,
+        *,
+        account_login: int | None = None,
+        broker_server: str | None = None,
+    ) -> tuple[int, float]:
+        """Return (entries_since, closed_pnl_usd_since) for trades at or after ``start_utc``.
+
+        Parses ISO-8601 timestamps in Python so FundingPips NY 17:00 boundaries
+        (21:00 UTC EDT / 22:00 UTC EST) are immune to mixed 'Z' / '+00:00' formatting.
+        """
+        from datetime import UTC, datetime, timedelta
+
+        if isinstance(start_utc, str):
+            raw_s = start_utc.strip()
+            if raw_s.endswith("Z"):
+                raw_s = raw_s[:-1] + "+00:00"
+            cutoff = datetime.fromisoformat(raw_s)
+        else:
+            cutoff = start_utc
+        cutoff_utc = (
+            cutoff.replace(tzinfo=UTC)
+            if cutoff.tzinfo is None
+            else cutoff.astimezone(UTC)
+        )
+        date_floor = (cutoff_utc - timedelta(days=1)).strftime("%Y-%m-%d")
+        scope_clauses: list[str] = []
+        scope_params: list[Any] = []
+        if account_login is not None:
+            scope_clauses.append("account_login = ?")
+            scope_params.append(int(account_login))
+        if broker_server is not None and broker_server.strip():
+            scope_clauses.append("broker_server = ?")
+            scope_params.append(broker_server.strip())
+        scope_sql = f" AND {' AND '.join(scope_clauses)}" if scope_clauses else ""
+
+        iso_re = re.compile(
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
+        )
+
+        def _to_utc(val: Any) -> datetime | None:
+            if not isinstance(val, str):
+                return None
+            text = val.strip()
+            if not text or not iso_re.match(text):
+                return None
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            parsed = datetime.fromisoformat(text)
+            return (
+                parsed.replace(tzinfo=UTC)
+                if parsed.tzinfo is None
+                else parsed.astimezone(UTC)
+            )
+
+        with self.get_connection() as conn:
+            entry_rows = conn.execute(
+                f"SELECT timestamp_entry_utc FROM trades WHERE substr(timestamp_entry_utc, 1, 10) >= ?{scope_sql}",
+                [date_floor, *scope_params],
+            ).fetchall()
+            exit_rows = conn.execute(
+                f"SELECT timestamp_exit_utc, COALESCE(pnl_usd, 0.0) AS pnl_usd FROM trades "
+                f"WHERE timestamp_exit_utc IS NOT NULL AND timestamp_exit_utc != '' "
+                f"AND substr(timestamp_exit_utc, 1, 10) >= ?{scope_sql}",
+                [date_floor, *scope_params],
+            ).fetchall()
+        entries_count = sum(
+            1
+            for r in entry_rows
+            if (ts := _to_utc(r["timestamp_entry_utc"])) is not None
+            and ts >= cutoff_utc
+        )
+        closed_pnl = sum(
+            float(r["pnl_usd"])
+            for r in exit_rows
+            if (ts := _to_utc(r["timestamp_exit_utc"])) is not None and ts >= cutoff_utc
+        )
+        return entries_count, closed_pnl
+
     def insert_blocked_signal(self, signal: BlockedSignalRecord) -> None:
         """Insert an audit record for a blocked trading signal."""
         query = """
@@ -597,9 +679,9 @@ class DatabaseManager:
             id, state, current_spread, spread_baseline, spread_z_score,
             active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
             last_news_event, last_updated_utc, account_login, broker_server,
-            trade_mode, initial_balance_usd, peak_equity_usd, day_open_equity_usd,
-            day_open_utc, last_heartbeat_utc
-        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            trade_mode, initial_balance_usd, peak_equity_usd, day_open_balance_usd,
+            day_open_equity_usd, day_open_utc, last_heartbeat_utc
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             state = excluded.state,
             current_spread = excluded.current_spread,
@@ -616,6 +698,7 @@ class DatabaseManager:
             trade_mode = excluded.trade_mode,
             initial_balance_usd = excluded.initial_balance_usd,
             peak_equity_usd = excluded.peak_equity_usd,
+            day_open_balance_usd = excluded.day_open_balance_usd,
             day_open_equity_usd = excluded.day_open_equity_usd,
             day_open_utc = excluded.day_open_utc,
             last_heartbeat_utc = excluded.last_heartbeat_utc
@@ -639,6 +722,7 @@ class DatabaseManager:
                     state.trade_mode,
                     state.initial_balance_usd,
                     state.peak_equity_usd,
+                    state.day_open_balance_usd,
                     state.day_open_equity_usd,
                     state.day_open_utc,
                     state.last_heartbeat_utc,
@@ -675,6 +759,11 @@ class DatabaseManager:
                 ),
                 peak_equity_usd=(
                     row["peak_equity_usd"] if "peak_equity_usd" in keys else None
+                ),
+                day_open_balance_usd=(
+                    row["day_open_balance_usd"]
+                    if "day_open_balance_usd" in keys
+                    else None
                 ),
                 day_open_equity_usd=(
                     row["day_open_equity_usd"]

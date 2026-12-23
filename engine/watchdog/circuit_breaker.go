@@ -38,7 +38,9 @@ type DailyLockPayload struct {
 	LockType           string  `json:"lock_type"`
 	TimestampUTC       string  `json:"timestamp_utc"`
 	TradingDayStartUTC string  `json:"trading_day_start_utc,omitempty"`
+	DayOpenBalanceUSD  float64 `json:"day_open_balance_usd,omitempty"`
 	DayOpenEquityUSD   float64 `json:"day_open_equity_usd,omitempty"`
+	DailyLossBaseUSD   float64 `json:"daily_loss_base_usd,omitempty"`
 	EquityUSD          float64 `json:"equity_usd"`
 	DailyLossUSD       float64 `json:"daily_loss_usd"`
 	DailyLossPct       float64 `json:"daily_loss_pct"`
@@ -317,8 +319,39 @@ func (cb *CircuitBreaker) CheckDailyLoss(ctx context.Context, state *SystemState
 	return cb.CheckDailyLossAt(ctx, time.Now().UTC(), state)
 }
 
+// resolveDailyLossBase computes FundingPips dailyBase = max(day_open_balance_usd, day_open_equity_usd).
+// Handles pre-migration NULL day_open_balance_usd with an explicit warning and WP-3 fail-closed behavior.
+func resolveDailyLossBase(state *SystemState, fallbackEquity float64) (float64, float64, float64, error) {
+	openBal := 0.0
+	openEq := 0.0
+
+	if state.DayOpenBalanceUSD.Valid {
+		if !isFinitePositive(state.DayOpenBalanceUSD.Float64) {
+			return 0.0, 0.0, 0.0, fmt.Errorf("invalid non-positive day_open_balance_usd: %v", state.DayOpenBalanceUSD.Float64)
+		}
+		openBal = state.DayOpenBalanceUSD.Float64
+	} else {
+		log.Printf("[WARN] day_open_balance_usd is NULL (pre-migration); falling back to day_open_equity_usd")
+	}
+
+	if state.DayOpenEquityUSD.Valid {
+		if !isFinitePositive(state.DayOpenEquityUSD.Float64) {
+			return 0.0, 0.0, 0.0, fmt.Errorf("invalid non-positive day_open_equity_usd: %v", state.DayOpenEquityUSD.Float64)
+		}
+		openEq = state.DayOpenEquityUSD.Float64
+	} else if isFinitePositive(fallbackEquity) {
+		openEq = fallbackEquity
+	}
+
+	dailyBase := openEq
+	if openBal > dailyBase {
+		dailyBase = openBal
+	}
+	return dailyBase, openBal, openEq, nil
+}
+
 // CheckDailyLossAt evaluates whether the internal daily loss cap (default 2.0%) has been breached
-// against persisted day_open_equity_usd (including floating PnL) for the DST-aware trading day.
+// against max(day_open_balance_usd, day_open_equity_usd) (including floating PnL) for the DST-aware trading day.
 func (cb *CircuitBreaker) CheckDailyLossAt(ctx context.Context, nowUTC time.Time, state *SystemState) (bool, error) {
 	if state == nil {
 		return false, fmt.Errorf("daily loss check: nil system state")
@@ -354,18 +387,16 @@ func (cb *CircuitBreaker) CheckDailyLossAt(ctx context.Context, nowUTC time.Time
 		stateInCurrentDay = !dayOpenTradingStart.Before(dayStartUTC)
 	}
 
-	baseEquity := 0.0
-	if state.DayOpenEquityUSD.Valid && isFinitePositive(state.DayOpenEquityUSD.Float64) {
-		baseEquity = state.DayOpenEquityUSD.Float64
-	} else if isFinitePositive(cb.cfg.InitialDailyEquity) {
-		baseEquity = cb.cfg.InitialDailyEquity
+	dailyBase, openBal, openEq, baseErr := resolveDailyLossBase(state, cb.cfg.InitialDailyEquity)
+	if baseErr != nil {
+		return false, fmt.Errorf("daily loss check: %w", baseErr)
 	}
 
-	if !isFinitePositive(baseEquity) {
+	if !isFinitePositive(dailyBase) {
 		if !isFinitePositive(state.EquityUSD) {
 			return false, nil
 		}
-		return false, fmt.Errorf("daily loss check: missing valid day_open_equity_usd")
+		return false, fmt.Errorf("daily loss check: missing valid day_open_balance_usd / day_open_equity_usd")
 	}
 
 	lossUSD := closedLoss
@@ -373,21 +404,23 @@ func (cb *CircuitBreaker) CheckDailyLossAt(ctx context.Context, nowUTC time.Time
 		if state.DailyPnLUSD < 0 && math.Abs(state.DailyPnLUSD) > lossUSD {
 			lossUSD = math.Abs(state.DailyPnLUSD)
 		}
-		if isFinitePositive(state.EquityUSD) && baseEquity > state.EquityUSD {
-			equityDrop := baseEquity - state.EquityUSD
+		if isFinitePositive(state.EquityUSD) && dailyBase > state.EquityUSD {
+			equityDrop := dailyBase - state.EquityUSD
 			if equityDrop > lossUSD {
 				lossUSD = equityDrop
 			}
 		}
 	}
 
-	lossRatio := lossUSD / baseEquity
+	lossRatio := lossUSD / dailyBase
 	if lossRatio >= cb.cfg.MaxDailyLossPct {
 		payload := DailyLockPayload{
 			LockType:           lockTypeDailyLoss,
 			TimestampUTC:       nowUTC.UTC().Format(time.RFC3339),
 			TradingDayStartUTC: dayStartUTC.Format(time.RFC3339),
-			DayOpenEquityUSD:   baseEquity,
+			DayOpenBalanceUSD:  openBal,
+			DayOpenEquityUSD:   openEq,
+			DailyLossBaseUSD:   dailyBase,
 			EquityUSD:          state.EquityUSD,
 			DailyLossUSD:       lossUSD,
 			DailyLossPct:       lossRatio * 100.0,
