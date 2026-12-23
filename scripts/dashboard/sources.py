@@ -51,9 +51,9 @@ INSTRUMENTS: dict[str, dict[str, Any]] = {
         "display": "USTECm (NAS100)",
         "primary_report": None,
         "h4_parquet": "data/historical/ustecm_h4.parquet",
-        "profile_kind": "eur_nas",
-        "profile_file": "data/eur_nas_calibration_report.json",
-        "profile_key": "NAS100",
+        "profile_kind": "recal_intraday",
+        "profile_file": "data/clean_recalibration_xau_nas_btc.json",
+        "profile_key": "USTECm",
         "long_horizon_key": "NAS100",
         "arbitration": None,
         "swap_evidence": None,
@@ -491,6 +491,34 @@ def _profile_extract(kind: str, profile: dict[str, Any]) -> dict[str, Any]:
         frozen = _dict(profile.get("frozen_canonical_config"))
         core["plateau_score"] = frozen.get("plateau_score_2020_2023")
         core["plateau_passed"] = frozen.get("strict_plateau_passed")
+    elif kind == "recal_intraday":
+        hi = _dict(profile.get("hard_intraday_flat"))
+        after1x = _dict(hi.get("after_swap_1x"))
+        after3x = _dict(hi.get("after_swap_3x"))
+        gates_oos = _dict(hi.get("gates_oos_2020_2026_after_swap"))
+        mc_map = _dict(hi.get("mc_50k_after_swap_1x"))
+        by_era = _dict(hi.get("by_era"))
+        dev_1x = _num(_dig(by_era, "DEV_2020_2023", "swap_1x", "mean_r"))
+        rec_1x = _num(_dig(by_era, "RECENCY_2024_2026", "swap_1x", "mean_r"))
+        core["verdict"] = _dig(gates_oos, "PORTFOLIO_SLEEVE_GATE", "verdict") or "NO_DATA"
+        core["n_oos"] = (
+            (_num(_dig(by_era, "DEV_2020_2023", "swap_1x", "n")) or 0.0)
+            + (_num(_dig(by_era, "RECENCY_2024_2026", "swap_1x", "n")) or 0.0)
+        )
+        core["wf_1x"] = _num(after1x.get("mean_r"))
+        core["wf_3x"] = _num(after3x.get("mean_r"))
+        core["wf_label"] = "clean_recalibration HARD INTRADAY FLAT (1x vs 3x + prop swap)"
+        core["gate"] = gates_oos.get("STANDALONE_GATE")
+        rec_mc = _dict(mc_map.get("0.15%"))
+        core["mc"] = {
+            "recommended_risk_pct": 0.15,
+            "p95_max_dd_at_recommended": _num(rec_mc.get("p95_max_dd_pct")),
+            "table": mc_map,
+        }
+        core["candidate"] = {
+            "dev_1x_r": dev_1x,
+            "recency24_26_1x_r": rec_1x,
+        }
     elif kind == "eur_nas":
         s3 = _dict(profile.get("stage3_walkforward"))
         core["n_oos"] = _num(s3.get("n_oos"))

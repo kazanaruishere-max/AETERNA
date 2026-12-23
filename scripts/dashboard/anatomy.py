@@ -816,12 +816,107 @@ def compute_all_anatomy(root: Path) -> dict[str, Any]:
     else:
         out["BTCUSDm"] = {"status": "NO_DATA", "reason": "btcusdt_binance_2017_2026_h4.parquet missing"}
 
-    # 4. USDJPYm — honest NO_DATA for per-trade anatomy/plateau (only MT5 report + JSON summaries exist)
-    out["USDJPYm"] = {
-        "status": "NO_DATA",
-        "reason": "no unified frozen trade-level anatomy adapter for USDJPYm (MT5 HTML report & JSON summaries used in dashboard)",
-        "bottlenecks": ["NO_TRADE_ANATOMY_DATA", "SWAP_UNKNOWN"],
-    }
+    # 4. USDJPYm — ARCH06_LONG_SHORT_BE_TRAIL_1_5 (TSMOM 120b, z=0.5, SL=2.5, RR=3.0, BE_TRAIL_1_5, MH=48)
+    jpy_path = root / "data/historical/usdjpym_2016_2026_h4.parquet"
+    cost_yaml = root / "config/cost_models.yaml"
+    if jpy_path.exists() and cost_yaml.exists():
+        from engine.shared.cost_model import compute_symmetrical_cost_r, load_cost_model
+        from scripts.falsify_usdjpy_h4 import _build_arch06_signals, _load_bars
+
+        jpy_model = load_cost_model("USDJPYm", config_path=cost_yaml)
+        jpy_bars = _load_bars(jpy_path)
+        span_j = max(0.1, (int(jpy_bars.epochs[-1]) - int(jpy_bars.epochs[0])) / (365.25 * 86400.0))
+
+        def _run_usdjpy_arch06(
+            *, mom_lb: int, sl_mult: float, rr_target: float, exit_mode: str, max_hold: int
+        ) -> list[dict[str, Any]]:
+            sigs = _build_arch06_signals(jpy_bars, mom_lb=mom_lb, z_thresh=0.5, vol_pct_floor=0.25, long_only=False)
+            n_b = len(jpy_bars.c)
+            next_free = 0
+            rows: list[dict[str, Any]] = []
+            for idx in range(n_b - max_hold - 1):
+                if idx < next_free:
+                    continue
+                sig = int(sigs[idx])
+                if sig == 0 or not math.isfinite(jpy_bars.atr[idx]) or float(jpy_bars.atr[idx]) <= 0.0:
+                    continue
+                entry = float(jpy_bars.o[idx + 1])
+                sl_d = sl_mult * float(jpy_bars.atr[idx])
+                c1_px = entry * (jpy_model.total_roundtrip_bps / 10_000.0)
+                c3_px = c1_px * 3.0
+                tr, next_free = _simulate_trade_detail(
+                    o=jpy_bars.o, h=jpy_bars.h, l=jpy_bars.l, c=jpy_bars.c,
+                    atr_arr=jpy_bars.atr, epochs=jpy_bars.epochs, i=idx, sig=sig,
+                    sl_mult=sl_mult, rr_target=rr_target, exit_mode=exit_mode,
+                    max_hold=max_hold, cost_1x_px=c1_px, cost_3x_px=c3_px, apply_btc_swap=False,
+                )
+                # Apply verified SSOT proportional Exness swap (3x Wed, business-day rollover)
+                exit_ep = int(datetime.strptime(tr["exit_utc"], "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp())
+                _, swap_r, _ = compute_symmetrical_cost_r(
+                    entry_px=entry, sl_dist=sl_d, entry_epoch=int(tr["epoch_s"]),
+                    exit_epoch=exit_ep, direction=sig, model=jpy_model, cost_mult=1.0,
+                )
+                tr["swap_r"] = round(float(swap_r), 4)
+                tr["net_1x_r"] = round(float(tr["gross_r"]) - float(tr["cost_1x_r"]) + float(swap_r), 4)
+                tr["net_3x_r"] = round(float(tr["gross_r"]) - float(tr["cost_3x_r"]) + float(swap_r), 4)
+                tr["adx"] = 0.0
+                tr["atr_ratio"] = 1.0
+                rows.append(tr)
+            return rows
+
+        j_active = _summarize_trades(
+            _run_usdjpy_arch06(mom_lb=120, sl_mult=2.5, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48),
+            span_years=span_j, rr_target=3.0,
+        )
+        j_fixed = _summarize_trades(
+            _run_usdjpy_arch06(mom_lb=120, sl_mult=2.5, rr_target=3.0, exit_mode="FIXED", max_hold=48),
+            span_years=span_j, rr_target=3.0,
+        )
+        j_lbs = [60, 90, 120, 150, 180]
+        j_sls = [1.75, 2.0, 2.5, 3.0, 3.5]
+        j_z: list[list[float | None]] = []
+        for sl_m in j_sls:
+            j_row: list[float | None] = []
+            for lb_m in j_lbs:
+                dev_tr = [
+                    t for t in _run_usdjpy_arch06(mom_lb=lb_m, sl_mult=sl_m, rr_target=3.0, exit_mode="BE_TRAIL_1_5", max_hold=48)
+                    if t["era"] == "DEV_2020_2023"
+                ]
+                j_row.append(_r4(float(np.mean([t["net_1x_r"] for t in dev_tr]))) if dev_tr else None)
+            j_z.append(j_row)
+        j_flat = [v for row in j_z for v in row if v is not None]
+        j_grid = {
+            "status": "OK" if j_flat else "NO_DATA",
+            "x_label": "TSMOM lookback (H4 bars)",
+            "y_label": "SL ATR mult",
+            "z_label": "DEV mean net 1x R",
+            "x": j_lbs,
+            "y": j_sls,
+            "z": j_z,
+            "positive_cell_frac": round(sum(1 for v in j_flat if v > 0) / len(j_flat), 3) if j_flat else None,
+            "window": "DEV_2020_2023_ONLY",
+        }
+        out["USDJPYm"] = {
+            "status": "OK",
+            "source_parquet": "data/historical/usdjpym_2016_2026_h4.parquet",
+            "spec_label": "USDJPY_H4_ARCH06_TSMOM120_Z0.5_SL2.5_RR3.0_BE_TRAIL_1_5_MH48",
+            "cost_model": (
+                f"{jpy_model.total_roundtrip_bps:.4f} bps RT 1x / "
+                f"{jpy_model.total_roundtrip_bps * 3.0:.4f} bps 3x + "
+                f"Exness swap ({jpy_model.swap_long_bps_per_night}/{jpy_model.swap_short_bps_per_night} bps, 3x day={jpy_model.swap_triple_day})"
+            ),
+            "active": j_active,
+            "paired_fixed": j_fixed,
+            "paired_comparison": _paired_summary(j_active, j_fixed),
+            "plateau_grid_dev": j_grid,
+            "bottlenecks": _bottleneck_tags(j_active, risk_pct=0.12, swap_status="VERIFIED"),
+        }
+    else:
+        out["USDJPYm"] = {
+            "status": "NO_DATA",
+            "reason": "usdjpym_2016_2026_h4.parquet or config/cost_models.yaml missing",
+            "bottlenecks": ["NO_TRADE_ANATOMY_DATA"],
+        }
     return out
 
 

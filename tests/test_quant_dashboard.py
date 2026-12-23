@@ -288,11 +288,15 @@ def test_payload_zero_dummy_states_and_real_correlation() -> None:
     assert xau["backtest"]["equity_1x_3x_r"]["status"] == "OK"
     assert xau["backtest"]["cost_waterfall_r"]["status"] == "OK"
 
-    # USDJPYm has no frozen trade-level anatomy adapter -> MUST stay honest NO_DATA
+    # USDJPYm now has unified ARCH06_LS_BE_TRAIL trade-level anatomy + DEV plateau
     jpy = payload["instruments"]["USDJPYm"]
-    assert jpy["anatomy"]["status"] == "NO_DATA"
+    assert jpy["anatomy"]["status"] == "OK"
+    assert jpy["strategy"]["mae_mfe_scatter"]["status"] == "OK"
+    assert jpy["strategy"]["anatomy_exits"]["status"] == "OK"
+    assert jpy["strategy"]["session"]["status"] == "OK"
+    assert jpy["strategy"]["rolling_expectancy"]["status"] == "OK"
+    assert jpy["backtest"]["plateau_surface"]["status"] == "OK"
     assert jpy["backtest"]["trade_ledger"]["status"] == "NO_DATA"
-    assert jpy["backtest"]["plateau_surface"]["status"] == "NO_DATA"
 
 
 def test_diagnostic_summary_schema_and_exit_parity() -> None:
@@ -307,14 +311,13 @@ def test_diagnostic_summary_schema_and_exit_parity() -> None:
     )
     summary = build_diagnostic_summary(payload)
     json.dumps(summary, allow_nan=False)
-    for key in ("XAUUSDm", "USTECm", "BTCUSDm"):
+    for key in ("XAUUSDm", "USTECm", "BTCUSDm", "USDJPYm"):
         inst = summary["instruments"][key]
         assert inst["anatomy_status"] == "OK"
         assert sum(b["n_positions"] for b in inst["exit_buckets"]) == inst["n_trades"]
         assert inst["plateau_grid_dev"]["status"] == "OK"
         m3 = inst["runner_chokehold"]["mfe_ge_3r"]
         assert m3["cut_by_be_trail"] + m3["cut_by_max_hold"] <= m3["count"]
-    assert summary["instruments"]["USDJPYm"]["anatomy_status"] == "NO_DATA"
     assert summary["portfolio"]["real_status"] == "NOT_CONNECTED"
 
 

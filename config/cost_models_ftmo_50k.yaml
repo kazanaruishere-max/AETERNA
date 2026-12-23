@@ -1,0 +1,78 @@
+# Empty-Safe Audit Schema: FTMO 50K Evaluation Account (ZERO-DUMMY)
+# Every broker-specific numeric parameter stays "NEEDS_FTMO_PROBE" until verified directly
+# from an active FTMO MT5 trial/challenge terminal & official contract terms.
+# Do NOT fabricate spread, commission, swap, or triple-swap days.
+
+version: "1.0.0"
+venue_id: "ftmo_50k_mt5"
+account_type: "NEEDS_FTMO_PROBE"  # Standard vs Swing (affects news trading & weekend holding)
+probe_status: "NEEDS_FTMO_PROBE"
+probed_utc: null
+
+challenge_rules_50k:
+  initial_balance_usd: 50000.0
+  phase1_profit_target_usd: 5000.0
+  phase2_profit_target_usd: 2500.0
+  max_daily_loss_usd: 2500.0         # 5.0% external FTMO ceiling
+  max_total_loss_usd: 5000.0         # 10.0% external FTMO ceiling
+  min_trading_days: 4
+  time_limit_days: null              # Unlimited
+  # Internal AETERNA guardrails remain STRICTER than external prop rules:
+  internal_daily_loss_cap_pct: 2.0
+  internal_p95_dd_target_pct: 6.0
+  news_trading_rule: "NEEDS_FTMO_PROBE"        # Verify +/-2 min restriction for non-Swing accounts
+  weekend_holding_rule: "NEEDS_FTMO_PROBE"     # Verify Swing vs Standard restriction
+  rollover_daily_break_utc: "NEEDS_FTMO_PROBE"
+
+instruments:
+  XAUUSD:
+    ftmo_symbol: "NEEDS_FTMO_PROBE"
+    tick_size: "NEEDS_FTMO_PROBE"
+    contract_size: "NEEDS_FTMO_PROBE"
+    is_24_7: false
+    spread_bps: "NEEDS_FTMO_PROBE"
+    commission_bps_rt: "NEEDS_FTMO_PROBE"
+    slippage_bps: "NEEDS_FTMO_PROBE"
+    swap_long_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_short_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_triple_day: "NEEDS_FTMO_PROBE"
+    swap_source: "NEEDS_FTMO_PROBE"
+
+  NAS100:
+    ftmo_symbol: "NEEDS_FTMO_PROBE"
+    tick_size: "NEEDS_FTMO_PROBE"
+    contract_size: "NEEDS_FTMO_PROBE"
+    is_24_7: false
+    spread_bps: "NEEDS_FTMO_PROBE"
+    commission_bps_rt: "NEEDS_FTMO_PROBE"
+    slippage_bps: "NEEDS_FTMO_PROBE"
+    swap_long_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_short_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_triple_day: "NEEDS_FTMO_PROBE"
+    swap_source: "NEEDS_FTMO_PROBE"
+
+  BTCUSD:
+    ftmo_symbol: "NEEDS_FTMO_PROBE"
+    tick_size: "NEEDS_FTMO_PROBE"
+    contract_size: "NEEDS_FTMO_PROBE"
+    is_24_7: true
+    spread_bps: "NEEDS_FTMO_PROBE"
+    commission_bps_rt: "NEEDS_FTMO_PROBE"
+    slippage_bps: "NEEDS_FTMO_PROBE"
+    swap_long_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_short_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_triple_day: "NEEDS_FTMO_PROBE"
+    swap_source: "NEEDS_FTMO_PROBE"
+
+  USDJPY:
+    ftmo_symbol: "NEEDS_FTMO_PROBE"
+    tick_size: "NEEDS_FTMO_PROBE"
+    contract_size: "NEEDS_FTMO_PROBE"
+    is_24_7: false
+    spread_bps: "NEEDS_FTMO_PROBE"
+    commission_bps_rt: "NEEDS_FTMO_PROBE"
+    slippage_bps: "NEEDS_FTMO_PROBE"
+    swap_long_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_short_bps_per_night: "NEEDS_FTMO_PROBE"
+    swap_triple_day: "NEEDS_FTMO_PROBE"
+    swap_source: "NEEDS_FTMO_PROBE"
