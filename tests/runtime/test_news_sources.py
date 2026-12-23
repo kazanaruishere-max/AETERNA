@@ -55,7 +55,10 @@ def test_load_calendar_snapshot_valid_two_events(
         },
     ]
     with caplog.at_level(logging.INFO):
-        loaded = load_calendar_snapshot(_snap(tmp_path, events))
+        loaded = load_calendar_snapshot(
+            _snap(tmp_path, events),
+            now_utc=datetime(2026, 11, 20, 9, 0, tzinfo=UTC),
+        )
     assert loaded == [
         datetime(2026, 11, 20, 13, 30, tzinfo=UTC),
         datetime(2026, 11, 20, 18, 0, tzinfo=UTC),
@@ -85,9 +88,10 @@ def test_load_calendar_snapshot_rejects_medium_low_impact(tmp_path: Path) -> Non
             "timestamp_utc": "2026-11-20T15:00:00Z",
         },
     ]
-    assert load_calendar_snapshot(_snap(tmp_path, events)) == [
-        datetime(2026, 11, 20, 13, 30, tzinfo=UTC)
-    ]
+    assert load_calendar_snapshot(
+        _snap(tmp_path, events),
+        now_utc=datetime(2026, 11, 20, 9, 0, tzinfo=UTC),
+    ) == [datetime(2026, 11, 20, 13, 30, tzinfo=UTC)]
 
 
 def test_load_calendar_snapshot_rejects_non_usd_currency(tmp_path: Path) -> None:
@@ -111,13 +115,15 @@ def test_load_calendar_snapshot_rejects_non_usd_currency(tmp_path: Path) -> None
             "timestamp_utc": "2026-11-20T13:30:00Z",
         },
     ]
-    assert load_calendar_snapshot(_snap(tmp_path, events)) == [
+    now = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+    assert load_calendar_snapshot(_snap(tmp_path, events), now_utc=now) == [
         datetime(2026, 11, 20, 12, 45, tzinfo=UTC),
+        datetime(2026, 11, 20, 13, 0, tzinfo=UTC),
         datetime(2026, 11, 20, 13, 30, tzinfo=UTC),
     ]
-    assert load_calendar_snapshot(_snap(tmp_path, events), currencies=("USD",)) == [
-        datetime(2026, 11, 20, 13, 30, tzinfo=UTC)
-    ]
+    assert load_calendar_snapshot(
+        _snap(tmp_path, events), currencies=("USD",), now_utc=now
+    ) == [datetime(2026, 11, 20, 13, 30, tzinfo=UTC)]
 
 
 def test_load_calendar_snapshot_missing_file(
@@ -159,9 +165,10 @@ def test_load_calendar_snapshot_rejects_missing_timestamp(tmp_path: Path) -> Non
             "timestamp_utc": "2026-11-20T14:30:00Z",
         },
     ]
-    assert load_calendar_snapshot(_snap(tmp_path, events)) == [
-        datetime(2026, 11, 20, 14, 30, tzinfo=UTC)
-    ]
+    assert load_calendar_snapshot(
+        _snap(tmp_path, events),
+        now_utc=datetime(2026, 11, 20, 9, 0, tzinfo=UTC),
+    ) == [datetime(2026, 11, 20, 14, 30, tzinfo=UTC)]
 
 
 def test_load_calendar_snapshot_none_path(caplog: pytest.LogCaptureFixture) -> None:
@@ -251,7 +258,10 @@ def test_mql5_export_offset_conversion_plus_7_hours(
         }
     ]
     with caplog.at_level(logging.INFO):
-        loaded = load_calendar_snapshot(_snap(tmp_path, events))
+        loaded = load_calendar_snapshot(
+            _snap(tmp_path, events),
+            now_utc=datetime(2026, 11, 20, 9, 0, tzinfo=UTC),
+        )
 
     assert loaded == [datetime(2026, 11, 20, 13, 30, tzinfo=UTC)]
     assert "NEWS_TIMEZONE_CONVERTED source_timezone=TRADE_SERVER" in caplog.text
@@ -328,7 +338,10 @@ def test_golden_fixture_offset_plus_7_hours_jan_2026(
     snapshot_file.write_text(snapshot_json, encoding="utf-8")
 
     with caplog.at_level(logging.INFO):
-        loaded = load_calendar_snapshot(snapshot_file)
+        loaded = load_calendar_snapshot(
+            snapshot_file,
+            now_utc=datetime(2026, 1, 1, 1, 10, tzinfo=UTC),
+        )
 
     assert loaded == [datetime(2026, 1, 1, 1, 30, tzinfo=UTC)]
     assert "NEWS_TIMEZONE_CONVERTED source_timezone=TRADE_SERVER" in caplog.text

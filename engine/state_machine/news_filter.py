@@ -65,9 +65,14 @@ class NewsCalendarFilter:
         events: Sequence[datetime] | None = None,
         pre_news_minutes: int = 10,
         blackout_minutes: int = 15,
+        *,
+        fail_closed: bool = False,
+        fail_closed_reason: str | None = None,
     ) -> None:
         self.pre_news_minutes = int(pre_news_minutes)
         self.blackout_minutes = int(blackout_minutes)
+        self.fail_closed = bool(fail_closed)
+        self.fail_closed_reason = fail_closed_reason
         self._events: list[datetime] = []
 
         if events:
@@ -127,17 +132,41 @@ class NewsCalendarFilter:
     def is_in_news_blackout(self, current_utc: datetime) -> bool:
         """Check if current time is within [T_news, T_news + blackout_minutes].
 
+        When ``fail_closed`` is True (missing/corrupt/stale/expired calendar snapshot),
+        always returns True so the state machine blocks new entries safely (PAUSED)
+        without affecting server-side SL/TP protection.
+
         Args:
             current_utc: Current evaluation timestamp.
 
         Returns:
-            True if inside blackout interval, False otherwise.
+            True if inside blackout interval or fail-closed, False otherwise.
         """
+        if self.fail_closed:
+            return True
         t = self._ensure_utc(current_utc)
         blackout_delta = timedelta(minutes=self.blackout_minutes)
 
         for event in self._events:
             # Closed interval: [T_news, T_news + 15m]
             if event <= t <= (event + blackout_delta):
+                return True
+        return False
+
+    def is_in_exit_guard_window(
+        self, current_utc: datetime, guard_minutes: int = 10
+    ) -> bool:
+        """Check if current time is within [T_news - guard_minutes, T_news + guard_minutes].
+
+        Used by PositionManager to defer non-emergency client-side modifications
+        (BE move, trailing stop, partial close, time-invalidation) around known
+        high-impact news events without freezing positions on unrelated fail-closed state.
+        """
+        if guard_minutes < 0:
+            raise ValueError(f"guard_minutes must be non-negative, got {guard_minutes}")
+        t = self._ensure_utc(current_utc)
+        window = timedelta(minutes=guard_minutes)
+        for event in self._events:
+            if (event - window) <= t <= (event + window):
                 return True
         return False

@@ -1,4 +1,4 @@
-"""Export USD and EUR HIGH MQL5 calendar events into the AETERNA snapshot contract."""
+"""Export USD, EUR, and JPY HIGH MQL5 calendar events into the AETERNA snapshot contract."""
 
 from __future__ import annotations
 
@@ -16,11 +16,14 @@ OUTPUT_PATH = Path("data/calendar_snapshot.json")
 HIGH_IMPORTANCE = 8
 USD_CURRENCY = 1
 EUR_CURRENCY = 2
+JPY_CURRENCY = 4
 CURRENCY_BITMASK_MAP: dict[str, int] = {
     "USD": USD_CURRENCY,
     "EUR": EUR_CURRENCY,
+    "JPY": JPY_CURRENCY,
 }
-DEFAULT_CURRENCIES: tuple[str, ...] = ("USD", "EUR")
+DEFAULT_CURRENCIES: tuple[str, ...] = ("USD", "EUR", "JPY")
+DEFAULT_MAX_AGE_HOURS: float = 12.0
 REQUIRED_EVENT_FIELDS: tuple[str, ...] = (
     "Id",
     "EventType",
@@ -129,22 +132,71 @@ def build_snapshot(
     return {
         "schema_version": 1,
         "source": "MQL5_CALENDAR",
-        "source_timezone": "TRADE_SERVER",
+        "source_timezone": "UTC",
         "export_method": "MQL5_WEB_CALENDAR_CONTENT_UTC",
         "exported_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "events": events,
     }
 
 
+def is_snapshot_fresh(
+    output_path: Path,
+    *,
+    max_age_hours: float = DEFAULT_MAX_AGE_HOURS,
+    currencies: tuple[str, ...] = DEFAULT_CURRENCIES,
+) -> bool:
+    """Return True when an existing snapshot passes fail-closed freshness and expiry checks."""
+    from engine.runtime.news_sources import load_calendar_snapshot_result
+
+    result = load_calendar_snapshot_result(
+        output_path,
+        currencies=currencies,
+        max_age_hours=max_age_hours,
+    )
+    return not result.is_fail_closed
+
+
+def refresh_calendar_snapshot(
+    output_path: Path = OUTPUT_PATH,
+    *,
+    currencies: tuple[str, ...] = DEFAULT_CURRENCIES,
+    if_stale: bool = False,
+    max_age_hours: float = DEFAULT_MAX_AGE_HOURS,
+) -> dict[str, Any] | None:
+    """Fetch and atomically write the MQL5 calendar snapshot JSON.
+
+    When ``if_stale=True`` and ``output_path`` is already fresh with future events,
+    skips network fetch and returns ``None``.
+    """
+    if if_stale and is_snapshot_fresh(
+        output_path, max_age_hours=max_age_hours, currencies=currencies
+    ):
+        return None
+    session = requests.Session()
+    resp = session.get(CALENDAR_URL, timeout=30)
+    resp.raise_for_status()
+    snapshot = build_snapshot(
+        fetch_events(session, currencies=currencies), allowed_currencies=currencies
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_suffix(".json.tmp")
+    tmp_path.write_text(
+        json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    tmp_path.replace(output_path)
+    return snapshot
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Export USD+EUR HIGH MQL5 calendar snapshot."
+        description="Export USD+EUR+JPY HIGH MQL5 calendar snapshot (explicit UTC)."
     )
     parser.add_argument(
         "--currencies",
         nargs="+",
         default=list(DEFAULT_CURRENCIES),
-        help="Allowlisted currencies to export (default: USD EUR).",
+        help="Allowlisted currencies to export (default: USD EUR JPY).",
     )
     parser.add_argument(
         "--output",
@@ -152,24 +204,33 @@ def _parse_args() -> argparse.Namespace:
         default=OUTPUT_PATH,
         help="Destination JSON path (default: data/calendar_snapshot.json).",
     )
+    parser.add_argument(
+        "--if-stale",
+        action="store_true",
+        help="Skip fetch if existing snapshot is still valid, fresh, and unexpired.",
+    )
+    parser.add_argument(
+        "--max-age-hours",
+        type=float,
+        default=DEFAULT_MAX_AGE_HOURS,
+        help="Freshness threshold in hours for --if-stale (default: 12.0).",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = _parse_args()
     currencies = tuple(str(c).strip().upper() for c in args.currencies)
-    session = requests.Session()
-    resp = session.get(CALENDAR_URL, timeout=30)
-    resp.raise_for_status()
-    snapshot = build_snapshot(
-        fetch_events(session, currencies=currencies), allowed_currencies=currencies
-    )
     output_path: Path = args.output
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
+    snapshot = refresh_calendar_snapshot(
+        output_path=output_path,
+        currencies=currencies,
+        if_stale=bool(args.if_stale),
+        max_age_hours=float(args.max_age_hours),
     )
+    if snapshot is None:
+        print(f"CALENDAR_STATUS=FRESH_SKIP OUTPUT={output_path}")
+        return 0
     print(f"CALENDAR_EVENTS={len(snapshot['events'])}")
     print(f"CURRENCIES={','.join(currencies)}")
     print(f"OUTPUT={output_path}")

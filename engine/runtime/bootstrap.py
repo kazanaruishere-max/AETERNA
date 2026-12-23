@@ -46,7 +46,7 @@ from engine.models.kronos.inference import KronosH4RegimeEngine
 from engine.runtime.dashboard import PremiumCopyTradePublisher, SignalOnlyDashboard
 from engine.runtime.loop_a import FastTickLoopA
 from engine.runtime.loop_b import AnalysisLoopB
-from engine.runtime.news_sources import load_calendar_snapshot
+from engine.runtime.news_sources import load_calendar_snapshot_result
 from engine.runtime.restart_replay import (
     ReplaySummary,
     RestartReplayConfig,
@@ -587,9 +587,13 @@ def build_runtime_bundle(
                 time_invalidation_bars=max_hold_m15,
                 exit_mode=exit_mode,
                 trail_atr_mult=trail_atr_mult,
+                news_filter=news_filter,
             )
         else:
-            effective_position_manager = PositionManager(bridge=bridge)
+            effective_position_manager = PositionManager(
+                bridge=bridge,
+                news_filter=news_filter,
+            )
 
     runtime = RuntimeService(
         loop_a=loop_a,
@@ -663,25 +667,43 @@ def _build_news_filter(
     events: Sequence[datetime] | None = None,
     calendar_snapshot_path: str | None = None,
 ) -> NewsCalendarFilter:
-    """Create NewsCalendarFilter; log NEWS_SOURCE and NEWS_EVENT_COUNT."""
+    """Create NewsCalendarFilter; fail closed when snapshot is invalid/stale/expired."""
     all_events: list[datetime] = []
     has_snapshot = False
+    fail_closed = False
+    fail_closed_reason: str | None = None
 
     if calendar_snapshot_path is not None:
-        snapshot_events = load_calendar_snapshot(calendar_snapshot_path)
-        all_events.extend(snapshot_events)
+        snapshot_res = load_calendar_snapshot_result(calendar_snapshot_path)
+        all_events.extend(snapshot_res.events)
         has_snapshot = True
+        if snapshot_res.is_fail_closed:
+            fail_closed = True
+            fail_closed_reason = snapshot_res.reason
 
     if events is not None:
         all_events.extend(events)
+        if all_events and fail_closed_reason == "all_events_expired":
+            fail_closed = False
+            fail_closed_reason = None
 
     if not all_events and not has_snapshot and events is None:
         logger.info("NEWS_SOURCE=NONE NEWS_EVENT_COUNT=0")
         return NewsCalendarFilter(events=None)
 
-    news_filter = NewsCalendarFilter(events=all_events)
+    news_filter = NewsCalendarFilter(
+        events=all_events,
+        fail_closed=fail_closed,
+        fail_closed_reason=fail_closed_reason,
+    )
     count = len(news_filter.scheduled_events)
-    if has_snapshot:
+    if fail_closed:
+        logger.warning(
+            "NEWS_SOURCE=FAIL_CLOSED NEWS_EVENT_COUNT=%d reason=%s",
+            count,
+            fail_closed_reason,
+        )
+    elif has_snapshot:
         if count > 0:
             logger.info("NEWS_SOURCE=MQL5_SNAPSHOT NEWS_EVENT_COUNT=%d", count)
         else:

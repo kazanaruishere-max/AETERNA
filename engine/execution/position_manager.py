@@ -16,7 +16,7 @@ import math
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from engine.execution.broker_bridge import (
@@ -134,6 +134,8 @@ class PositionManager:
         time_invalidation_bars: int = 8,
         exit_mode: str = "LEGACY_PARTIAL",
         trail_atr_mult: float = 1.5,
+        news_filter: Any | None = None,
+        news_exit_guard_minutes: int = 10,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -149,10 +151,37 @@ class PositionManager:
         self.time_invalidation_bars = int(time_invalidation_bars)
         self.exit_mode = str(exit_mode).strip().upper()
         self.trail_atr_mult = float(trail_atr_mult)
+        self.news_filter = news_filter
+        self.news_exit_guard_minutes = int(news_exit_guard_minutes)
         self.active_position = active_position
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
             self.active_positions[active_position.ticket] = active_position
+
+    def is_in_news_exit_guard(self, current_utc: datetime | None = None) -> bool:
+        """Return True when inside ±news_exit_guard_minutes of a high-impact news event.
+
+        Conservatively defers ALL non-emergency client-side modifications (BE move,
+        trailing stop, partial close, time-invalidation) — including positions opened
+        >= 5h earlier — so client requests never collide with FundingPips' ±5m Master
+        news rule. Emergency FORCE_CLOSE_ALL bypasses PositionManager and is never
+        blocked. Residual risk: broker-side SL/TP remain active on the MT5 server.
+        """
+        if self.news_filter is None or self.news_exit_guard_minutes < 0:
+            return False
+        eval_utc = (
+            datetime.now(UTC)
+            if current_utc is None
+            else (
+                current_utc.replace(tzinfo=UTC)
+                if current_utc.tzinfo is None
+                else current_utc.astimezone(UTC)
+            )
+        )
+        fn = getattr(self.news_filter, "is_in_exit_guard_window", None)
+        if callable(fn):
+            return bool(fn(eval_utc, guard_minutes=self.news_exit_guard_minutes))
+        return False
 
     @staticmethod
     def resolve_exit_profile(strategy_id: str) -> tuple[str, float, int]:
@@ -272,7 +301,9 @@ class PositionManager:
             if ticket in tracked_tickets or pos_id in tracked_ids:
                 continue
 
-            direction: OrderDirection = "BUY" if int(getattr(mpos, "type", 0)) == 0 else "SELL"
+            direction: OrderDirection = (
+                "BUY" if int(getattr(mpos, "type", 0)) == 0 else "SELL"
+            )
             open_px = float(mpos.price_open)
             cur_lot = float(mpos.volume)
             cur_sl = float(getattr(mpos, "sl", 0.0) or 0.0)
@@ -344,6 +375,7 @@ class PositionManager:
         symbol_info: Any,
         now_mono: float | None = None,
         current_atr: float | None = None,
+        current_utc: datetime | None = None,
     ) -> list[tuple[PositionState, ModifyResult | None, PartialCloseResult | None]]:
         """Evaluate active positions on M15 close with bar_closed=True (exactly once per closed bar)."""
         results: list[
@@ -358,6 +390,7 @@ class PositionManager:
                 now_mono=now_mono,
                 bar_closed=True,
                 current_atr=current_atr,
+                current_utc=current_utc,
             )
             if res_pos.current_lot <= 0.0:
                 self.untrack_position(pos.ticket)
@@ -511,7 +544,11 @@ class PositionManager:
         bid = float(current_tick.bid)
         ask = float(current_tick.ask)
         if self.exit_mode == "BE_TRAIL_1_5":
-            if current_atr is not None and math.isfinite(current_atr) and current_atr > 0.0:
+            if (
+                current_atr is not None
+                and math.isfinite(current_atr)
+                and current_atr > 0.0
+            ):
                 trail_dist = float(current_atr) * self.trail_atr_mult
             else:
                 trail_dist = pos.initial_r_pts
@@ -564,12 +601,20 @@ class PositionManager:
         pos: PositionState,
         elapsed_bars_m15: int | None = None,
         bar_closed: bool = False,
+        current_utc: datetime | None = None,
     ) -> tuple[PositionState, PartialCloseResult | None]:
-        """Evaluate Lapis 4 Time Invalidation (8 closed bars on M15) and liquidate if expired."""
+        """Evaluate Lapis 4 Time Invalidation and liquidate if expired (deferred during news guard)."""
         if bar_closed:
             pos = pos.with_elapsed_bar(1)
         bars = pos.elapsed_bars_m15 if elapsed_bars_m15 is None else elapsed_bars_m15
         if self.is_time_invalidated(bars, max_bars=self.time_invalidation_bars):
+            if self.is_in_news_exit_guard(current_utc):
+                logger.warning(
+                    "NEWS_EXIT_GUARD_DEFER action=TIME_INVALIDATION ticket=%s guard_minutes=%d",
+                    pos.ticket,
+                    self.news_exit_guard_minutes,
+                )
+                return pos, None
             logger.info(
                 "Lapis 4 Time Invalidation triggered for ticket %s (%d bars M15). Liquidating position.",
                 pos.ticket,
@@ -596,13 +641,30 @@ class PositionManager:
         elapsed_bars_m15: int | None = None,
         bar_closed: bool = False,
         current_atr: float | None = None,
+        current_utc: datetime | None = None,
     ) -> tuple[PositionState, ModifyResult | None, PartialCloseResult | None]:
-        """Evaluate active position against +1.0R threshold, dynamic stop guard, and trailing logic."""
+        """Evaluate active position against +1.0R threshold, dynamic stop guard, and trailing logic.
+
+        All non-emergency client-side modifications (BE move, trailing stop, partial close,
+        time-invalidation) are deferred while inside ±news_exit_guard_minutes of a known
+        high-impact news event. Emergency FORCE_CLOSE_ALL is never blocked.
+        """
         pos, time_inv_res = self.evaluate_time_invalidation(
-            pos, elapsed_bars_m15=elapsed_bars_m15, bar_closed=bar_closed
+            pos,
+            elapsed_bars_m15=elapsed_bars_m15,
+            bar_closed=bar_closed,
+            current_utc=current_utc,
         )
         if time_inv_res is not None:
             return pos, None, time_inv_res
+
+        if self.is_in_news_exit_guard(current_utc):
+            logger.warning(
+                "NEWS_EXIT_GUARD_DEFER action=BE_TRAIL_PARTIAL ticket=%s guard_minutes=%d",
+                pos.ticket,
+                self.news_exit_guard_minutes,
+            )
+            return pos, None, None
 
         if current_tick is None or symbol_info is None:
             return pos, None, None
@@ -639,7 +701,9 @@ class PositionManager:
             return False
         return elapsed_bars_m15 >= max_bars
 
-    def is_position_time_invalidated(self, pos: PositionState, current_r: float = 0.0) -> bool:
+    def is_position_time_invalidated(
+        self, pos: PositionState, current_r: float = 0.0
+    ) -> bool:
         """Evaluate instance-configured time invalidation horizon for a tracked position."""
         return self.is_time_invalidated(
             pos.elapsed_bars_m15,
@@ -660,4 +724,6 @@ class PositionManager:
         norm = str(current_regime).strip().upper()
         if direction == "BUY" and norm in ("BEARISH_TRENDING", "TRENDING_BEARISH"):
             return True
-        return bool(direction == "SELL" and norm in ("BULLISH_TRENDING", "TRENDING_BULLISH"))
+        return bool(
+            direction == "SELL" and norm in ("BULLISH_TRENDING", "TRENDING_BULLISH")
+        )

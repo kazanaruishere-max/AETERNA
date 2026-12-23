@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from engine.ingestion.python.exness_client import ExnessClient
 from engine.models import InstrumentContext, SystemStateRecord
@@ -24,6 +26,72 @@ logger = logging.getLogger("aeterna.runtime.loop_a")
 M15_SECONDS = 900
 PIP_MULTIPLIER = 10.0
 TICK_FETCH_TIMEOUT_SECONDS = 1.5
+FUNDINGPIPS_RESET_TZ = "America/New_York"
+FUNDINGPIPS_RESET_HOUR = 17
+FUNDINGPIPS_RESET_MINUTE = 0
+MAX_PORTFOLIO_SLEEVES = 4
+
+
+def trading_day_start_utc(
+    now_utc: datetime,
+    tz_name: str = FUNDINGPIPS_RESET_TZ,
+    reset_hour: int = FUNDINGPIPS_RESET_HOUR,
+    reset_minute: int = FUNDINGPIPS_RESET_MINUTE,
+) -> datetime:
+    """Return the UTC start of the FundingPips trading day containing ``now_utc``.
+
+    Mirrors Go Watchdog ``TradingDayStartUTC``: 17:00 America/New_York
+    (22:00 UTC winter / 21:00 UTC summer).
+    """
+    utc_dt = (
+        now_utc.replace(tzinfo=UTC)
+        if now_utc.tzinfo is None
+        else now_utc.astimezone(UTC)
+    )
+    loc = ZoneInfo(tz_name)
+    local_now = utc_dt.astimezone(loc)
+    boundary_today = datetime(
+        local_now.year,
+        local_now.month,
+        local_now.day,
+        reset_hour,
+        reset_minute,
+        0,
+        0,
+        tzinfo=loc,
+    )
+    if local_now >= boundary_today:
+        return boundary_today.astimezone(UTC)
+    prev_date = local_now.date() - timedelta(days=1)
+    boundary_prev = datetime(
+        prev_date.year,
+        prev_date.month,
+        prev_date.day,
+        reset_hour,
+        reset_minute,
+        0,
+        0,
+        tzinfo=loc,
+    )
+    return boundary_prev.astimezone(UTC)
+
+
+_ISO_UTC_PREFIX_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
+)
+
+
+def _parse_iso_utc(raw: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp string into timezone-aware UTC, logging invalid values."""
+    text = raw.strip()
+    if not text or not _ISO_UTC_PREFIX_RE.match(text):
+        if text:
+            logger.warning("Invalid day_open_utc timestamp format: %r", raw)
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 class FastTickLoopA:
@@ -116,17 +184,23 @@ class FastTickLoopA:
                 try:
                     acc = mt5.account_info()
                 except Exception:
-                    logger.exception("Failed to read MT5 account_info for system_state sync")
+                    logger.exception(
+                        "Failed to read MT5 account_info for system_state sync"
+                    )
             if hasattr(mt5, "positions_get"):
                 try:
                     raw_pos = mt5.positions_get()
                     if raw_pos is not None:
                         positions = list(raw_pos)
                 except Exception:
-                    logger.exception("Failed to read MT5 positions_get for system_state sync")
+                    logger.exception(
+                        "Failed to read MT5 positions_get for system_state sync"
+                    )
         return acc, positions
 
-    def _sync_system_state_snapshot(self, _spread_pips: float, tick_utc: datetime) -> None:
+    def _sync_system_state_snapshot(
+        self, _spread_pips: float, tick_utc: datetime
+    ) -> None:
         """Sync live MT5 equity, PnL, account isolation, peak/day-open, and wall-clock heartbeat."""
         existing: Any = self.db_manager.get_system_state()
         now_wall_utc = datetime.now(UTC)
@@ -168,13 +242,17 @@ class FastTickLoopA:
 
         acct_login_int = _real_int(acct_login)
         trade_mode_int = _real_int(trade_mode)
-        srv_str = broker_server if isinstance(broker_server, str) and broker_server else None
+        srv_str = (
+            broker_server if isinstance(broker_server, str) and broker_server else None
+        )
 
         existing_eq = _real_float(getattr(existing, "equity_usd", None)) or 0.0
         live_eq = _real_float(getattr(acc, "equity", None)) if acc is not None else None
         equity_usd = live_eq if (live_eq is not None and live_eq > 0.0) else existing_eq
 
-        live_balance = _real_float(getattr(acc, "balance", None)) if acc is not None else None
+        live_balance = (
+            _real_float(getattr(acc, "balance", None)) if acc is not None else None
+        )
         existing_init_bal = _real_float(getattr(existing, "initial_balance_usd", None))
         initial_balance_usd = (
             existing_init_bal
@@ -183,9 +261,15 @@ class FastTickLoopA:
         )
 
         existing_peak = _real_float(getattr(existing, "peak_equity_usd", None)) or 0.0
-        peak_equity_usd = max(existing_peak, equity_usd) if equity_usd > 0.0 else (existing_peak or None)
+        peak_equity_usd = (
+            max(existing_peak, equity_usd)
+            if equity_usd > 0.0
+            else (existing_peak or None)
+        )
 
-        floating_pnl = _real_float(getattr(acc, "profit", None)) if acc is not None else 0.0
+        floating_pnl = (
+            _real_float(getattr(acc, "profit", None)) if acc is not None else 0.0
+        )
         trades_today = _real_int(getattr(existing, "trades_today_count", 0)) or 0
         closed_pnl_today = 0.0
         get_summary = getattr(self.db_manager, "get_trades_summary_for_utc_date", None)
@@ -202,7 +286,9 @@ class FastTickLoopA:
                         trades_today = max(0, min(5, int(summary_tuple[0])))
                         closed_pnl_today = float(summary_tuple[1])
             except Exception:
-                logger.exception("Failed to read daily trades summary for system_state sync")
+                logger.exception(
+                    "Failed to read daily trades summary for system_state sync"
+                )
 
         daily_pnl_usd = (
             closed_pnl_today + (floating_pnl or 0.0)
@@ -210,15 +296,25 @@ class FastTickLoopA:
             else (_real_float(getattr(existing, "daily_pnl_usd", 0.0)) or 0.0)
         )
 
-        existing_day_open_utc = getattr(existing, "day_open_utc", None) if existing is not None else None
-        existing_day_open_eq = _real_float(getattr(existing, "day_open_equity_usd", None))
+        current_day_start = trading_day_start_utc(now_wall_utc)
+        existing_day_open_utc = (
+            getattr(existing, "day_open_utc", None) if existing is not None else None
+        )
+        existing_day_open_eq = _real_float(
+            getattr(existing, "day_open_equity_usd", None)
+        )
+        existing_day_start = (
+            trading_day_start_utc(parsed)
+            if isinstance(existing_day_open_utc, str)
+            and (parsed := _parse_iso_utc(existing_day_open_utc)) is not None
+            else None
+        )
         if (
-            not isinstance(existing_day_open_utc, str)
-            or existing_day_open_utc[:10] != now_date_utc
+            existing_day_start != current_day_start
             or existing_day_open_eq is None
             or existing_day_open_eq <= 0.0
         ):
-            day_open_utc = now_wall_utc.isoformat()
+            day_open_utc = current_day_start.isoformat()
             day_open_equity_usd = (
                 equity_usd - daily_pnl_usd if equity_usd > 0.0 else existing_day_open_eq
             )
@@ -228,35 +324,48 @@ class FastTickLoopA:
 
         open_count = _real_int(getattr(existing, "active_positions_count", 0)) or 0
         if live_positions is not None:
-            if len(live_positions) > 1:
+            open_count = len(live_positions)
+            if open_count > MAX_PORTFOLIO_SLEEVES:
                 logger.critical(
-                    "Multiple live MT5 positions (%d) detected; clamping system_state.active_positions_count=1",
-                    len(live_positions),
+                    "Live MT5 positions (%d) exceed %d-sleeve quota; recording actual count",
+                    open_count,
+                    MAX_PORTFOLIO_SLEEVES,
                 )
-            open_count = min(1, len(live_positions))
         else:
             get_open = getattr(self.db_manager, "get_open_trades", None)
             if callable(get_open):
                 try:
                     open_rows = get_open()
                     if isinstance(open_rows, list):
-                        open_count = min(1, len(cast(list[Any], open_rows)))
+                        open_count = len(cast(list[Any], open_rows))
                 except Exception:
-                    logger.exception("Failed to count open trades for system_state sync")
+                    logger.exception(
+                        "Failed to count open trades for system_state sync"
+                    )
 
         self.db_manager.set_system_state(
             SystemStateRecord(
                 # Singleton system_state stays neutral on per-instrument spread/session state;
                 # per-instrument PAUSED/PRE_NEWS_WATCH lives in instrument_state.
-                state=getattr(existing, "state", "NORMAL") if existing is not None else "NORMAL",
-                current_spread=float(getattr(existing, "current_spread", 0.0) or 0.0) if existing is not None else 0.0,
-                spread_baseline=float(getattr(existing, "spread_baseline", 0.0) or 0.0) if existing is not None else 0.0,
-                spread_z_score=float(getattr(existing, "spread_z_score", 0.0) or 0.0) if existing is not None else 0.0,
+                state=getattr(existing, "state", "NORMAL")
+                if existing is not None
+                else "NORMAL",
+                current_spread=float(getattr(existing, "current_spread", 0.0) or 0.0)
+                if existing is not None
+                else 0.0,
+                spread_baseline=float(getattr(existing, "spread_baseline", 0.0) or 0.0)
+                if existing is not None
+                else 0.0,
+                spread_z_score=float(getattr(existing, "spread_z_score", 0.0) or 0.0)
+                if existing is not None
+                else 0.0,
                 active_positions_count=open_count,
                 equity_usd=equity_usd,
                 daily_pnl_usd=daily_pnl_usd,
                 trades_today_count=trades_today,
-                last_news_event=getattr(existing, "last_news_event", None) if existing is not None else None,
+                last_news_event=getattr(existing, "last_news_event", None)
+                if existing is not None
+                else None,
                 last_updated_utc=tick_utc.isoformat(),
                 id=1,
                 account_login=acct_login_int,
