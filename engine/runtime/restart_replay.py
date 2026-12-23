@@ -204,7 +204,9 @@ def compute_config_hash(config_path: str | Path | None = None) -> str:
     """Compute deterministic SHA-256 digest of canonical configuration parameters."""
     target_path = Path(config_path) if config_path else DEFAULT_CANONICAL_CONFIG_PATH
     if not target_path.is_file():
-        raise FileNotFoundError(f"Canonical parameters file not found at: {target_path}")
+        raise FileNotFoundError(
+            f"Canonical parameters file not found at: {target_path}"
+        )
     raw_text = target_path.read_text(encoding="utf-8")
     try:
         parsed = yaml.safe_load(raw_text)
@@ -480,9 +482,35 @@ class RestartReplayEngine:
                 GapStatus.NO_GAP.value, 0, 0, 0, 0, start_mono, None, None
             )
 
+        if detection.status == GapStatus.GAP_TOO_LARGE:
+            logger.warning(
+                "GAP_TOO_LARGE_RESET symbol=%s missed_count=%d max_bars=%d new_cursor_ts=%d "
+                "(laptop sleep/weekend gap — resetting cursor to fresh bar without blocking or stale entries)",
+                self.symbol,
+                detection.missed_count,
+                self.config.max_bars,
+                detection.current_closed_bar_ts,
+            )
+            self.db_manager.advance_bar_cursor_with_config_hash(
+                symbol=self.symbol,
+                timeframe="M15",
+                last_closed_bar_ts=detection.current_closed_bar_ts,
+                config_hash=self.config_hash,
+            )
+            return self._summary(
+                GapStatus.GAP_TOO_LARGE.value,
+                detection.missed_count,
+                0,
+                0,
+                0,
+                start_mono,
+                detection.first_missed_bar_ts,
+                detection.last_missed_bar_ts,
+                detection.error_text,
+            )
+
         if detection.status in (
             GapStatus.NEGATIVE_GAP,
-            GapStatus.GAP_TOO_LARGE,
             GapStatus.CONFIG_DRIFT,
         ):
             logger.error(
@@ -662,7 +690,9 @@ class RestartReplayEngine:
         blocked_created = 0
 
         for sig in signals:
-            raw_sig = str(getattr(sig.signal_type, "value", sig.signal_type)).strip().upper()
+            raw_sig = (
+                str(getattr(sig.signal_type, "value", sig.signal_type)).strip().upper()
+            )
             if raw_sig not in ("BUY", "SELL"):
                 continue
             if sig.stop_loss <= 0.0 or sig.take_profit <= 0.0:
@@ -671,9 +701,7 @@ class RestartReplayEngine:
             risk = abs(sig.entry_price - sig.stop_loss)
             reward = abs(sig.take_profit - sig.entry_price)
             rr_ratio = reward / risk if risk > 0.0 else 0.0
-            direction: TradeDirection = (
-                "LONG" if raw_sig == "BUY" else "SHORT"
-            )
+            direction: TradeDirection = "LONG" if raw_sig == "BUY" else "SHORT"
 
             if rr_ratio < self.min_rr_ratio:
                 if self.config.replay_mode != "dry_run":
@@ -730,9 +758,7 @@ class RestartReplayEngine:
                 config_hash=self.config_hash,
             )
 
-    def _fetch_context(
-        self, bar_ts: int
-    ) -> tuple[list[CandleDict], list[CandleDict]]:
+    def _fetch_context(self, bar_ts: int) -> tuple[list[CandleDict], list[CandleDict]]:
         """Fetch historical M15 and H4 candles with strict zero lookahead."""
         h4_cutoff = ((bar_ts + M15_SECONDS) // H4_SECONDS) * H4_SECONDS - H4_SECONDS
         m15_cutoff_str = _iso_utc(bar_ts)
@@ -756,7 +782,8 @@ class RestartReplayEngine:
         m15_records = [
             rec
             for c in m15_raw
-            if (rec := _to_candle_record(c, self.symbol)).timestamp_utc <= m15_cutoff_str
+            if (rec := _to_candle_record(c, self.symbol)).timestamp_utc
+            <= m15_cutoff_str
         ]
         h4_records = [
             rec
@@ -788,7 +815,7 @@ class RestartReplayEngine:
             if t2 - t1 != M15_SECONDS:
                 raise MissingCandlesError(
                     f"non-contiguous M15 candles between {m15_window[i].timestamp_utc} "
-                    f"and {m15_window[i+1].timestamp_utc}"
+                    f"and {m15_window[i + 1].timestamp_utc}"
                 )
 
         m15_dicts = [_to_candle_dict(c) for c in m15_window]

@@ -65,6 +65,7 @@ class InstrumentStateRecord:
     spread_z_score: float
     last_updated_utc: str
 
+
 BASELINE_MODEL_SEED = ModelRegistryRecord(
     model_version="v1.0.0-rulebased",
     training_date_utc="2026-10-30T00:00:00Z",
@@ -139,9 +140,7 @@ class DatabaseManager:
                     "ALTER TABLE signal_observations ADD COLUMN replay_id TEXT;"
                 )
             if "regime" not in cols:
-                conn.execute(
-                    "ALTER TABLE signal_observations ADD COLUMN regime TEXT;"
-                )
+                conn.execute("ALTER TABLE signal_observations ADD COLUMN regime TEXT;")
 
         # 2. blocked_signals: origin DEFAULT 'LIVE', replay_id, idx_blocked_signals_dedup
         table_blocked = conn.execute(
@@ -159,9 +158,7 @@ class DatabaseManager:
                     "ALTER TABLE blocked_signals ADD COLUMN origin TEXT NOT NULL DEFAULT 'LIVE' CHECK (origin IN ('LIVE', 'REPLAY'));"
                 )
             if "replay_id" not in cols:
-                conn.execute(
-                    "ALTER TABLE blocked_signals ADD COLUMN replay_id TEXT;"
-                )
+                conn.execute("ALTER TABLE blocked_signals ADD COLUMN replay_id TEXT;")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_blocked_signals_dedup "
                 "ON blocked_signals(pair, timestamp_utc, strategy_selected, reason_blocked, origin);"
@@ -174,14 +171,10 @@ class DatabaseManager:
         if table_cursors is not None:
             cols = {
                 row["name"]
-                for row in conn.execute(
-                    "PRAGMA table_info(bar_cursors);"
-                ).fetchall()
+                for row in conn.execute("PRAGMA table_info(bar_cursors);").fetchall()
             }
             if "config_hash" not in cols:
-                conn.execute(
-                    "ALTER TABLE bar_cursors ADD COLUMN config_hash TEXT;"
-                )
+                conn.execute("ALTER TABLE bar_cursors ADD COLUMN config_hash TEXT;")
 
         # 4. trades: broker/account isolation columns
         table_trades = conn.execute(
@@ -196,11 +189,11 @@ class DatabaseManager:
                 ("account_login", "INTEGER"),
                 ("broker_server", "TEXT"),
                 ("trade_mode", "INTEGER"),
+                ("initial_sl", "REAL"),
+                ("partial_closed", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if col_name not in t_cols:
-                    conn.execute(
-                        f"ALTER TABLE trades ADD COLUMN {col_name} {col_def};"
-                    )
+                    conn.execute(f"ALTER TABLE trades ADD COLUMN {col_name} {col_def};")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_trades_account "
                 "ON trades(broker_server, account_login);"
@@ -335,7 +328,9 @@ class DatabaseManager:
                 conn.execute("ALTER TABLE system_state_new RENAME TO system_state;")
                 fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
                 if fk_errors:
-                    raise RuntimeError(f"Foreign key check failed after system_state rebuild: {fk_errors}")
+                    raise RuntimeError(
+                        f"Foreign key check failed after system_state rebuild: {fk_errors}"
+                    )
                 conn.execute("COMMIT;")
             except Exception:
                 conn.execute("ROLLBACK;")
@@ -455,12 +450,15 @@ class DatabaseManager:
         INSERT INTO trades (
             trade_id, timestamp_entry_utc, timestamp_exit_utc, pair, direction,
             data_tag, state_machine_state, regime_detected, strategy_selected,
-            confidence_score, hypothesis, entry_price, exit_price, sl, tp,
-            lot_size, exit_reason, pnl_usd, pnl_pips, spread_at_entry,
-            slippage_realized, model_version_id, account_login, broker_server,
-            trade_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            confidence_score, hypothesis, entry_price, exit_price, sl, initial_sl,
+            tp, lot_size, partial_closed, exit_reason, pnl_usd, pnl_pips,
+            spread_at_entry, slippage_realized, model_version_id, account_login,
+            broker_server, trade_mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
+        eff_initial_sl = (
+            float(trade.initial_sl) if trade.initial_sl is not None else float(trade.sl)
+        )
         with self.get_connection() as conn:
             conn.execute(
                 query,
@@ -479,8 +477,10 @@ class DatabaseManager:
                     trade.entry_price,
                     trade.exit_price,
                     trade.sl,
+                    eff_initial_sl,
                     trade.tp,
                     trade.lot_size,
+                    int(bool(trade.partial_closed)),
                     trade.exit_reason,
                     trade.pnl_usd,
                     trade.pnl_pips,
@@ -492,6 +492,25 @@ class DatabaseManager:
                     trade.trade_mode,
                 ),
             )
+
+    def update_trade_partial_closed(
+        self, trade_id: str, partial_closed: bool = True
+    ) -> bool:
+        """Persist partial_closed flag for a trade; returns True if a row updated."""
+        with self.get_connection() as conn:
+            cur = conn.execute(
+                "UPDATE trades SET partial_closed = ? WHERE trade_id = ?",
+                (1 if partial_closed else 0, trade_id),
+            )
+            return cur.rowcount > 0
+
+    def get_trade_by_id(self, trade_id: str) -> dict[str, Any] | None:
+        """Fetch a single trade row by trade_id."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM trades WHERE trade_id = ?", (trade_id,)
+            ).fetchone()
+            return dict(row) if row is not None else None
 
     def get_open_trades(
         self,
@@ -650,13 +669,17 @@ class DatabaseManager:
                 broker_server=row["broker_server"] if "broker_server" in keys else None,
                 trade_mode=row["trade_mode"] if "trade_mode" in keys else None,
                 initial_balance_usd=(
-                    row["initial_balance_usd"] if "initial_balance_usd" in keys else None
+                    row["initial_balance_usd"]
+                    if "initial_balance_usd" in keys
+                    else None
                 ),
                 peak_equity_usd=(
                     row["peak_equity_usd"] if "peak_equity_usd" in keys else None
                 ),
                 day_open_equity_usd=(
-                    row["day_open_equity_usd"] if "day_open_equity_usd" in keys else None
+                    row["day_open_equity_usd"]
+                    if "day_open_equity_usd" in keys
+                    else None
                 ),
                 day_open_utc=row["day_open_utc"] if "day_open_utc" in keys else None,
                 last_heartbeat_utc=(
@@ -1002,9 +1025,7 @@ class DatabaseManager:
         with self.get_connection() as conn:
             conn.execute(query, params)
 
-    def list_replay_runs_by_status(
-        self, status: ReplayStatus
-    ) -> list[ReplayRunRecord]:
+    def list_replay_runs_by_status(self, status: ReplayStatus) -> list[ReplayRunRecord]:
         """List replay runs matching a given status in chronological order."""
         query = """
         SELECT * FROM replay_runs
@@ -1123,11 +1144,7 @@ class DatabaseManager:
         updated_at_ms: int | None = None,
     ) -> None:
         """Advance bar cursor with config_hash fingerprint."""
-        now_ms = (
-            updated_at_ms
-            if updated_at_ms is not None
-            else int(time.time() * 1000)
-        )
+        now_ms = updated_at_ms if updated_at_ms is not None else int(time.time() * 1000)
         cursor = BarCursorRecord(
             symbol=symbol,
             timeframe=timeframe,

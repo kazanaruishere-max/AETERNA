@@ -87,6 +87,8 @@ class TradeRecord:
     account_login: int | None = None
     broker_server: str | None = None
     trade_mode: int | None = None
+    initial_sl: float | None = None
+    partial_closed: int = 0
 
 
 @dataclass(frozen=True)

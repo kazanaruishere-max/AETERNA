@@ -37,8 +37,10 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_price REAL NOT NULL,
     exit_price REAL,
     sl REAL NOT NULL,
+    initial_sl REAL,
     tp REAL NOT NULL,
     lot_size REAL NOT NULL CHECK (lot_size >= 0.01),
+    partial_closed INTEGER NOT NULL DEFAULT 0 CHECK (partial_closed IN (0, 1)),
     exit_reason TEXT CHECK (exit_reason IS NULL OR exit_reason IN (
         'sl_hit', 'tp_hit', 'trailing_hit', 'partial_close', 
         'time_invalidation', 'regime_invalidation', 'pre_rollover_force', 'manual_emergency'

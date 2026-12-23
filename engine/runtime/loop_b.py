@@ -43,6 +43,7 @@ logger = logging.getLogger("aeterna.runtime.loop_b")
 M15_SECONDS = 900
 H1_SECONDS = 3_600
 H4_SECONDS = 14_400
+MAX_LAPTOP_GAP_SECONDS = 8 * 3_600
 FETCH_TIMEOUT_SECONDS = 1.5
 
 
@@ -241,6 +242,22 @@ class AnalysisLoopB:
                     self.symbol,
                     closed_bar_ts,
                 )
+                continue
+            cursor = self.db_manager.get_bar_cursor(self.symbol, "M15")
+            if (
+                cursor is not None
+                and (closed_bar_ts - cursor.last_closed_bar_ts) > MAX_LAPTOP_GAP_SECONDS
+            ):
+                gap_s = closed_bar_ts - cursor.last_closed_bar_ts
+                logger.warning(
+                    "GAP_TOO_LARGE_RUNTIME symbol=%s last_cursor_ts=%d fresh_bar_ts=%d gap_seconds=%d "
+                    "— resetting cursor to fresh bar without triggering stale entry",
+                    self.symbol,
+                    cursor.last_closed_bar_ts,
+                    closed_bar_ts,
+                    gap_s,
+                )
+                self._advance_cursor(closed_bar_ts)
                 continue
             try:
                 await self.run_once(closed_bar_ts)

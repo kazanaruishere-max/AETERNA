@@ -32,6 +32,8 @@ from engine.shared.cost_model import (
 
 logger = logging.getLogger("aeterna.execution.position_manager")
 
+DEFAULT_AETERNA_MAGIC_NUMBER: int = 202611
+
 
 @dataclass(frozen=True)
 class PositionState:
@@ -141,6 +143,8 @@ class PositionManager:
         news_filter: Any | None = None,
         news_exit_guard_minutes: int = 10,
         intraday_flat_schedule: IntradayFlatSchedule | None = None,
+        magic_number: int = DEFAULT_AETERNA_MAGIC_NUMBER,
+        db_manager: Any | None = None,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -159,6 +163,8 @@ class PositionManager:
         self.news_filter = news_filter
         self.news_exit_guard_minutes = int(news_exit_guard_minutes)
         self.intraday_flat_schedule = intraday_flat_schedule
+        self.magic_number = int(magic_number)
+        self.db_manager = db_manager
         self.active_position = active_position
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
@@ -264,15 +270,25 @@ class PositionManager:
         db_manager: Any | None,
         ticket: int,
         position_identifier: int,
-    ) -> tuple[float | None, float | None]:
-        """Fetch (initial_sl, spread_at_entry) from SQLite `trades` if recorded."""
+    ) -> tuple[float | None, float | None, bool]:
+        """Fetch (initial_sl, spread_at_entry, partial_closed) from SQLite `trades` if recorded."""
         if db_manager is None or not hasattr(db_manager, "get_connection"):
-            return None, None
+            return None, None, False
         candidate_ids = (f"MT5-{position_identifier}", f"MT5-{ticket}")
         with db_manager.get_connection() as conn:
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(trades);").fetchall()
+            }
+            init_sl_expr = (
+                "initial_sl" if "initial_sl" in cols else "NULL AS initial_sl"
+            )
+            partial_expr = (
+                "partial_closed" if "partial_closed" in cols else "0 AS partial_closed"
+            )
             row = conn.execute(
-                """
-                SELECT sl, spread_at_entry
+                f"""
+                SELECT {init_sl_expr}, sl, spread_at_entry, {partial_expr}
                 FROM trades
                 WHERE trade_id IN (?, ?)
                 ORDER BY CASE WHEN trade_id = ? THEN 0 ELSE 1 END
@@ -281,14 +297,36 @@ class PositionManager:
                 (candidate_ids[0], candidate_ids[1], candidate_ids[0]),
             ).fetchone()
         if row is None:
-            return None, None
-        sl_val = float(row["sl"]) if row["sl"] is not None else None
+            return None, None, False
+        raw_initial_sl = (
+            row["initial_sl"] if row["initial_sl"] is not None else row["sl"]
+        )
+        sl_val = float(raw_initial_sl) if raw_initial_sl is not None else None
         spread_val = (
             float(row["spread_at_entry"])
             if row["spread_at_entry"] is not None
             else None
         )
-        return sl_val, spread_val
+        partial_val = bool(int(row["partial_closed"] or 0))
+        return sl_val, spread_val, partial_val
+
+    def _persist_partial_closed(self, pos: PositionState) -> None:
+        """Persist partial_closed=1 to SQLite trades ledger if db_manager is configured."""
+        db_mgr = self.db_manager
+        if db_mgr is None:
+            return
+        candidate_ids = (f"MT5-{pos.position_identifier}", f"MT5-{pos.ticket}")
+        if hasattr(db_mgr, "update_trade_partial_closed"):
+            for tid in candidate_ids:
+                if db_mgr.update_trade_partial_closed(tid, True):
+                    return
+            return
+        if hasattr(db_mgr, "get_connection"):
+            with db_mgr.get_connection() as conn:
+                conn.execute(
+                    "UPDATE trades SET partial_closed = 1 WHERE trade_id IN (?, ?)",
+                    candidate_ids,
+                )
 
     def sync_open_positions(
         self,
@@ -296,12 +334,31 @@ class PositionManager:
         *,
         db_manager: Any | None = None,
         now_utc_ts: float | None = None,
+        magic_number: int | None = None,
     ) -> tuple[int, int]:
-        """Rehydrate missing open MT5 positions and untrack positions already closed at broker."""
+        """Rehydrate missing open MT5 positions matching magic_number and untrack closed ones."""
         if mt5_positions is None:
             return 0, 0
 
-        live_list = list(mt5_positions)
+        eff_db = db_manager if db_manager is not None else self.db_manager
+        target_magic = self.magic_number if magic_number is None else int(magic_number)
+
+        live_list: list[Any] = []
+        ignored_magic = 0
+        for mpos in mt5_positions:
+            raw_magic = getattr(mpos, "magic", None)
+            if raw_magic is not None and int(raw_magic) != target_magic:
+                ignored_magic += 1
+                continue
+            live_list.append(mpos)
+
+        if ignored_magic:
+            logger.info(
+                "PositionManager sync ignored %d foreign position(s) (expected magic=%d)",
+                ignored_magic,
+                target_magic,
+            )
+
         live_tickets: set[int] = set()
         live_identifiers: set[int] = set()
         for mpos in live_list:
@@ -338,8 +395,8 @@ class PositionManager:
             cur_sl = float(getattr(mpos, "sl", 0.0) or 0.0)
             tp_px = float(getattr(mpos, "tp", 0.0) or 0.0)
 
-            db_sl, db_spread = self._lookup_open_trade_metadata(
-                db_manager, ticket, pos_id
+            db_sl, db_spread, db_partial_closed = self._lookup_open_trade_metadata(
+                eff_db, ticket, pos_id
             )
             if db_sl is not None and db_sl > 0.0:
                 initial_sl = db_sl
@@ -384,7 +441,7 @@ class PositionManager:
                     initial_r_pts=initial_r_pts,
                     spread_at_entry_usd=spread_usd,
                     be_sl_modified=be_active,
-                    partial_closed=False,
+                    partial_closed=db_partial_closed,
                     elapsed_bars_m15=elapsed_m15,
                 )
             )
@@ -512,6 +569,7 @@ class PositionManager:
                 else expected_rem_lot
             )
             pos = pos.with_partial_close(new_ticket=new_ticket, remaining_lot=rem_lot)
+            self._persist_partial_closed(pos)
         else:
             logger.warning(
                 "Partial close deal failed for ticket %s: %s",

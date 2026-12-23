@@ -19,7 +19,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -225,6 +225,7 @@ def _build_position_manager_and_pipeline(
         exit_mode=exit_mode,
         trail_atr_mult=trail_atr_mult,
         intraday_flat_schedule=flat_sched,
+        db_manager=db_manager,
     )
     pipeline = build_calibrated_execution_pipeline(
         ctx.instrument_id,
@@ -409,14 +410,148 @@ def make_ledger_provider(
     return _provider
 
 
+def _send_telegram_alert(
+    bot: TelegramControlBot | None,
+    admin_chat_id: int,
+    text: str,
+) -> bool:
+    """Send operational alert to admin Telegram chat without swallowing failures."""
+    if bot is None or admin_chat_id <= 0:
+        return False
+    try:
+        ok = bool(
+            bot.send(
+                {
+                    "method": "sendMessage",
+                    "chat_id": admin_chat_id,
+                    "text": text,
+                }
+            )
+        )
+        if not ok:
+            logger.warning("Telegram alert delivery returned False: %s", text)
+        return ok
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Telegram alert delivery failed: %s", exc)
+        return False
+
+
+def _reselect_active_symbols(
+    exness: ExnessClient, active_symbols: tuple[str, ...]
+) -> dict[str, bool]:
+    """Re-select every active sleeve venue symbol after MT5 connect/reconnect."""
+    if not active_symbols:
+        return {}
+    if hasattr(exness, "ensure_symbols_selected"):
+        return exness.ensure_symbols_selected(active_symbols)
+    results: dict[str, bool] = {}
+    mt5 = getattr(exness, "mt5", None)
+    if mt5 is None or not hasattr(mt5, "symbol_select"):
+        logger.warning("MT5 missing symbol_select during reconnect re-selection.")
+        return {sym: False for sym in active_symbols}
+    lock = getattr(exness, "lock", None)
+    for sym in active_symbols:
+        try:
+            if lock is not None:
+                with lock:
+                    ok = bool(mt5.symbol_select(sym, True))
+            else:
+                ok = bool(mt5.symbol_select(sym, True))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("mt5.symbol_select(%r, True) failed: %s", sym, exc)
+            ok = False
+        if not ok:
+            logger.error(
+                "mt5.symbol_select(%r, True) returned False after reconnect.", sym
+            )
+        results[sym] = ok
+    return results
+
+
+async def connect_with_backoff(
+    exness: ExnessClient,
+    *,
+    stop_event: asyncio.Event,
+    bot: TelegramControlBot | None = None,
+    admin_chat_id: int = 0,
+    active_symbols: tuple[str, ...] = (),
+    base_delay: float = 2.0,
+    max_delay: float = 60.0,
+    max_attempts: int | None = None,
+    sleep_fn: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+) -> bool:
+    """Retry MT5 connection at boot using capped exponential backoff and Telegram alerts."""
+    attempt = 0
+    alerted_disconnect = False
+    while not stop_event.is_set():
+        if max_attempts is not None and attempt >= max_attempts:
+            return False
+        if exness.connect():
+            if active_symbols:
+                _reselect_active_symbols(exness, active_symbols)
+            if alerted_disconnect:
+                logger.info(
+                    "MT5 reconnected successfully after %d attempt(s).", attempt + 1
+                )
+                _send_telegram_alert(
+                    bot,
+                    admin_chat_id,
+                    f"[AETERNA MT5 RECONNECTED] Connected after {attempt + 1} attempt(s). "
+                    f"Symbols re-selected: {','.join(active_symbols) or exness.symbol}",
+                )
+            return True
+
+        delay = ExnessClient.compute_backoff_delay(
+            attempt, base_seconds=base_delay, max_seconds=max_delay
+        )
+        if not alerted_disconnect:
+            alerted_disconnect = True
+            logger.warning(
+                "MT5 offline at startup (attempt=%d). Retrying in %.1fs with exponential backoff...",
+                attempt + 1,
+                delay,
+            )
+            _send_telegram_alert(
+                bot,
+                admin_chat_id,
+                f"[AETERNA MT5 DISCONNECTED] Terminal offline at startup. "
+                f"Retrying with exponential backoff (next in {delay:.0f}s).",
+            )
+        else:
+            logger.warning(
+                "MT5 still offline (attempt=%d). Retrying in %.1fs...",
+                attempt + 1,
+                delay,
+            )
+
+        attempt += 1
+        if max_attempts is not None and attempt >= max_attempts:
+            return False
+        try:
+            await sleep_fn(delay)
+        except asyncio.CancelledError:
+            return False
+    return False
+
+
 async def run_trading_loop(
     exness: ExnessClient,
     bot: TelegramControlBot | None,
     stop_event: asyncio.Event,
     store: InMemoryEphemeralStore | None = None,
+    *,
+    admin_chat_id: int = 0,
+    active_symbols: tuple[str, ...] = (),
+    on_reconnect: Callable[[], Awaitable[None] | None] | None = None,
+    backoff_base_seconds: float = 2.0,
+    backoff_max_seconds: float = 60.0,
 ) -> None:
-    """Telegram polling loop — runs concurrently with RuntimeService."""
+    """Telegram polling + MT5 reconnect loop with capped exponential backoff and alerts."""
     logger.info("AETERNA Quant Telegram polling loop active.")
+    loop = asyncio.get_running_loop()
+    reconnect_attempt = 0
+    next_reconnect_mono = 0.0
+    alerted_disconnect = False
 
     while not stop_event.is_set():
         try:
@@ -429,10 +564,59 @@ async def run_trading_loop(
                 for update in updates:
                     bot.dispatch_update(update)
 
-            # 2. Check MT5 connection health
+            # 2. Check MT5 connection health with capped exponential backoff
             if not exness.connected:
-                logger.warning("MT5 connection offline, attempting reconnect...")
-                exness.connect()
+                now_mono = loop.time()
+                if not alerted_disconnect:
+                    alerted_disconnect = True
+                    _send_telegram_alert(
+                        bot,
+                        admin_chat_id,
+                        "[AETERNA MT5 DISCONNECTED] Connection lost. "
+                        "Starting reconnect loop with exponential backoff.",
+                    )
+                if now_mono >= next_reconnect_mono:
+                    logger.warning(
+                        "MT5 connection offline (attempt=%d), attempting reconnect...",
+                        reconnect_attempt + 1,
+                    )
+                    if exness.connect():
+                        if active_symbols:
+                            _reselect_active_symbols(exness, active_symbols)
+                        if on_reconnect is not None:
+                            cb_res = on_reconnect()
+                            if cb_res is not None:
+                                await cb_res
+                        logger.info(
+                            "MT5 reconnected after %d attempt(s); symbols re-selected.",
+                            reconnect_attempt + 1,
+                        )
+                        _send_telegram_alert(
+                            bot,
+                            admin_chat_id,
+                            f"[AETERNA MT5 RECONNECTED] Restored after {reconnect_attempt + 1} attempt(s). "
+                            f"Symbols re-selected: {','.join(active_symbols) or exness.symbol}",
+                        )
+                        reconnect_attempt = 0
+                        next_reconnect_mono = 0.0
+                        alerted_disconnect = False
+                    else:
+                        delay = ExnessClient.compute_backoff_delay(
+                            reconnect_attempt,
+                            base_seconds=backoff_base_seconds,
+                            max_seconds=backoff_max_seconds,
+                        )
+                        reconnect_attempt += 1
+                        next_reconnect_mono = now_mono + delay
+                        logger.warning(
+                            "MT5 reconnect failed (attempt=%d); next retry in %.1fs.",
+                            reconnect_attempt,
+                            delay,
+                        )
+            elif alerted_disconnect:
+                alerted_disconnect = False
+                reconnect_attempt = 0
+                next_reconnect_mono = 0.0
 
             await asyncio.sleep(2.0)
         except asyncio.CancelledError:
@@ -499,10 +683,11 @@ async def main_async() -> int:
         symbol=instrument_context.venue_symbol,
     )
 
+    active_venue_symbols = tuple(b.context.venue_symbol for b in instrument_bindings)
     logger.info("Attempting connection to MetaTrader 5 terminal...")
     if not exness.connect():
         logger.warning(
-            "Could not connect to live MT5 terminal directly (ensure MT5 is running). Operating in standby mode."
+            "MT5 terminal not ready at startup; will retry with exponential backoff after Telegram init."
         )
 
     # 3. Lock storage ACLs, initialize DB + PID file, and setup Telegram Bot Control Panel
@@ -607,72 +792,88 @@ async def main_async() -> int:
         logger.info("MODE=SIGNAL_ONLY LIVE_ORDER=DISABLED")
         logger.info("EXECUTION_PIPELINE_MODE=CANARY_DRY_RUN")
 
-    # 6. Build isolated RuntimeBundle(s) with ExecutionPipeline wired — only if MT5 is connected
+    # 6. Wait for MT5 connection with capped exponential backoff (no standby trap!)
+    if not exness.connected:
+        connected = await connect_with_backoff(
+            exness,
+            stop_event=stop_event,
+            bot=control_bot,
+            admin_chat_id=tg_admin_id,
+            active_symbols=active_venue_symbols,
+        )
+        if not connected:
+            logger.warning("Shutdown requested while waiting for MT5 connection.")
+            stop_event.set()
+            pid_path.unlink(missing_ok=True)
+            return 0
+    elif active_venue_symbols:
+        _reselect_active_symbols(exness, active_venue_symbols)
+
+    # 7. Build isolated RuntimeBundle(s) with ExecutionPipeline wired
     calendar_snapshot_path = resolve_calendar_snapshot_path()
     runtime_bundles: list[RuntimeBundle] = []
     if control_bot is not None and tg_admin_id:
-        if exness.connected:
-            premium_pub = (
-                PremiumCopyTradePublisher(
-                    client=control_bot,
-                    premium_chat_id=premium_chat_id,
-                    copytrade_enabled=copytrade_enabled,
-                )
-                if copytrade_enabled and premium_chat_id > 0
-                else None
+        premium_pub = (
+            PremiumCopyTradePublisher(
+                client=control_bot,
+                premium_chat_id=premium_chat_id,
+                copytrade_enabled=copytrade_enabled,
             )
-            if len(instrument_bindings) == 1:
-                pm, pipeline = _build_position_manager_and_pipeline(
-                    binding=primary_binding,
-                    sleeve_client=exness,
-                    db_manager=db_manager,
-                    execution_enabled=execution_enabled,
-                    cost_config_path=effective_cost_path,
-                )
-                runtime_bundles.append(
-                    build_runtime_bundle(
-                        exness_client=exness,
-                        control_bot=control_bot,
-                        admin_chat_id=tg_admin_id,
-                        calendar_snapshot_path=calendar_snapshot_path,
-                        strategy_evaluator=primary_binding.evaluator_factory(),
-                        instrument=instrument_context,
-                        position_manager=pm,
-                        execution_enabled=execution_enabled,
-                        execution_pipeline=pipeline,
-                        premium_publisher=premium_pub,
-                        ledger_provider=make_ledger_provider(exness, db_manager),
-                        cost_config_path=effective_cost_path,
-                        primary_timeframe=primary_binding.primary_timeframe,
-                        dedup_timeframe=primary_binding.dedup_timeframe,
-                    )
-                )
-            else:
-                runtime_bundles = build_multi_instrument_bundles(
-                    instrument_ids=instrument_ids,
-                    base_exness_client=exness,
+            if copytrade_enabled and premium_chat_id > 0
+            else None
+        )
+        if len(instrument_bindings) == 1:
+            pm, pipeline = _build_position_manager_and_pipeline(
+                binding=primary_binding,
+                sleeve_client=exness,
+                db_manager=db_manager,
+                execution_enabled=execution_enabled,
+                cost_config_path=effective_cost_path,
+            )
+            runtime_bundles.append(
+                build_runtime_bundle(
+                    exness_client=exness,
                     control_bot=control_bot,
                     admin_chat_id=tg_admin_id,
-                    db_manager=db_manager,
                     calendar_snapshot_path=calendar_snapshot_path,
+                    strategy_evaluator=primary_binding.evaluator_factory(),
+                    instrument=instrument_context,
+                    position_manager=pm,
                     execution_enabled=execution_enabled,
+                    execution_pipeline=pipeline,
                     premium_publisher=premium_pub,
+                    ledger_provider=make_ledger_provider(exness, db_manager),
                     cost_config_path=effective_cost_path,
+                    primary_timeframe=primary_binding.primary_timeframe,
+                    dedup_timeframe=primary_binding.dedup_timeframe,
                 )
-            logger.info(
-                "RuntimeBundles built count=%d symbols=%s",
-                len(runtime_bundles),
-                ",".join(b.context.venue_symbol for b in instrument_bindings),
             )
         else:
-            logger.warning(
-                "RUNTIME_STANDBY=MT5_OFFLINE — RuntimeService not started. "
-                "Telegram Control Panel remains active."
+            runtime_bundles = build_multi_instrument_bundles(
+                instrument_ids=instrument_ids,
+                base_exness_client=exness,
+                control_bot=control_bot,
+                admin_chat_id=tg_admin_id,
+                db_manager=db_manager,
+                calendar_snapshot_path=calendar_snapshot_path,
+                execution_enabled=execution_enabled,
+                premium_publisher=premium_pub,
+                cost_config_path=effective_cost_path,
             )
+        logger.info(
+            "RuntimeBundles built count=%d symbols=%s",
+            len(runtime_bundles),
+            ",".join(active_venue_symbols),
+        )
+
+    async def _sync_all_bundles_on_reconnect() -> None:
+        for b in runtime_bundles:
+            if hasattr(b.runtime, "sync_open_positions_now"):
+                await b.runtime.sync_open_positions_now()
 
     try:
         if runtime_bundles:
-            # 7. Run all isolated sleeve RuntimeServices (+ Telegram polling on primary worker)
+            # 8. Run all isolated sleeve RuntimeServices (+ Telegram polling on primary worker)
             async with asyncio.TaskGroup() as tg:
                 for bundle in runtime_bundles:
                     sym_label = getattr(bundle, "instrument", None)
@@ -687,11 +888,27 @@ async def main_async() -> int:
                     )
                 if telegram_polling_enabled:
                     tg.create_task(
-                        run_trading_loop(exness, control_bot, stop_event, store=store),
+                        run_trading_loop(
+                            exness,
+                            control_bot,
+                            stop_event,
+                            store=store,
+                            admin_chat_id=tg_admin_id,
+                            active_symbols=active_venue_symbols,
+                            on_reconnect=_sync_all_bundles_on_reconnect,
+                        ),
                         name="telegram-polling",
                     )
         else:
-            await run_trading_loop(exness, control_bot, stop_event, store=store)
+            await run_trading_loop(
+                exness,
+                control_bot,
+                stop_event,
+                store=store,
+                admin_chat_id=tg_admin_id,
+                active_symbols=active_venue_symbols,
+                on_reconnect=_sync_all_bundles_on_reconnect,
+            )
     finally:
         stop_event.set()
         pid_path.unlink(missing_ok=True)

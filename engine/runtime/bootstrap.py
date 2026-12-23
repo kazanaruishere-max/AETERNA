@@ -296,10 +296,16 @@ class ReplayGatedLoopB(AnalysisLoopB):
         if self.replay_engine is not None:
             summary = await asyncio.to_thread(self.replay_engine.run_recovery)
             self.replay_summary = summary
-            if summary.status in (
+            if summary.status == "GAP_TOO_LARGE":
+                logger.warning(
+                    "LOOP_B_GAP_TOO_LARGE_RESUMED symbol=%s missed_count=%d error=%s",
+                    self.symbol,
+                    summary.missed_count,
+                    summary.error_text,
+                )
+            elif summary.status in (
                 "BLOCKED",
                 "INTERRUPTED",
-                "GAP_TOO_LARGE",
                 "CONFIG_DRIFT",
                 "MISSING_CANDLES",
                 "NEGATIVE_GAP",

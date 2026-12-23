@@ -224,15 +224,64 @@ class RuntimeService:
         """Run Virtual Signal Tracker and handle lifecycle logging."""
         await self.virtual_tracker.run_forever(stop_event)
 
+    async def sync_open_positions_now(self) -> tuple[int, int]:
+        """Synchronize open MT5 positions immediately (startup / post-reconnect)."""
+        if not self.execution_enabled or self.position_manager is None:
+            return 0, 0
+        if not hasattr(self.position_manager, "sync_open_positions"):
+            return 0, 0
+
+        bridge = getattr(self.position_manager, "bridge", None)
+        client = getattr(bridge, "client", None)
+        if client is None:
+            client = getattr(self.loop_a, "exness_client", None)
+        if client is None or getattr(client, "mt5", None) is None:
+            return 0, 0
+
+        mt5 = client.mt5
+        if not hasattr(mt5, "positions_get"):
+            return 0, 0
+        lock = getattr(client, "lock", None)
+        try:
+            if lock is not None:
+                with lock:
+                    raw_pos = mt5.positions_get(symbol=self.symbol)
+            else:
+                raw_pos = mt5.positions_get(symbol=self.symbol)
+        except Exception:
+            logger.exception(
+                "Failed to fetch MT5 positions for immediate sync (symbol=%s)",
+                self.symbol,
+            )
+            return 0, 0
+
+        if not isinstance(raw_pos, (list, tuple)):
+            return 0, 0
+        res: Any = self.position_manager.sync_open_positions(
+            list(cast(list[Any] | tuple[Any, ...], raw_pos)),
+            db_manager=self.db_manager,
+        )
+        if isinstance(res, tuple):
+            pair = cast(tuple[Any, Any], res)
+            return int(pair[0]), int(pair[1])
+        return 0, 0
+
     async def _run_position_manager(
         self, m15_event: asyncio.Event, stop_event: asyncio.Event
     ) -> None:
-        """Run PositionManager evaluation on M15 close when execution_enabled is True."""
+        """Run immediate startup sync, then PositionManager evaluation on M15 close."""
         if not self.execution_enabled or self.position_manager is None:
             logger.info("POSITION_MANAGER_WIRING=DISABLED")
             return
 
         logger.info("POSITION_MANAGER_WIRING=ENABLED")
+        rehydrated, untracked = await self.sync_open_positions_now()
+        logger.info(
+            "STARTUP_POSITION_SYNC symbol=%s rehydrated=%d untracked=%d",
+            self.symbol,
+            rehydrated,
+            untracked,
+        )
         while not stop_event.is_set():
             try:
                 await asyncio.wait_for(m15_event.wait(), timeout=1.0)
