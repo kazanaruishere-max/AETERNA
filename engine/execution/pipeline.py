@@ -41,7 +41,7 @@ from engine.risk_gate.universal_sizer import (
     SizingRequest,
     calculate_lot,
 )
-from engine.shared.db.database import DatabaseManager
+from engine.shared.db.database import DatabaseManager, format_trade_id
 
 logger = logging.getLogger("aeterna.execution.pipeline")
 
@@ -80,6 +80,9 @@ class ExecutionCandidate:
     model_version_id: str = "deterministic-quant-v1"
     data_tag: DataTag = "forward_test"
     state_machine_state: StateMachineState = "NORMAL"
+    account_login: int | None = None
+    broker_server: str | None = None
+    trade_mode: int | None = None
 
 
 @dataclass(frozen=True)
@@ -133,9 +136,17 @@ class TradeReconciliationRecorder:
         candidate: ExecutionCandidate,
         lot_size: float,
         executed_price: float,
+        account_login: int | None = None,
+        broker_server: str | None = None,
+        trade_mode: int | None = None,
     ) -> TradeRecord:
-        """Persist opened deal into SQLite `trades` once per ticket."""
-        trade_id = f"MT5-{ticket}"
+        """Persist opened deal into SQLite `trades` once per broker-scoped ticket."""
+        eff_login = account_login if account_login is not None else candidate.account_login
+        eff_server = broker_server if broker_server is not None else candidate.broker_server
+        eff_mode = trade_mode if trade_mode is not None else candidate.trade_mode
+        trade_id = format_trade_id(
+            ticket, broker_server=eff_server, account_login=eff_login
+        )
         dir_db: TradeDirection = "LONG" if candidate.direction == "BUY" else "SHORT"
         rec = TradeRecord(
             trade_id=trade_id,
@@ -154,6 +165,9 @@ class TradeReconciliationRecorder:
             lot_size=float(lot_size),
             spread_at_entry=float(candidate.spread_at_entry),
             model_version_id=candidate.model_version_id,
+            account_login=eff_login,
+            broker_server=eff_server,
+            trade_mode=eff_mode,
         )
         if trade_id not in self._recorded_trade_ids:
             self.db_manager.insert_trade(rec)

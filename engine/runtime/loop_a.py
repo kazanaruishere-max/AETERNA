@@ -104,31 +104,169 @@ class FastTickLoopA:
         self._persist_instrument_state(spread_pips, tick_utc)
         self._signal_m15_close(int(tick.time))
 
+    def _read_live_account_and_positions(self) -> tuple[Any | None, list[Any] | None]:
+        """Read live MT5 account_info and positions_get safely under RLock."""
+        mt5 = getattr(self.exness_client, "mt5", None)
+        if mt5 is None:
+            return None, None
+        acc: Any | None = None
+        positions: list[Any] | None = None
+        with self.exness_client.lock:
+            if hasattr(mt5, "account_info"):
+                try:
+                    acc = mt5.account_info()
+                except Exception:
+                    logger.exception("Failed to read MT5 account_info for system_state sync")
+            if hasattr(mt5, "positions_get"):
+                try:
+                    raw_pos = mt5.positions_get()
+                    if raw_pos is not None:
+                        positions = list(raw_pos)
+                except Exception:
+                    logger.exception("Failed to read MT5 positions_get for system_state sync")
+        return acc, positions
+
     def _sync_system_state_snapshot(self, _spread_pips: float, tick_utc: datetime) -> None:
-        """Keep singleton system_state (id=1) neutral on spread/state while syncing open count & heartbeat."""
+        """Sync live MT5 equity, PnL, account isolation, peak/day-open, and wall-clock heartbeat."""
         existing: Any = self.db_manager.get_system_state()
-        open_count = int(getattr(existing, "active_positions_count", 0) or 0) if existing is not None else 0
-        get_open = getattr(self.db_manager, "get_open_trades", None)
-        if callable(get_open):
+        now_wall_utc = datetime.now(UTC)
+        now_date_utc = now_wall_utc.strftime("%Y-%m-%d")
+        acc, live_positions = self._read_live_account_and_positions()
+
+        acct_login = (
+            getattr(acc, "login", None)
+            if acc is not None and getattr(acc, "login", None) is not None
+            else getattr(existing, "account_login", None)
+            if existing is not None
+            else getattr(self.exness_client, "login", None)
+        )
+        broker_server = (
+            str(getattr(acc, "server", "")).strip()
+            if acc is not None and getattr(acc, "server", None)
+            else getattr(existing, "broker_server", None)
+            if existing is not None
+            else getattr(self.exness_client, "server", None)
+        )
+        trade_mode = (
+            getattr(acc, "trade_mode", None)
+            if acc is not None and getattr(acc, "trade_mode", None) is not None
+            else getattr(existing, "trade_mode", None)
+            if existing is not None
+            else getattr(self.exness_client, "expected_trade_mode", None)
+        )
+
+        # Avoid MagicMock leaks into SQLite numeric columns during unit tests.
+        def _real_float(val: Any) -> float | None:
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return float(val)
+            return None
+
+        def _real_int(val: Any) -> int | None:
+            if isinstance(val, int) and not isinstance(val, bool):
+                return int(val)
+            return None
+
+        acct_login_int = _real_int(acct_login)
+        trade_mode_int = _real_int(trade_mode)
+        srv_str = broker_server if isinstance(broker_server, str) and broker_server else None
+
+        existing_eq = _real_float(getattr(existing, "equity_usd", None)) or 0.0
+        live_eq = _real_float(getattr(acc, "equity", None)) if acc is not None else None
+        equity_usd = live_eq if (live_eq is not None and live_eq > 0.0) else existing_eq
+
+        live_balance = _real_float(getattr(acc, "balance", None)) if acc is not None else None
+        existing_init_bal = _real_float(getattr(existing, "initial_balance_usd", None))
+        initial_balance_usd = (
+            existing_init_bal
+            if existing_init_bal is not None and existing_init_bal > 0.0
+            else live_balance
+        )
+
+        existing_peak = _real_float(getattr(existing, "peak_equity_usd", None)) or 0.0
+        peak_equity_usd = max(existing_peak, equity_usd) if equity_usd > 0.0 else (existing_peak or None)
+
+        floating_pnl = _real_float(getattr(acc, "profit", None)) if acc is not None else 0.0
+        trades_today = _real_int(getattr(existing, "trades_today_count", 0)) or 0
+        closed_pnl_today = 0.0
+        get_summary = getattr(self.db_manager, "get_trades_summary_for_utc_date", None)
+        if callable(get_summary):
             try:
-                open_rows = get_open()
-                if isinstance(open_rows, list):
-                    open_count = len(cast(list[Any], open_rows))
+                summary_res = get_summary(
+                    now_date_utc,
+                    account_login=acct_login_int,
+                    broker_server=srv_str,
+                )
+                if isinstance(summary_res, tuple):
+                    summary_tuple = cast(tuple[Any, ...], summary_res)
+                    if len(summary_tuple) == 2:
+                        trades_today = max(0, min(5, int(summary_tuple[0])))
+                        closed_pnl_today = float(summary_tuple[1])
             except Exception:
-                logger.exception("Failed to count open trades for system_state sync")
+                logger.exception("Failed to read daily trades summary for system_state sync")
+
+        daily_pnl_usd = (
+            closed_pnl_today + (floating_pnl or 0.0)
+            if acc is not None
+            else (_real_float(getattr(existing, "daily_pnl_usd", 0.0)) or 0.0)
+        )
+
+        existing_day_open_utc = getattr(existing, "day_open_utc", None) if existing is not None else None
+        existing_day_open_eq = _real_float(getattr(existing, "day_open_equity_usd", None))
+        if (
+            not isinstance(existing_day_open_utc, str)
+            or existing_day_open_utc[:10] != now_date_utc
+            or existing_day_open_eq is None
+            or existing_day_open_eq <= 0.0
+        ):
+            day_open_utc = now_wall_utc.isoformat()
+            day_open_equity_usd = (
+                equity_usd - daily_pnl_usd if equity_usd > 0.0 else existing_day_open_eq
+            )
+        else:
+            day_open_utc = existing_day_open_utc
+            day_open_equity_usd = existing_day_open_eq
+
+        open_count = _real_int(getattr(existing, "active_positions_count", 0)) or 0
+        if live_positions is not None:
+            if len(live_positions) > 1:
+                logger.critical(
+                    "Multiple live MT5 positions (%d) detected; clamping system_state.active_positions_count=1",
+                    len(live_positions),
+                )
+            open_count = min(1, len(live_positions))
+        else:
+            get_open = getattr(self.db_manager, "get_open_trades", None)
+            if callable(get_open):
+                try:
+                    open_rows = get_open()
+                    if isinstance(open_rows, list):
+                        open_count = min(1, len(cast(list[Any], open_rows)))
+                except Exception:
+                    logger.exception("Failed to count open trades for system_state sync")
+
         self.db_manager.set_system_state(
             SystemStateRecord(
+                # Singleton system_state stays neutral on per-instrument spread/session state;
+                # per-instrument PAUSED/PRE_NEWS_WATCH lives in instrument_state.
                 state=getattr(existing, "state", "NORMAL") if existing is not None else "NORMAL",
                 current_spread=float(getattr(existing, "current_spread", 0.0) or 0.0) if existing is not None else 0.0,
                 spread_baseline=float(getattr(existing, "spread_baseline", 0.0) or 0.0) if existing is not None else 0.0,
                 spread_z_score=float(getattr(existing, "spread_z_score", 0.0) or 0.0) if existing is not None else 0.0,
                 active_positions_count=open_count,
-                equity_usd=float(getattr(existing, "equity_usd", 0.0) or 0.0) if existing is not None else 0.0,
-                daily_pnl_usd=float(getattr(existing, "daily_pnl_usd", 0.0) or 0.0) if existing is not None else 0.0,
-                trades_today_count=int(getattr(existing, "trades_today_count", 0) or 0) if existing is not None else 0,
+                equity_usd=equity_usd,
+                daily_pnl_usd=daily_pnl_usd,
+                trades_today_count=trades_today,
                 last_news_event=getattr(existing, "last_news_event", None) if existing is not None else None,
                 last_updated_utc=tick_utc.isoformat(),
                 id=1,
+                account_login=acct_login_int,
+                broker_server=srv_str,
+                trade_mode=trade_mode_int,
+                initial_balance_usd=initial_balance_usd,
+                peak_equity_usd=peak_equity_usd,
+                day_open_equity_usd=day_open_equity_usd,
+                day_open_utc=day_open_utc,
+                last_heartbeat_utc=now_wall_utc.isoformat(),
             )
         )
 

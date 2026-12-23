@@ -48,11 +48,15 @@ CREATE TABLE IF NOT EXISTS trades (
     spread_at_entry REAL NOT NULL,
     slippage_realized REAL,
     model_version_id TEXT NOT NULL,
+    account_login INTEGER,
+    broker_server TEXT,
+    trade_mode INTEGER,
     FOREIGN KEY (model_version_id) REFERENCES model_registry(model_version) ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_trades_timestamp ON trades(timestamp_entry_utc);
 CREATE INDEX IF NOT EXISTS idx_trades_tag ON trades(data_tag);
+CREATE INDEX IF NOT EXISTS idx_trades_account ON trades(broker_server, account_login);
 
 -- --------------------------------------------------------------------
 -- 3. Blocked Signals Audit
@@ -90,7 +94,7 @@ CREATE TABLE IF NOT EXISTS market_candles (
     pair TEXT NOT NULL DEFAULT 'XAUUSD',
     timeframe TEXT NOT NULL CHECK (timeframe IN ('M1', 'M15', 'H1', 'H4')),
     timestamp_utc TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('exness_mt5', 'oanda_v20')),
+    source TEXT NOT NULL CHECK (source IN ('exness_mt5', 'oanda_v20', 'fundingpips_mt5')),
     open REAL NOT NULL,
     high REAL NOT NULL,
     low REAL NOT NULL,
@@ -116,7 +120,15 @@ CREATE TABLE IF NOT EXISTS system_state (
     daily_pnl_usd REAL NOT NULL,
     trades_today_count INTEGER NOT NULL CHECK (trades_today_count >= 0 AND trades_today_count <= 5),
     last_news_event TEXT,
-    last_updated_utc TEXT NOT NULL
+    last_updated_utc TEXT NOT NULL,
+    account_login INTEGER,
+    broker_server TEXT,
+    trade_mode INTEGER,
+    initial_balance_usd REAL,
+    peak_equity_usd REAL,
+    day_open_equity_usd REAL,
+    day_open_utc TEXT,
+    last_heartbeat_utc TEXT
 );
 
 -- --------------------------------------------------------------------

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 Timeframe = Literal["M1", "M15", "H1", "H4"]
-CandleSource = Literal["exness_mt5", "oanda_v20"]
+CandleSource = Literal["exness_mt5", "oanda_v20", "fundingpips_mt5"]
 TradeDirection = Literal["LONG", "SHORT"]
 DataTag = Literal["training", "validation", "forward_test", "live_production"]
 StateMachineState = Literal[
@@ -84,6 +84,9 @@ class TradeRecord:
     pnl_usd: float | None = None
     pnl_pips: float | None = None
     slippage_realized: float | None = None
+    account_login: int | None = None
+    broker_server: str | None = None
+    trade_mode: int | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,14 @@ class SystemStateRecord:
     last_updated_utc: str
     last_news_event: str | None = None
     id: int = 1
+    account_login: int | None = None
+    broker_server: str | None = None
+    trade_mode: int | None = None
+    initial_balance_usd: float | None = None
+    peak_equity_usd: float | None = None
+    day_open_equity_usd: float | None = None
+    day_open_utc: str | None = None
+    last_heartbeat_utc: str | None = None
 
 
 @dataclass(frozen=True)
