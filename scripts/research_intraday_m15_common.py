@@ -686,6 +686,9 @@ def compute_trade_metrics(
             "win_rate_pct": 0.0,
             "mean_gross_r": 0.0,
             "mean_net_r": 0.0,
+            "avg_win_r": 0.0,
+            "avg_loss_r": 0.0,
+            "realized_payoff_ratio": 0.0,
             "sum_net_r": 0.0,
             "profit_factor": 0.0,
             "max_dd_r": 0.0,
@@ -706,8 +709,15 @@ def compute_trade_metrics(
 
     net = np.array([t.net_r for t in trades], dtype=np.float64)
     gross = np.array([t.gross_r for t in trades], dtype=np.float64)
-    wins = float(np.sum(net[net > 0.0]))
-    losses = float(abs(np.sum(net[net < 0.0])))
+    win_arr = net[net > 0.0]
+    loss_arr = net[net < 0.0]
+    wins = float(np.sum(win_arr))
+    losses = float(abs(np.sum(loss_arr)))
+    avg_win_r = float(np.mean(win_arr)) if len(win_arr) else 0.0
+    avg_loss_r = float(np.mean(loss_arr)) if len(loss_arr) else 0.0
+    realized_payoff_ratio = (
+        (avg_win_r / abs(avg_loss_r)) if abs(avg_loss_r) > 1e-12 else 0.0
+    )
     pf = (wins / losses) if losses > 0.0 else (99.0 if wins > 0.0 else 0.0)
 
     eq = np.cumsum(net)
@@ -751,6 +761,9 @@ def compute_trade_metrics(
         "win_rate_pct": round(100.0 * float(np.sum(net > 0.0)) / n, 2),
         "mean_gross_r": round(float(np.mean(gross)), 4),
         "mean_net_r": round(float(np.mean(net)), 4),
+        "avg_win_r": round(avg_win_r, 4),
+        "avg_loss_r": round(avg_loss_r, 4),
+        "realized_payoff_ratio": round(realized_payoff_ratio, 3),
         "sum_net_r": round(sum_net_r, 3),
         "profit_factor": round(pf, 3),
         "max_dd_r": round(max_dd_r, 3),
@@ -1413,7 +1426,11 @@ def build_lab_report_payload(
         "trades_per_week": oos_metrics.get("trades_per_week"),
         "win_rate_pct": oos_metrics.get("win_rate_pct"),
         "planned_rr": oos_metrics.get("avg_planned_rr"),
-        "realized_rr": oos_metrics.get("avg_realized_rr"),
+        "realized_rr": oos_metrics.get("realized_payoff_ratio"),
+        "avg_win_r": oos_metrics.get("avg_win_r"),
+        "avg_loss_r": oos_metrics.get("avg_loss_r"),
+        "realized_payoff_ratio": oos_metrics.get("realized_payoff_ratio"),
+        "mean_net_r": oos_metrics.get("mean_net_r"),
         "hold_minutes": oos_metrics.get("avg_hold_minutes"),
         "avg_sl_pips": oos_metrics.get("avg_sl_pips"),
         "avg_tp_pips": oos_metrics.get("avg_tp_pips"),
