@@ -85,6 +85,20 @@ def setup_runtime_logging() -> None:
 DEFAULT_CALENDAR_SNAPSHOT_PATH = "data/calendar_snapshot.json"
 DEFAULT_FOUR_SLEEVE_IDS: tuple[str, ...] = ("XAUUSD", "NAS100", "BTCUSD", "USDJPY")
 INSTRUMENTS_ENV_VAR = "AETERNA_INSTRUMENT_IDS"
+DEFAULT_DB_PATH = "data/trading.db"
+DB_PATH_ENV_VAR = "AETERNA_DB_PATH"
+
+
+def resolve_db_path(env_vars: Mapping[str, str] | None = None) -> str:
+    """Resolve isolated SQLite DB path from AETERNA_DB_PATH or default data/trading.db."""
+    raw = (
+        env_vars.get(DB_PATH_ENV_VAR)
+        if env_vars is not None
+        else os.getenv(DB_PATH_ENV_VAR)
+    )
+    if raw is not None and raw.strip():
+        return raw.strip()
+    return DEFAULT_DB_PATH
 
 
 def resolve_instrument_ids(
@@ -696,7 +710,9 @@ async def main_async() -> int:
     except OSError as exc:
         logger.warning("Failed to apply storage ACL lock: %s", exc)
 
-    db_manager = DatabaseManager("data/trading.db")
+    db_path = resolve_db_path()
+    logger.info("DB_PATH=%s", db_path)
+    db_manager = DatabaseManager(db_path)
     db_manager.init_db()
 
     pid_file_env = os.getenv("AETERNA_PID_FILE", "").strip()
@@ -835,6 +851,7 @@ async def main_async() -> int:
                     exness_client=exness,
                     control_bot=control_bot,
                     admin_chat_id=tg_admin_id,
+                    db_path=db_path,
                     calendar_snapshot_path=calendar_snapshot_path,
                     strategy_evaluator=primary_binding.evaluator_factory(),
                     instrument=instrument_context,
@@ -859,6 +876,7 @@ async def main_async() -> int:
                 execution_enabled=execution_enabled,
                 premium_publisher=premium_pub,
                 cost_config_path=effective_cost_path,
+                db_path=db_path,
             )
         logger.info(
             "RuntimeBundles built count=%d symbols=%s",

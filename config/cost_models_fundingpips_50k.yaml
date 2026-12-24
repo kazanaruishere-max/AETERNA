@@ -58,6 +58,7 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0018
+      sizing_loss_basis: "mt5_order_calc_profit"
 
   NAS100:
     instrument_id: NAS100

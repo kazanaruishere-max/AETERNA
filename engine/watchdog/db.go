@@ -62,9 +62,18 @@ type ReadOnlyDB struct {
 	db *sql.DB
 }
 
-// buildReadOnlyDSN constructs a URL-escaped SQLite read-only DSN (handles spaces in paths).
-func buildReadOnlyDSN(dbPath string) string {
-	cleanPath := filepath.ToSlash(filepath.Clean(dbPath))
+// buildReadOnlyDSN constructs a URL-escaped SQLite read-only DSN (resolves relative paths
+// via filepath.Abs and handles spaces in paths so Windows SQLite URI open never fails).
+func buildReadOnlyDSN(dbPath string) (string, error) {
+	trimmed := strings.TrimSpace(dbPath)
+	if trimmed == "" {
+		return "", fmt.Errorf("sqlite db path is empty")
+	}
+	absPath, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("resolve absolute sqlite db path %q: %w", dbPath, err)
+	}
+	cleanPath := filepath.ToSlash(filepath.Clean(absPath))
 	u := &url.URL{
 		Scheme: "file",
 		Path:   cleanPath,
@@ -73,12 +82,15 @@ func buildReadOnlyDSN(dbPath string) string {
 		u.Path = "/" + cleanPath
 	}
 	u.RawQuery = "mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(true)"
-	return u.String()
+	return u.String(), nil
 }
 
 // OpenReadOnly opens a SQLite connection strictly configured with mode=ro and query_only=true.
 func OpenReadOnly(dbPath string) (*ReadOnlyDB, error) {
-	dsn := buildReadOnlyDSN(dbPath)
+	dsn, err := buildReadOnlyDSN(dbPath)
+	if err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite read-only: %w", err)

@@ -103,7 +103,14 @@ def test_execution_pipeline_signal_only_watchdog_gate_and_sqlite_autorecord(
                 hyperparameters, backtest_metrics, status
             ) VALUES (?, ?, ?, ?, ?, ?)
             """,
-            ("deterministic-quant-v1", "2026-12-16T00:00:00Z", "2020-2026", "{}", "{}", "active"),
+            (
+                "deterministic-quant-v1",
+                "2026-12-16T00:00:00Z",
+                "2020-2026",
+                "{}",
+                "{}",
+                "active",
+            ),
         )
 
     bridge = MagicMock()
@@ -131,7 +138,10 @@ def test_execution_pipeline_signal_only_watchdog_gate_and_sqlite_autorecord(
         position_manager=pm,
         db_manager=db,
         execution_enabled=True,
-        watchdog_validator=lambda _p: {"allowed": False, "reason": "daily_loss_exceeded"},
+        watchdog_validator=lambda _p: {
+            "allowed": False,
+            "reason": "daily_loss_exceeded",
+        },
     )
     out_wd = pipe_wd_block.execute_candidate(cand, ledger)
     assert out_wd.executed is False
@@ -209,7 +219,9 @@ def test_mql5_dual_track_ea_headers_synced() -> None:
     cal = Path("ea/AeternaEA/Include/CalendarFilter.mqh").read_text(encoding="utf-8")
     inv = Path("ea/AeternaEA/Include/Invariants.mqh").read_text(encoding="utf-8")
     pub_ea = Path("ea/AeternaEA/AeternaEA.mq5").read_text(encoding="utf-8")
-    int_ea = Path("ea/AeternaInternalEA/AeternaInternalEA.mq5").read_text(encoding="utf-8")
+    int_ea = Path("ea/AeternaInternalEA/AeternaInternalEA.mq5").read_text(
+        encoding="utf-8"
+    )
     assert "IsInThe5ersNewsWindow" in cal
     assert "LoadFromMql5Calendar" in cal
     assert "THE5ERS_NEWS_BUFFER_SEC" in inv
@@ -221,7 +233,9 @@ def test_mql5_dual_track_ea_headers_synced() -> None:
 
 
 @pytest.mark.asyncio
-async def test_record_close_and_runtime_service_downstream_wiring(tmp_path: Path) -> None:
+async def test_record_close_and_runtime_service_downstream_wiring(
+    tmp_path: Path,
+) -> None:
     from engine.models import SignalObservationRecord
     from engine.runtime.runtime_service import RuntimeService
 
@@ -235,7 +249,14 @@ async def test_record_close_and_runtime_service_downstream_wiring(tmp_path: Path
                 hyperparameters, backtest_metrics, status
             ) VALUES (?, ?, ?, ?, ?, ?)
             """,
-            ("deterministic-quant-v1", "2026-12-16T00:00:00Z", "2020-2026", "{}", "{}", "active"),
+            (
+                "deterministic-quant-v1",
+                "2026-12-16T00:00:00Z",
+                "2020-2026",
+                "{}",
+                "{}",
+                "active",
+            ),
         )
 
     bridge = MagicMock()
@@ -302,6 +323,8 @@ async def test_record_close_and_runtime_service_downstream_wiring(tmp_path: Path
         execution_pipeline=pipe,
         premium_publisher=prem_pub,
         ledger_provider=_make_ledger,
+        spread_provider=lambda: 0.34,
+        confidence_provider=lambda _sig_id: 0.80,
     )
     await svc._poll_and_publish_once()  # pyright: ignore[reportPrivateUsage]
     assert len(prem_msgs) == 1

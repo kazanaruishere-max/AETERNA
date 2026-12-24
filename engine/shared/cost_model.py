@@ -31,6 +31,10 @@ ALLOWED_EXIT_POLICIES: frozenset[str] = frozenset(
 ALLOWED_TIMEFRAMES: frozenset[str] = frozenset(
     {"TIMEFRAME_M15", "TIMEFRAME_H1", "TIMEFRAME_H4", "TIMEFRAME_D1"}
 )
+DEFAULT_SIZING_LOSS_BASIS: str = "formula_crosscheck"
+ALLOWED_SIZING_LOSS_BASES: frozenset[str] = frozenset(
+    {"formula_crosscheck", "mt5_order_calc_profit"}
+)
 
 
 _TIMEFRAME_SECONDS: dict[str, int] = {
@@ -70,6 +74,7 @@ class ExecutionProfile:
     max_positions_per_instrument: int
     risk_per_trade_pct: float
     intraday_flat: IntradayFlatSchedule | None = None
+    sizing_loss_basis: str = DEFAULT_SIZING_LOSS_BASIS
 
 
 @dataclass(frozen=True)
@@ -239,6 +244,16 @@ def parse_execution_profile(raw: dict[str, Any], ctx: str) -> ExecutionProfile:
         flat_sched = parse_intraday_flat_schedule(
             cast(dict[str, Any], flat_raw), f"{ctx}.intraday_flat"
         )
+    raw_basis = raw.get("sizing_loss_basis")
+    sizing_loss_basis = (
+        DEFAULT_SIZING_LOSS_BASIS
+        if raw_basis is None
+        else str(raw_basis).strip().lower()
+    )
+    if sizing_loss_basis not in ALLOWED_SIZING_LOSS_BASES:
+        raise ConfigurationError(
+            f"Unsupported sizing_loss_basis '{sizing_loss_basis}' in {ctx}"
+        )
     return ExecutionProfile(
         exit_policy=exit_policy,
         trail_atr_mult=float(_require_key(raw, "trail_atr_mult", ctx)),
@@ -249,6 +264,7 @@ def parse_execution_profile(raw: dict[str, Any], ctx: str) -> ExecutionProfile:
         max_positions_per_instrument=max_pos,
         risk_per_trade_pct=risk_pct,
         intraday_flat=flat_sched,
+        sizing_loss_basis=sizing_loss_basis,
     )
 
 

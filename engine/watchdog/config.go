@@ -303,6 +303,9 @@ func (c *Config) ApplyEnvOverrides() error {
 	if v := strings.TrimSpace(os.Getenv("AETERNA_WATCHDOG_BIND_ADDR")); v != "" {
 		c.IPCBindAddr = v
 	}
+	if v := strings.TrimSpace(os.Getenv("AETERNA_DB_PATH")); v != "" {
+		c.DBPath = v
+	}
 	if v := strings.TrimSpace(os.Getenv("AETERNA_DAILY_LOSS_CAP_PCT")); v != "" {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
