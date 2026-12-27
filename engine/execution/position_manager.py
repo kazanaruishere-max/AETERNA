@@ -461,12 +461,21 @@ class PositionManager:
         ignored_foreign = 0
         for mpos in mt5_positions:
             raw_magic = getattr(mpos, "magic", None)
-            if raw_magic is not None and int(raw_magic) != target_magic:
+            # Fail-closed: never adopt a position lacking an explicit integer magic_number.
+            if raw_magic is None or isinstance(raw_magic, bool):
+                ignored_foreign += 1
+                continue
+            try:
+                pos_magic = int(raw_magic)
+            except (TypeError, ValueError):
+                ignored_foreign += 1
+                continue
+            if pos_magic != target_magic:
                 ignored_foreign += 1
                 continue
             if self.symbol is not None:
                 raw_sym = str(getattr(mpos, "symbol", "") or "").strip().upper()
-                if raw_sym and raw_sym != self.symbol:
+                if not raw_sym or raw_sym != self.symbol:
                     ignored_foreign += 1
                     continue
             live_list.append(mpos)

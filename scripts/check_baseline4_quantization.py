@@ -37,11 +37,17 @@ PARQUET_BY_SLEEVE: dict[str, str] = {
 }
 
 
-def _median_atr_and_close(parquet_path: Path) -> tuple[float, float]:
+def _median_atr_and_close(
+    parquet_path: Path, *, lookback_days: int | None = None
+) -> tuple[float, float]:
     df = pd.read_parquet(parquet_path)
     ts_col = "timestamp_utc" if "timestamp_utc" in df.columns else "time"
     ts = pd.to_datetime(df[ts_col], utc=True)
-    sub = df.loc[ts >= pd.Timestamp("2020-01-01", tz="UTC")].copy()
+    if lookback_days is not None:
+        cutoff = ts.max() - pd.Timedelta(days=lookback_days)
+        sub = df.loc[ts >= cutoff].copy()
+    else:
+        sub = df.loc[ts >= pd.Timestamp("2020-01-01", tz="UTC")].copy()
     atr = calculate_atr(
         sub["high"].astype(float),
         sub["low"].astype(float),
@@ -73,6 +79,7 @@ def run_quantization_check(
     *,
     config_path: Path = DEFAULT_FP_CONFIG,
     probe_json: Path = DEFAULT_PROBE_JSON,
+    lookback_days: int | None = None,
 ) -> list[QuantizationCheckRow]:
     """Compute quantization diagnostics for every active BASELINE_4 sleeve and profile."""
     sizing = load_sizing_policy(config_path=config_path)
@@ -88,7 +95,7 @@ def run_quantization_check(
     medians: dict[str, tuple[float, float]] = {}
     for sid in sleeves:
         pq = ROOT / PARQUET_BY_SLEEVE[sid]
-        medians[sid] = _median_atr_and_close(pq)
+        medians[sid] = _median_atr_and_close(pq, lookback_days=lookback_days)
 
     for pname in profiles:
         prof = load_risk_profile(pname, config_path=config_path)
@@ -122,8 +129,8 @@ def run_quantization_check(
     return rows
 
 
-def main() -> int:
-    rows = run_quantization_check()
+def _print_table(title: str, rows: list[QuantizationCheckRow]) -> None:
+    print(f"\n=== {title} ===")
     print(
         "PROFILE          | SLEEVE                               | SYM    | SL_DIST  | LOSS/LOT  | TARGET% | LOT_RAW | LOT_FIN | ACTUAL% | SKIP"
     )
@@ -135,6 +142,18 @@ def main() -> int:
             f"{r.target_risk_pct * 100:6.4f}% | {r.lot_raw:7.4f} | {r.lot_final:7.2f} | "
             f"{r.actual_risk_pct * 100:6.4f}% | {r.quantization_skip!s}"
         )
+
+
+def main() -> int:
+    rows_full = run_quantization_check()
+    rows_12m = run_quantization_check(lookback_days=365)
+    _print_table("MEDIAN 1.5*ATR (2020-2026)", rows_full)
+    _print_table("MEDIAN 1.5*ATR (LAST 12 MONTHS)", rows_12m)
+    print(
+        "\nWARNING: NDX100 contract_size=20.0 (FundingPips-Trial probe 2026-12-23) "
+        "MUST be re-verified against live MT5 symbol_info('NDX100').trade_contract_size "
+        "before enabling execution."
+    )
     return 0
 
 

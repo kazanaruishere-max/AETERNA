@@ -142,8 +142,18 @@ def http_watchdog_validator(
 class TradeReconciliationRecorder:
     """Records executed trades idempotently into SQLite `trades` ledger."""
 
-    def __init__(self, db_manager: DatabaseManager) -> None:
+    def __init__(
+        self,
+        db_manager: DatabaseManager,
+        *,
+        telemetry_writer: Any | None = None,
+        risk_profile_name: str = "legacy",
+        sizing_method: str = DEFAULT_SIZING_LOSS_BASIS,
+    ) -> None:
         self.db_manager = db_manager
+        self.telemetry_writer = telemetry_writer
+        self.risk_profile_name = str(risk_profile_name)
+        self.sizing_method = str(sizing_method)
         self._recorded_trade_ids: set[str] = set()
 
     def record_open(
@@ -210,12 +220,26 @@ class TradeReconciliationRecorder:
         exit_reason: ExitReason,
         slippage_realized: float | None = None,
         timestamp_exit_utc: str | None = None,
+        intended_exit_price: float | None = None,
+        spread_at_exit: float = 0.0,
+        commission_usd: float = 0.0,
+        swap_usd: float = 0.0,
+        net_r: float | None = None,
+        sleeve_id: str | None = None,
+        magic_number: int | None = None,
+        lot_raw: float | None = None,
     ) -> bool:
-        """Reconcile closed MT5 deal into SQLite `trades` idempotently."""
+        """Reconcile closed MT5 deal into SQLite `trades` idempotently and append exit telemetry."""
         exit_ts = timestamp_exit_utc or datetime.now(tz=UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
         with self.db_manager.get_connection() as conn:
+            row = conn.execute(
+                "SELECT pair, direction, entry_price, sl, initial_sl, lot_size, "
+                "strategy_selected, magic_number, spread_at_entry "
+                "FROM trades WHERE trade_id = ? LIMIT 1",
+                (trade_id,),
+            ).fetchone()
             cur = conn.execute(
                 """
                 UPDATE trades
@@ -237,7 +261,43 @@ class TradeReconciliationRecorder:
                     trade_id,
                 ),
             )
-            return cur.rowcount > 0
+            updated = cur.rowcount > 0
+        if updated and self.telemetry_writer is not None and row is not None:
+            entry_px = float(row["entry_price"])
+            init_sl = float(
+                row["initial_sl"] if row["initial_sl"] is not None else row["sl"]
+            )
+            direction = str(row["direction"])
+            risk_dist = abs(entry_px - init_sl)
+            computed_net_r = net_r
+            if computed_net_r is None and risk_dist > 0.0:
+                sign = 1.0 if direction.upper() in ("LONG", "BUY") else -1.0
+                computed_net_r = (sign * (float(exit_price) - entry_px)) / risk_dist
+            eff_magic = (
+                int(magic_number)
+                if magic_number is not None
+                else int(row["magic_number"] or 0)
+            )
+            eff_lot = float(row["lot_size"])
+            self.telemetry_writer.append_exit(
+                timestamp_utc=exit_ts,
+                sleeve_id=sleeve_id or str(row["strategy_selected"]),
+                magic_number=eff_magic,
+                symbol=str(row["pair"]),
+                direction=direction,
+                intended_entry_px=entry_px,
+                exit_px=float(exit_price),
+                intended_exit_px=intended_exit_price,
+                spread_price_exit=float(spread_at_exit),
+                commission_usd=float(commission_usd),
+                swap_usd=float(swap_usd),
+                lot_raw=float(lot_raw) if lot_raw is not None else eff_lot,
+                lot_final=eff_lot,
+                sizing_method=self.sizing_method,
+                close_reason=str(exit_reason),
+                net_r=float(computed_net_r or 0.0),
+            )
+        return updated
 
 
 def probability_to_multiplier(confidence_score: float) -> Decimal:
@@ -457,7 +517,12 @@ class ExecutionPipeline:
         self.adapter = adapter
         self.bridge = bridge
         self.position_manager = position_manager
-        self.recorder = TradeReconciliationRecorder(db_manager=db_manager)
+        self.recorder = TradeReconciliationRecorder(
+            db_manager=db_manager,
+            telemetry_writer=telemetry_writer,
+            risk_profile_name=risk_profile_name,
+            sizing_method=str(sizing_loss_basis).strip().lower(),
+        )
         self.execution_enabled = bool(execution_enabled)
         self.watchdog_validator = watchdog_validator or http_watchdog_validator
         self.decay_monitor = decay_monitor

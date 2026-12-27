@@ -111,6 +111,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"emergency_close_signal_active": fileExists(s.cfg.EmergencyCloseSignalPath),
 		"daily_loss_cap_pct":            s.cfg.MaxDailyLossPct,
 		"static_max_dd_pct":             s.cfg.StaticMaxDDPct,
+		"risk_per_trade_limit_pct":           s.cfg.RiskPerTradeLimitPct,
+		"risk_per_trade_magic_overrides":     s.cfg.RiskPerTradeMagicOverrides,
 		"max_concurrent_positions":           s.cfg.MaxConcurrentPositions,
 		"max_positions_per_symbol":           s.cfg.MaxPositionsPerSymbol,
 		"max_positions_per_magic":            s.cfg.MaxPositionsPerMagic,

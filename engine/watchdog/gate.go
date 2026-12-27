@@ -288,7 +288,7 @@ func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*Order
 	if !isFiniteNonNegative(riskPct) {
 		return &OrderResponse{Allowed: false, Reason: "invalid_order_parameters"}, nil
 	}
-	if riskPct > g.cfg.RiskLimitEpsilon {
+	if riskPct > g.cfg.RiskLimitEpsilonForMagic(req.MagicNumber) {
 		return &OrderResponse{Allowed: false, Reason: "risk_limit_exceeded", RiskUSD: riskUSD, RiskPct: riskPct}, nil
 	}
 

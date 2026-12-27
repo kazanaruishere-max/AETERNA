@@ -811,6 +811,7 @@ def test_sync_open_positions_rehydrates_and_cleans_up(tmp_path: Path) -> None:
         ticket=77701,
         identifier=77701,
         symbol="XAUUSDm",
+        magic=202611,
         type=0,
         price_open=2750.0,
         volume=0.05,

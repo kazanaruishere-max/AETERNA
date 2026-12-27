@@ -111,8 +111,46 @@ func TestBaseline4WatchdogSSOTYAMLLoadAndUSDJPYOverride(t *testing.T) {
 	if cfg.MaxPositionsForSymbol("XAUUSD") != 1 {
 		t.Fatalf("expected XAUUSD default=1, got %d", cfg.MaxPositionsForSymbol("XAUUSD"))
 	}
-	if cfg.RiskPerTradeLimitPct < 0.00684 || cfg.RiskPerTradeLimitPct > 0.00685 {
-		t.Fatalf("expected active eval_2step_040 cap ~0.006844, got %f", cfg.RiskPerTradeLimitPct)
+	if cfg.RiskPerTradeLimitPct != 0.005 {
+		t.Fatalf("global RiskPerTradeLimitPct MUST stay locked at 0.005, got %f", cfg.RiskPerTradeLimitPct)
+	}
+	magicCap := cfg.RiskLimitEpsilonForMagic(202621)
+	if magicCap < 0.00684 || magicCap > 0.00685 {
+		t.Fatalf("expected magic 202621 override ~0.006844, got %f", magicCap)
+	}
+	for _, otherMagic := range []int64{0, 202611, 202622, 202623} {
+		if cfg.RiskLimitEpsilonForMagic(otherMagic) != cfg.RiskLimitEpsilon {
+			t.Fatalf("magic %d must use global cap %f, got %f", otherMagic, cfg.RiskLimitEpsilon, cfg.RiskLimitEpsilonForMagic(otherMagic))
+		}
+	}
+}
+
+func TestBaseline4PerMagicRiskLimitLock(t *testing.T) {
+	ro, _ := seedBaseline4TestDB(t, true)
+	cfg := DefaultConfig()
+	if err := cfg.LoadSSOTYAML("../../config/cost_models_fundingpips_50k.yaml"); err != nil {
+		t.Fatalf("LoadSSOTYAML failed: %v", err)
+	}
+	gate := NewRiskGate(cfg, ro)
+	gate.SetNowFunc(func() time.Time { return time.Date(2026, 7, 16, 9, 5, 0, 0, time.UTC) })
+	ctx := context.Background()
+
+	// riskUSD = (0.5 / 0.001) * 0.65 * 1.0 = $325 on $50,000 => 0.65% (> 0.50%, <= 0.6844%)
+	respAllowed, err := gate.ValidateOrder(ctx, &OrderRequest{
+		Pair: "USDJPY", Direction: "BUY", LotSize: 1.0, EntryPrice: 155.0, SLPrice: 154.5,
+		AccountEquity: 50000, ContractSize: 100000, TickSize: 0.001, TickValue: 0.65, MagicNumber: 202621,
+	})
+	if err != nil || !respAllowed.Allowed {
+		t.Fatalf("expected magic 202621 allowed at 0.65%%, got allowed=%v reason=%s err=%v", respAllowed.Allowed, respAllowed.Reason, err)
+	}
+	for _, m := range []int64{0, 202611, 202622, 202623} {
+		respBlocked, err := gate.ValidateOrder(ctx, &OrderRequest{
+			Pair: "USDJPY", Direction: "BUY", LotSize: 1.0, EntryPrice: 155.0, SLPrice: 154.5,
+			AccountEquity: 50000, ContractSize: 100000, TickSize: 0.001, TickValue: 0.65, MagicNumber: m,
+		})
+		if err != nil || respBlocked.Allowed || respBlocked.Reason != "risk_limit_exceeded" {
+			t.Fatalf("expected magic %d rejected at 0.65%% (risk_limit_exceeded), got allowed=%v reason=%s err=%v", m, respBlocked.Allowed, respBlocked.Reason, err)
+		}
 	}
 }
 
@@ -123,8 +161,9 @@ func TestBaseline4MagicAndSymbolOverrideEnforcement(t *testing.T) {
 	cfg.MaxPositionsPerSymbol = 1
 	cfg.MaxPositionsPerMagic = 1
 	cfg.MaxPositionsPerSymbolOverrides = map[string]int{"USDJPY": 2}
-	cfg.RiskPerTradeLimitPct = 0.006844
-	cfg.RiskLimitEpsilon = 0.0068441
+	cfg.RiskPerTradeLimitPct = 0.005
+	cfg.RiskLimitEpsilon = 0.0050001
+	cfg.RiskPerTradeMagicOverrides = map[int64]float64{202621: 0.006844}
 
 	gate := NewRiskGate(cfg, ro)
 	gate.SetNowFunc(func() time.Time { return time.Date(2026, 7, 16, 9, 5, 0, 0, time.UTC) })

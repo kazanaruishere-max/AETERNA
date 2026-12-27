@@ -188,6 +188,8 @@ baseline4_risk_profiles:
   eval_2step_040:
     avg_risk_pct: 0.0040
     max_single_sleeve_risk_pct: 0.006844
+    risk_per_trade_magic_overrides:
+      202621: 0.006844
     dd_throttle_enabled: false
     dd_throttle_trigger_pct: 0.03
     dd_throttle_recover_pct: 0.015
@@ -195,6 +197,8 @@ baseline4_risk_profiles:
   eval_2step_035:
     avg_risk_pct: 0.0035
     max_single_sleeve_risk_pct: 0.005988
+    risk_per_trade_magic_overrides:
+      202621: 0.005988
     dd_throttle_enabled: false
     dd_throttle_trigger_pct: 0.03
     dd_throttle_recover_pct: 0.015

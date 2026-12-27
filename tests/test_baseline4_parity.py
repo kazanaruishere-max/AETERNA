@@ -469,6 +469,21 @@ def test_usdjpy_h1_eod_close_never_touches_usdjpy_h4_position() -> None:
     rehyd, _ = pm_h1.sync_open_positions([foreign_mt5])
     assert rehyd == 0
 
+    # Fail-closed: position missing magic attribute MUST NEVER be adopted
+    missing_magic_mt5 = SimpleNamespace(
+        ticket=1002,
+        identifier=1002,
+        symbol="USDJPY",
+        type=0,
+        price_open=155.0,
+        volume=0.10,
+        sl=154.5,
+        tp=156.0,
+        time=1721390400,
+    )
+    rehyd_missing, _ = pm_h1.sync_open_positions([missing_magic_mt5])
+    assert rehyd_missing == 0
+
 
 # ---------------------------------------------------------------------------
 # 4. Fail-Closed Server Guard, NO_TP OrderRequest & Telemetry/Quantization
@@ -607,6 +622,32 @@ def test_fail_closed_server_guard_and_no_tp_order_validation(tmp_path: Path) -> 
     assert '"sizing_method": "mt5_order_calc_profit"' in line
     assert '"magic_number": 202622' in line
 
+    # Exit-side telemetry hook appends complete exit record (exit_px, slippage, comm, swap, net_r, close_reason)
+    assert out.trade_id is not None
+    closed_ok = pipe.recorder.record_close(
+        trade_id=out.trade_id,
+        exit_price=155.505,
+        pnl_usd=100.0,
+        pnl_pips=50.0,
+        exit_reason="pre_rollover_force",
+        intended_exit_price=155.510,
+        spread_at_exit=0.003,
+        commission_usd=1.50,
+        swap_usd=-0.25,
+        net_r=0.985,
+        sleeve_id="USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD",
+        magic_number=202622,
+    )
+    assert closed_ok is True
+    lines = tw.path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert '"close_reason": "pre_rollover_force"' in lines[1]
+    assert '"commission_usd": 1.5' in lines[1]
+    assert '"swap_usd": -0.25' in lines[1]
+    assert '"net_r": 0.985' in lines[1]
+    assert '"slippage_bps_exit":' in lines[1]
+    assert '"spread_bps_exit":' in lines[1]
+
 
 def test_iana_dst_live_conversion_and_friday_early_close() -> None:
     # Summer EDT: NY 08:00 (12:00 UTC) encoded on FundingPips server as 15:00 (+7h from NY)
@@ -627,24 +668,39 @@ def test_iana_dst_live_conversion_and_friday_early_close() -> None:
         2024, 3, 18, 12, 0, tzinfo=UTC
     )
 
-    # Intraday flat Friday 60m early close (EDT 20:30 -> Fri 19:30; EST 21:30 -> Fri 20:30)
+    # Intraday flat: MUST be 16:30 America/New_York (20:30 UTC EDT / 21:30 UTC EST), Fri -60m = 15:30 NY
+    from zoneinfo import ZoneInfo
+
+    ny_tz = ZoneInfo("America/New_York")
     sleeves = load_all_baseline4_sleeves(config_path=FP_CONFIG)
     sched = sleeves["USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD"].intraday_flat
     assert sched is not None
+    mon_summer = int(datetime(2024, 7, 15, 12, 0, tzinfo=UTC).timestamp())
+    mon_winter = int(datetime(2024, 1, 15, 12, 0, tzinfo=UTC).timestamp())
     fri_summer = int(datetime(2024, 7, 19, 12, 0, tzinfo=UTC).timestamp())
     fri_winter = int(datetime(2024, 1, 19, 12, 0, tzinfo=UTC).timestamp())
-    assert (
-        datetime.fromtimestamp(
-            intraday_flat_cutoff_epoch(fri_summer, sched), tz=UTC
-        ).strftime("%H:%M")
-        == "19:30"
+
+    dt_ms = datetime.fromtimestamp(
+        intraday_flat_cutoff_epoch(mon_summer, sched), tz=UTC
     )
-    assert (
-        datetime.fromtimestamp(
-            intraday_flat_cutoff_epoch(fri_winter, sched), tz=UTC
-        ).strftime("%H:%M")
-        == "20:30"
+    dt_mw = datetime.fromtimestamp(
+        intraday_flat_cutoff_epoch(mon_winter, sched), tz=UTC
     )
+    dt_fs = datetime.fromtimestamp(
+        intraday_flat_cutoff_epoch(fri_summer, sched), tz=UTC
+    )
+    dt_fw = datetime.fromtimestamp(
+        intraday_flat_cutoff_epoch(fri_winter, sched), tz=UTC
+    )
+
+    assert dt_ms.strftime("%H:%M") == "20:30"
+    assert dt_ms.astimezone(ny_tz).strftime("%H:%M") == "16:30"
+    assert dt_mw.strftime("%H:%M") == "21:30"
+    assert dt_mw.astimezone(ny_tz).strftime("%H:%M") == "16:30"
+    assert dt_fs.strftime("%H:%M") == "19:30"
+    assert dt_fs.astimezone(ny_tz).strftime("%H:%M") == "15:30"
+    assert dt_fw.strftime("%H:%M") == "20:30"
+    assert dt_fw.astimezone(ny_tz).strftime("%H:%M") == "15:30"
 
 
 def test_report_trial_fills_kill_slippage_check_in_memory() -> None:

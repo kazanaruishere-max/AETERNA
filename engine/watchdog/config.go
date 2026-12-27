@@ -98,9 +98,10 @@ const (
 // Config encapsulates operational limits, timeouts, DST reset rules, and file paths.
 // All drawdown and daily-loss thresholds are ratios (e.g. 0.02 = 2.0%, 0.06 = 6.0%).
 type Config struct {
-	RiskPerTradeLimitPct      float64
-	RiskLimitEpsilon          float64
-	MaxDailyLossPct           float64
+	RiskPerTradeLimitPct           float64
+	RiskLimitEpsilon               float64
+	RiskPerTradeMagicOverrides     map[int64]float64
+	MaxDailyLossPct                float64
 	StaticMaxDDPct            float64
 	MaxConcurrentPositions         int
 	MaxPositionsPerSymbol          int
@@ -134,9 +135,10 @@ type Config struct {
 // DefaultConfig instantiates a Config populated with FundingPips internal SSOT defaults.
 func DefaultConfig() *Config {
 	return &Config{
-		RiskPerTradeLimitPct:      RiskPerTradeLimitPct,
-		RiskLimitEpsilon:          RiskLimitEpsilon,
-		MaxDailyLossPct:           MaxDailyLossPct,
+		RiskPerTradeLimitPct:           RiskPerTradeLimitPct,
+		RiskLimitEpsilon:               RiskLimitEpsilon,
+		RiskPerTradeMagicOverrides:     map[int64]float64{},
+		MaxDailyLossPct:                MaxDailyLossPct,
 		StaticMaxDDPct:            StaticMaxDDPct,
 		MaxConcurrentPositions:         MaxConcurrentPositions,
 		MaxPositionsPerSymbol:          MaxPositionsPerSymbol,
@@ -189,6 +191,20 @@ func (c *Config) CanonicalSymbol(sym string) string {
 		}
 	}
 	return norm
+}
+
+// RiskLimitEpsilonForMagic returns the per-magic risk cap epsilon override when configured,
+// otherwise strictly returns the global RiskLimitEpsilon (0.50% default).
+func (c *Config) RiskLimitEpsilonForMagic(magicNumber int64) float64 {
+	if c == nil {
+		return RiskLimitEpsilon
+	}
+	if magicNumber > 0 && c.RiskPerTradeMagicOverrides != nil {
+		if capPct, ok := c.RiskPerTradeMagicOverrides[magicNumber]; ok && capPct > 0 {
+			return capPct + 1e-7
+		}
+	}
+	return c.RiskLimitEpsilon
 }
 
 // MaxPositionsForSymbol returns the effective per-symbol position quota (override or default).
@@ -250,7 +266,8 @@ func (c *Config) LoadSSOTYAML(path string) error {
 	subSection := ""
 	currentInstrument := ""
 	activeRiskProfile := ""
-	profileMaxSingle := make(map[string]float64)
+	profileMagicOverrides := make(map[string]map[int64]float64)
+	inMagicOverrides := false
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		raw := scanner.Text()
@@ -314,12 +331,26 @@ func (c *Config) LoadSSOTYAML(path string) error {
 		if section == "baseline4_risk_profiles" {
 			if indent == 2 {
 				subSection = key
-			} else if indent == 4 && subSection != "" && key == "max_single_sleeve_risk_pct" {
+				inMagicOverrides = false
+			} else if indent == 4 && subSection != "" {
+				if key == "risk_per_trade_magic_overrides" {
+					inMagicOverrides = true
+				} else {
+					inMagicOverrides = false
+				}
+			} else if indent == 6 && subSection != "" && inMagicOverrides {
+				magic, mErr := strconv.ParseInt(key, 10, 64)
+				if mErr != nil {
+					return fmt.Errorf("parse magic override key %q for %s: %w", key, subSection, mErr)
+				}
 				fVal, parseErr := strconv.ParseFloat(val, 64)
 				if parseErr != nil {
-					return fmt.Errorf("parse max_single_sleeve_risk_pct for %s: %w", subSection, parseErr)
+					return fmt.Errorf("parse magic override value for %s/%d: %w", subSection, magic, parseErr)
 				}
-				profileMaxSingle[subSection] = fVal
+				if profileMagicOverrides[subSection] == nil {
+					profileMagicOverrides[subSection] = make(map[int64]float64)
+				}
+				profileMagicOverrides[subSection][magic] = fVal
 			}
 			continue
 		}
@@ -376,9 +407,13 @@ func (c *Config) LoadSSOTYAML(path string) error {
 		return fmt.Errorf("scan ssot yaml %s: %w", path, err)
 	}
 	if activeRiskProfile != "" {
-		if capPct, ok := profileMaxSingle[activeRiskProfile]; ok && capPct > 0 {
-			c.RiskPerTradeLimitPct = capPct
-			c.RiskLimitEpsilon = capPct + 1e-7
+		if overrides, ok := profileMagicOverrides[activeRiskProfile]; ok {
+			if c.RiskPerTradeMagicOverrides == nil {
+				c.RiskPerTradeMagicOverrides = make(map[int64]float64)
+			}
+			for magic, capPct := range overrides {
+				c.RiskPerTradeMagicOverrides[magic] = capPct
+			}
 		}
 	}
 	return nil
@@ -463,6 +498,14 @@ func (c *Config) Validate() error {
 	for sym, lim := range c.MaxPositionsPerSymbolOverrides {
 		if lim <= 0 || lim > c.MaxConcurrentPositions {
 			return fmt.Errorf("MaxPositionsPerSymbolOverrides[%s] must be in [1, %d], got %d", sym, c.MaxConcurrentPositions, lim)
+		}
+	}
+	for magic, capPct := range c.RiskPerTradeMagicOverrides {
+		if magic <= 0 {
+			return fmt.Errorf("RiskPerTradeMagicOverrides key must be > 0, got %d", magic)
+		}
+		if math.IsNaN(capPct) || math.IsInf(capPct, 0) || capPct <= 0.0 || capPct > 0.01 {
+			return fmt.Errorf("RiskPerTradeMagicOverrides[%d] must be in (0, 0.01], got %v", magic, capPct)
 		}
 	}
 	if c.MaxDailyTrades <= 0 {
