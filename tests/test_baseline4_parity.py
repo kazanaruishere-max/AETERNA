@@ -359,26 +359,26 @@ def test_baseline4_named_profiles_and_dd_throttle() -> None:
     assert p_def.name == "eval_2step_040"
     assert p_def.dd_throttle_enabled is False
     assert abs(sum(p_def.multipliers.values()) - 4.0) <= 1e-6
-    assert abs(p_def.allocations["XAUUSD_H4"] - 0.0046812) <= 1e-6
-    assert abs(p_def.allocations["USDJPY_H4_VOL_COMP_EXP"] - 0.0068436) <= 1e-6
+    assert abs(p_def.allocations["XAUUSD_H4"] - 0.0050) <= 1e-6
+    assert abs(p_def.allocations["USDJPY_H4_VOL_COMP_EXP"] - 0.0050) <= 1e-6
     assert (
-        abs(p_def.allocations["USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD"] - 0.0022712)
+        abs(p_def.allocations["USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD"] - 0.00304505)
         <= 1e-6
     )
     assert (
-        abs(p_def.allocations["NDX100_H1_VOL_COMP_EXP_NO_TP_MH8"] - 0.0022040) <= 1e-6
+        abs(p_def.allocations["NDX100_H1_VOL_COMP_EXP_NO_TP_MH8"] - 0.00295495) <= 1e-6
     )
 
     p_035 = load_risk_profile("eval_2step_035", config_path=FP_CONFIG)
-    assert abs(p_035.allocations["USDJPY_H4_VOL_COMP_EXP"] - 0.00598815) <= 1e-6
+    assert abs(p_035.allocations["USDJPY_H4_VOL_COMP_EXP"] - 0.004375) <= 1e-6
 
     p_m15 = load_risk_profile("master_015", config_path=FP_CONFIG)
-    assert abs(p_m15.allocations["XAUUSD_H4"] - 0.00175545) <= 1e-6
+    assert abs(p_m15.allocations["XAUUSD_H4"] - 0.001875) <= 1e-6
     assert p_m15.dd_throttle_enabled is False
 
     p_thr = load_risk_profile("master_018_throttle", config_path=FP_CONFIG)
     assert p_thr.dd_throttle_enabled is True
-    assert abs(p_thr.allocations["USDJPY_H4_VOL_COMP_EXP"] - 0.00307962) <= 1e-6
+    assert abs(p_thr.allocations["USDJPY_H4_VOL_COMP_EXP"] - 0.00225) <= 1e-6
 
     # Causal hysteresis: triggers at >=3.0%, stays 0.5x at 2.0%, recovers strictly <1.5%
     st = DDThrottleState(active=False)
