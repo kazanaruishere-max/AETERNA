@@ -191,12 +191,16 @@ class DatabaseManager:
                 ("trade_mode", "INTEGER"),
                 ("initial_sl", "REAL"),
                 ("partial_closed", "INTEGER NOT NULL DEFAULT 0"),
+                ("magic_number", "INTEGER"),
             ):
                 if col_name not in t_cols:
                     conn.execute(f"ALTER TABLE trades ADD COLUMN {col_name} {col_def};")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_trades_account "
                 "ON trades(broker_server, account_login);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trades_magic ON trades(magic_number);"
             )
 
         # 5. system_state: account isolation + persistent equity & wall-clock heartbeat
@@ -455,8 +459,8 @@ class DatabaseManager:
             confidence_score, hypothesis, entry_price, exit_price, sl, initial_sl,
             tp, lot_size, partial_closed, exit_reason, pnl_usd, pnl_pips,
             spread_at_entry, slippage_realized, model_version_id, account_login,
-            broker_server, trade_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            broker_server, trade_mode, magic_number
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         eff_initial_sl = (
             float(trade.initial_sl) if trade.initial_sl is not None else float(trade.sl)
@@ -492,6 +496,7 @@ class DatabaseManager:
                     trade.account_login,
                     trade.broker_server,
                     trade.trade_mode,
+                    trade.magic_number,
                 ),
             )
 

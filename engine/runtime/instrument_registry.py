@@ -32,6 +32,14 @@ DEFAULT_INSTRUMENT_ID = "XAUUSD"
 INSTRUMENT_ENV_VAR = "AETERNA_INSTRUMENT_ID"
 
 
+BASELINE4_SLEEVE_IDS: tuple[str, ...] = (
+    "XAUUSD_H4",
+    "USDJPY_H4_VOL_COMP_EXP",
+    "USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD",
+    "NDX100_H1_VOL_COMP_EXP_NO_TP_MH8",
+)
+
+
 @dataclass(frozen=True)
 class InstrumentRuntimeBinding:
     """Immutable binding pairing an InstrumentContext with its evaluator factory."""
@@ -42,6 +50,12 @@ class InstrumentRuntimeBinding:
     binding_note: str
     primary_timeframe: Literal["M15", "H1"] = "M15"
     dedup_timeframe: Literal["M15", "H1", "H4"] = "M15"
+    sleeve_id: str | None = None
+    magic_number: int | None = None
+    exit_policy: str | None = None
+    allow_no_tp: bool = False
+    max_hold_bars: int | None = None
+    max_trades_per_day: int | None = None
 
 
 class _FailClosedPlaceholderEvaluator:
@@ -421,6 +435,126 @@ def load_calibrated_runtime_risk_profile(
     raise ValueError(
         f"No calibrated runtime risk profile for {instrument_id!r} (NO_ENTRY)"
     )
+
+
+def _build_usdjpy_vol_comp_exp_evaluator(
+    cost_config_path: Path | str | None = None,
+) -> StrategyEvaluator:
+    """Construct the BASELINE_4 USDJPY H4 VOL_COMP_EXP evaluator strictly from SSOT."""
+    from instruments.usdjpy.strategies.vol_comp_exp_h4 import (
+        UsdjpyH4VolCompExpStrategy,
+    )
+
+    return DataFrameStrategyAdapter(
+        UsdjpyH4VolCompExpStrategy.from_ssot_config(cost_config_path)
+    )  # type: ignore[return-value]
+
+
+def _build_usdjpy_session_momentum_evaluator(
+    cost_config_path: Path | str | None = None,
+) -> StrategyEvaluator:
+    """Construct the BASELINE_4 USDJPY H1 London Session Momentum evaluator from SSOT."""
+    from instruments.usdjpy.strategies.session_momentum_h1 import (
+        UsdjpyH1SessionMomentumNoTpEodStrategy,
+    )
+
+    return DataFrameStrategyAdapter(
+        UsdjpyH1SessionMomentumNoTpEodStrategy.from_ssot_config(cost_config_path)
+    )  # type: ignore[return-value]
+
+
+def _build_ndx100_vol_comp_exp_evaluator(
+    cost_config_path: Path | str | None = None,
+) -> StrategyEvaluator:
+    """Construct the BASELINE_4 NDX100 H1 VOL_COMP_EXP NO_TP MH8 evaluator from SSOT."""
+    from instruments.nas100.strategies.vol_comp_exp_h1 import (
+        Nas100H1VolCompExpNoTpMh8Strategy,
+    )
+
+    return DataFrameStrategyAdapter(
+        Nas100H1VolCompExpNoTpMh8Strategy.from_ssot_config(cost_config_path)
+    )  # type: ignore[return-value]
+
+
+def resolve_baseline4_sleeve_binding(
+    sleeve_id: str,
+    *,
+    cost_config_path: Path | str | None = None,
+) -> InstrumentRuntimeBinding:
+    """Resolve one active BASELINE_4 sleeve strictly from SSOT YAML (fail-closed)."""
+    from engine.shared.cost_model import (
+        load_baseline4_sleeve_spec,
+        load_cost_model,
+        resolve_cost_config_path,
+    )
+
+    eff_cfg = resolve_cost_config_path(cost_config_path)
+    spec = load_baseline4_sleeve_spec(sleeve_id, config_path=eff_cfg)
+    cost_model = load_cost_model(spec.instrument_id, config_path=eff_cfg)
+    base_binding = resolve_instrument_binding(
+        spec.instrument_id, cost_config_path=eff_cfg
+    )
+    base_ctx = base_binding.context
+    ctx = replace(
+        base_ctx,
+        venue_symbol=cost_model.symbol,
+        strategy_id=spec.strategy_id,
+        contract_size=cost_model.contract_size,
+        tick_size=cost_model.tick_size,
+        config_hash=f"sha256:baseline4_{spec.sleeve_id.lower()}",
+    )
+
+    def _factory() -> StrategyEvaluator:
+        if spec.sleeve_id == "XAUUSD_H4":
+            return _build_xauusd_evaluator()
+        if spec.sleeve_id == "USDJPY_H4_VOL_COMP_EXP":
+            return _build_usdjpy_vol_comp_exp_evaluator(eff_cfg)
+        if spec.sleeve_id == "USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD":
+            return _build_usdjpy_session_momentum_evaluator(eff_cfg)
+        if spec.sleeve_id == "NDX100_H1_VOL_COMP_EXP_NO_TP_MH8":
+            return _build_ndx100_vol_comp_exp_evaluator(eff_cfg)
+        raise ValueError(f"Unsupported BASELINE_4 sleeve_id: {spec.sleeve_id!r}")
+
+    p_tf: Literal["M15", "H1"] = "H1" if spec.primary_timeframe == "H1" else "M15"
+    d_tf: Literal["M15", "H1", "H4"] = (
+        "H4"
+        if spec.dedup_timeframe == "H4"
+        else ("H1" if spec.dedup_timeframe == "H1" else "M15")
+    )
+    return InstrumentRuntimeBinding(
+        context=ctx,
+        evaluator_factory=_factory,
+        runtime_ready=True,
+        binding_note=(
+            f"BASELINE_4_ACTIVE: {spec.sleeve_id} magic={spec.magic_number} "
+            f"symbol={cost_model.symbol} exit={spec.exit_policy}"
+        ),
+        primary_timeframe=p_tf,
+        dedup_timeframe=d_tf,
+        sleeve_id=spec.sleeve_id,
+        magic_number=spec.magic_number,
+        exit_policy=spec.exit_policy,
+        allow_no_tp=spec.allow_no_tp,
+        max_hold_bars=spec.max_hold_bars,
+        max_trades_per_day=spec.max_trades_per_day,
+    )
+
+
+def resolve_baseline4_bindings(
+    *, cost_config_path: Path | str | None = None
+) -> list[InstrumentRuntimeBinding]:
+    """Resolve all active BASELINE_4 sleeve bindings verifying unique magic numbers."""
+    from engine.shared.cost_model import (
+        load_all_baseline4_sleeves,
+        resolve_cost_config_path,
+    )
+
+    eff_cfg = resolve_cost_config_path(cost_config_path)
+    sleeves = load_all_baseline4_sleeves(config_path=eff_cfg)
+    return [
+        resolve_baseline4_sleeve_binding(sid, cost_config_path=eff_cfg)
+        for sid in sleeves
+    ]
 
 
 def resolve_atr_trailing_timeframe(

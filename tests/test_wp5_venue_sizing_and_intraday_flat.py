@@ -862,6 +862,7 @@ def test_wp5_audit_edge_cases_and_parity(tmp_path: Path) -> None:
             db_manager=db,
             cost_config_path=FUNDINGPIPS_YAML,
             use_live_symbol_info=False,
+            allocation_profile="adjusted_012_cons",
         )
 
     # 6. Happy path: use_live_symbol_info=True overrides stale 1x static adapter to 20x live NDX100

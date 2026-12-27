@@ -37,6 +37,9 @@ const (
 	// MaxPositionsPerSymbol defines the default per-symbol/sleeve concurrency quota (1 per sleeve).
 	MaxPositionsPerSymbol = 1
 
+	// MaxPositionsPerMagic defines the strict per-magic_number concurrency quota (1 per sleeve).
+	MaxPositionsPerMagic = 1
+
 	// MaxDailyTrades defines the maximum trades allowed per FundingPips trading day.
 	MaxDailyTrades = 5
 
@@ -99,9 +102,11 @@ type Config struct {
 	RiskLimitEpsilon          float64
 	MaxDailyLossPct           float64
 	StaticMaxDDPct            float64
-	MaxConcurrentPositions    int
-	MaxPositionsPerSymbol     int
-	MaxDailyTrades            int
+	MaxConcurrentPositions         int
+	MaxPositionsPerSymbol          int
+	MaxPositionsPerMagic           int
+	MaxPositionsPerSymbolOverrides map[string]int
+	MaxDailyTrades                 int
 	DailyResetTimezone        string
 	DailyResetHour            int
 	DailyResetMinute          int
@@ -133,9 +138,11 @@ func DefaultConfig() *Config {
 		RiskLimitEpsilon:          RiskLimitEpsilon,
 		MaxDailyLossPct:           MaxDailyLossPct,
 		StaticMaxDDPct:            StaticMaxDDPct,
-		MaxConcurrentPositions:    MaxConcurrentPositions,
-		MaxPositionsPerSymbol:     MaxPositionsPerSymbol,
-		MaxDailyTrades:            MaxDailyTrades,
+		MaxConcurrentPositions:         MaxConcurrentPositions,
+		MaxPositionsPerSymbol:          MaxPositionsPerSymbol,
+		MaxPositionsPerMagic:           MaxPositionsPerMagic,
+		MaxPositionsPerSymbolOverrides: map[string]int{},
+		MaxDailyTrades:                 MaxDailyTrades,
 		DailyResetTimezone:        DefaultDailyResetTimezone,
 		DailyResetHour:            DefaultDailyResetHour,
 		DailyResetMinute:          DefaultDailyResetMinute,
@@ -184,6 +191,24 @@ func (c *Config) CanonicalSymbol(sym string) string {
 	return norm
 }
 
+// MaxPositionsForSymbol returns the effective per-symbol position quota (override or default).
+func (c *Config) MaxPositionsForSymbol(sym string) int {
+	if c == nil {
+		return MaxPositionsPerSymbol
+	}
+	canon := c.CanonicalSymbol(sym)
+	raw := strings.ToUpper(strings.TrimSpace(sym))
+	if c.MaxPositionsPerSymbolOverrides != nil {
+		if lim, ok := c.MaxPositionsPerSymbolOverrides[canon]; ok && lim > 0 {
+			return lim
+		}
+		if lim, ok := c.MaxPositionsPerSymbolOverrides[raw]; ok && lim > 0 {
+			return lim
+		}
+	}
+	return c.MaxPositionsPerSymbol
+}
+
 // IsAlwaysOpenSymbol reports whether a symbol trades 24/7 (e.g. BTCUSD).
 func (c *Config) IsAlwaysOpenSymbol(sym string) bool {
 	norm := strings.ToUpper(strings.TrimSpace(sym))
@@ -222,7 +247,10 @@ func (c *Config) LoadSSOTYAML(path string) error {
 	defer f.Close()
 
 	section := ""
+	subSection := ""
 	currentInstrument := ""
+	activeRiskProfile := ""
+	profileMaxSingle := make(map[string]float64)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		raw := scanner.Text()
@@ -240,7 +268,59 @@ func (c *Config) LoadSSOTYAML(path string) error {
 
 		if indent == 0 {
 			section = key
+			subSection = ""
 			currentInstrument = ""
+			if key == "active_risk_profile" && val != "" {
+				activeRiskProfile = val
+			}
+			continue
+		}
+		if section == "concurrency" {
+			if indent == 2 {
+				switch key {
+				case "max_concurrent_positions":
+					n, parseErr := strconv.Atoi(val)
+					if parseErr != nil {
+						return fmt.Errorf("parse max_concurrent_positions: %w", parseErr)
+					}
+					c.MaxConcurrentPositions = n
+				case "max_positions_per_symbol":
+					n, parseErr := strconv.Atoi(val)
+					if parseErr != nil {
+						return fmt.Errorf("parse max_positions_per_symbol: %w", parseErr)
+					}
+					c.MaxPositionsPerSymbol = n
+				case "max_positions_per_magic":
+					n, parseErr := strconv.Atoi(val)
+					if parseErr != nil {
+						return fmt.Errorf("parse max_positions_per_magic: %w", parseErr)
+					}
+					c.MaxPositionsPerMagic = n
+				case "max_positions_per_symbol_overrides":
+					subSection = "overrides"
+				}
+			} else if indent == 4 && subSection == "overrides" {
+				n, parseErr := strconv.Atoi(val)
+				if parseErr != nil {
+					return fmt.Errorf("parse symbol override %s: %w", key, parseErr)
+				}
+				if c.MaxPositionsPerSymbolOverrides == nil {
+					c.MaxPositionsPerSymbolOverrides = make(map[string]int)
+				}
+				c.MaxPositionsPerSymbolOverrides[strings.ToUpper(key)] = n
+			}
+			continue
+		}
+		if section == "baseline4_risk_profiles" {
+			if indent == 2 {
+				subSection = key
+			} else if indent == 4 && subSection != "" && key == "max_single_sleeve_risk_pct" {
+				fVal, parseErr := strconv.ParseFloat(val, 64)
+				if parseErr != nil {
+					return fmt.Errorf("parse max_single_sleeve_risk_pct for %s: %w", subSection, parseErr)
+				}
+				profileMaxSingle[subSection] = fVal
+			}
 			continue
 		}
 		if section == "challenge_rules_50k" && indent == 2 {
@@ -294,6 +374,12 @@ func (c *Config) LoadSSOTYAML(path string) error {
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("scan ssot yaml %s: %w", path, err)
+	}
+	if activeRiskProfile != "" {
+		if capPct, ok := profileMaxSingle[activeRiskProfile]; ok && capPct > 0 {
+			c.RiskPerTradeLimitPct = capPct
+			c.RiskLimitEpsilon = capPct + 1e-7
+		}
 	}
 	return nil
 }
@@ -370,6 +456,14 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxPositionsPerSymbol <= 0 || c.MaxPositionsPerSymbol > c.MaxConcurrentPositions {
 		return fmt.Errorf("MaxPositionsPerSymbol must be in [1, %d], got %d", c.MaxConcurrentPositions, c.MaxPositionsPerSymbol)
+	}
+	if c.MaxPositionsPerMagic <= 0 || c.MaxPositionsPerMagic > c.MaxConcurrentPositions {
+		return fmt.Errorf("MaxPositionsPerMagic must be in [1, %d], got %d", c.MaxConcurrentPositions, c.MaxPositionsPerMagic)
+	}
+	for sym, lim := range c.MaxPositionsPerSymbolOverrides {
+		if lim <= 0 || lim > c.MaxConcurrentPositions {
+			return fmt.Errorf("MaxPositionsPerSymbolOverrides[%s] must be in [1, %d], got %d", sym, c.MaxConcurrentPositions, lim)
+		}
 	}
 	if c.MaxDailyTrades <= 0 {
 		return fmt.Errorf("MaxDailyTrades must be > 0, got %d", c.MaxDailyTrades)

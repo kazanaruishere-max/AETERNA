@@ -111,8 +111,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"emergency_close_signal_active": fileExists(s.cfg.EmergencyCloseSignalPath),
 		"daily_loss_cap_pct":            s.cfg.MaxDailyLossPct,
 		"static_max_dd_pct":             s.cfg.StaticMaxDDPct,
-		"max_concurrent_positions":      s.cfg.MaxConcurrentPositions,
-		"max_positions_per_symbol":      s.cfg.MaxPositionsPerSymbol,
+		"max_concurrent_positions":           s.cfg.MaxConcurrentPositions,
+		"max_positions_per_symbol":           s.cfg.MaxPositionsPerSymbol,
+		"max_positions_per_magic":            s.cfg.MaxPositionsPerMagic,
+		"max_positions_per_symbol_overrides": s.cfg.MaxPositionsPerSymbolOverrides,
 		"daily_reset_timezone":          s.cfg.DailyResetTimezone,
 		"deadman_timeout_sec":           int(s.cfg.DeadmanTimeout.Seconds()),
 	}

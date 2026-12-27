@@ -86,6 +86,7 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H1
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0012
+      sizing_loss_basis: "mt5_order_calc_profit"
       intraday_flat:
         timezone: "America/New_York"
         weekday_cutoff_edt_utc: "20:30"
@@ -119,6 +120,7 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
+      sizing_loss_basis: "mt5_order_calc_profit"
 
   USDJPY:
     instrument_id: USDJPY
@@ -146,9 +148,187 @@ instruments:
       atr_trailing_timeframe: TIMEFRAME_H4
       max_positions_per_instrument: 1
       risk_per_trade_pct: 0.0015
+      sizing_loss_basis: "mt5_order_calc_profit"
+
+mt5_server_guard:
+  allowed_servers:
+    - FundingPips-Trial
+  fail_closed: true
+  sizing_loss_basis: mt5_order_calc_profit
+  server_time_mode: ny_plus_offset
+  server_time_broker_tz: "America/New_York"
+  server_time_base_offset_hours: 7
+
+concurrency:
+  max_concurrent_positions: 4
+  max_positions_per_symbol: 1
+  max_positions_per_magic: 1
+  max_positions_per_symbol_overrides:
+    USDJPY: 2
+
+sizing_config:
+  sizing_basis: static
+  static_equity_usd: 50000.0
+  daily_loss_reset_timezone: "America/New_York"
+  daily_loss_reset_hour: 17
+  daily_loss_reset_minute: 0
+  daily_loss_base: max_day_open_balance_equity
+
+is_inverse_vol_meta:
+  source_commit: edb481a
+  is_window: "2020-01-01..2023-12-31"
+  multipliers:
+    XAUUSD_H4: 1.1703
+    USDJPY_H4_VOL_COMP_EXP: 1.7109
+    USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD: 0.5678
+    NDX100_H1_VOL_COMP_EXP_NO_TP_MH8: 0.5510
+
+active_risk_profile: eval_2step_040
+baseline4_risk_profiles:
+  eval_2step_040:
+    avg_risk_pct: 0.0040
+    max_single_sleeve_risk_pct: 0.006844
+    dd_throttle_enabled: false
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+  eval_2step_035:
+    avg_risk_pct: 0.0035
+    max_single_sleeve_risk_pct: 0.005988
+    dd_throttle_enabled: false
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+  master_015:
+    avg_risk_pct: 0.0015
+    max_single_sleeve_risk_pct: 0.0050
+    dd_throttle_enabled: false
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+  master_018_throttle:
+    avg_risk_pct: 0.0018
+    max_single_sleeve_risk_pct: 0.0050
+    dd_throttle_enabled: true
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+
+# Active BASELINE_4 sleeves for FundingPips-Trial forward-test (unique constant magic_number).
+baseline4_sleeves:
+  XAUUSD_H4:
+    instrument_id: XAUUSD
+    broker_symbol: XAUUSD
+    magic_number: 202611
+    strategy_id: xauusd_h4_donchian16_be_trail_v1
+    timeframe: H4
+    primary_timeframe: M15
+    dedup_timeframe: H4
+    exit_policy: BE_TRAIL_1_5
+    allow_no_tp: false
+    overnight_allowed: true
+    weekend_hold_allowed: true
+    max_hold_bars: 48
+    max_trades_per_day: 5
+    atr_period: 14
+    lookback_dc: 16
+    sl_atr_mult: 2.25
+    tp_rr: 3.0
+    trail_atr_mult: 1.5
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+  USDJPY_H4_VOL_COMP_EXP:
+    instrument_id: USDJPY
+    broker_symbol: USDJPY
+    magic_number: 202621
+    strategy_id: usdjpy_h4_vol_comp_exp_v1
+    timeframe: H4
+    primary_timeframe: M15
+    dedup_timeframe: H4
+    exit_policy: FIXED_TP3_MH4
+    allow_no_tp: false
+    overnight_allowed: true
+    weekend_hold_allowed: true
+    max_hold_bars: 4
+    max_trades_per_day: 5
+    atr_period: 14
+    med_win: 100
+    pct_win: 252
+    pct_q: 0.25
+    breakout_lb: 10
+    sl_atr_mult: 1.5
+    tp_atr_mult: 3.0
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+  USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD:
+    instrument_id: USDJPY
+    broker_symbol: USDJPY
+    magic_number: 202622
+    strategy_id: usdjpy_h1_session_momentum_notp_eod_v1
+    timeframe: H1
+    primary_timeframe: H1
+    dedup_timeframe: H1
+    exit_policy: NO_TP_EOD_FLAT
+    allow_no_tp: true
+    overnight_allowed: false
+    weekend_hold_allowed: false
+    max_hold_bars: 24
+    max_trades_per_day: 1
+    atr_period: 14
+    session_timezone: "Europe/London"
+    session_open_hour: 7
+    session_close_hour: 8
+    mom_threshold: 0.75
+    sl_atr_mult: 1.5
+    tp_atr_mult: null
+    intraday_flat:
+      timezone: "America/New_York"
+      weekday_cutoff_edt_utc: "20:30"
+      weekday_cutoff_est_utc: "21:30"
+      friday_early_close_minutes: 60
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+  NDX100_H1_VOL_COMP_EXP_NO_TP_MH8:
+    instrument_id: NAS100
+    broker_symbol: NDX100
+    magic_number: 202623
+    strategy_id: ndx100_h1_vol_comp_exp_notp_mh8_v1
+    timeframe: H1
+    primary_timeframe: H1
+    dedup_timeframe: H1
+    exit_policy: NO_TP_MH8
+    allow_no_tp: true
+    overnight_allowed: true
+    weekend_hold_allowed: true
+    max_hold_bars: 8
+    max_trades_per_day: 5
+    atr_period: 14
+    med_win: 100
+    pct_win: 252
+    pct_q: 0.25
+    breakout_lb: 10
+    sl_atr_mult: 1.5
+    tp_atr_mult: null
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+
+# Archived legacy sleeves (disabled from active portfolio_allocations; NOT deleted).
+archived_sleeves:
+  NAS100_DONCHIAN20:
+    active: false
+    module: instruments/nas100/strategies/ny_donchian_h1.py
+    strategy_id: nas100_h1_donchian20_ny_be_trail_v1
+    reason: "Replaced by NDX100_H1_VOL_COMP_EXP_NO_TP_MH8 in BASELINE_4 migration (aeafd4b/edb481a)"
+  BTCUSD_SQUEEZE:
+    active: false
+    module: instruments/btcusd/strategies/squeeze_expansion_h4.py
+    strategy_id: btcusd_h4_squeeze_expansion_v1
+    reason: "Disabled from active FundingPips-Trial BASELINE_4 migration (IS->OOS decay & high BTC comm)"
+  USDJPY_ARCH06:
+    active: false
+    module: instruments/usdjpy/strategies/tsmom_h4.py
+    strategy_id: usdjpy_h4_arch06_ls_be_trail_v1
+    reason: "Replaced by USDJPY_H4_VOL_COMP_EXP + USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD"
 
 portfolio_allocations:
-  active_profile: adjusted_012_cons
+  active_profile: eval_2step_040
+  # Archived reference only (legacy 4-sleeve; 3 old sleeves inactive in BASELINE_4):
   adjusted_012_cons:
     XAUUSD: 0.0018
     NAS100: 0.0012

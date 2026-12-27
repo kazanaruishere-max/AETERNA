@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS trades (
     account_login INTEGER,
     broker_server TEXT,
     trade_mode INTEGER,
+    magic_number INTEGER,
     FOREIGN KEY (model_version_id) REFERENCES model_registry(model_version) ON UPDATE CASCADE ON DELETE RESTRICT
 );
 

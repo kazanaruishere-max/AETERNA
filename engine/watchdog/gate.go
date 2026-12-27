@@ -26,6 +26,7 @@ type OrderRequest struct {
 	ContractSize  float64 `json:"contract_size"`
 	TickSize      float64 `json:"tick_size"`
 	TickValue     float64 `json:"tick_value"`
+	MagicNumber   int64   `json:"magic_number"`
 }
 
 // OrderResponse conveys the risk gate evaluation result.
@@ -89,9 +90,10 @@ func (g *RiskGate) checkLocks(nowUTC time.Time) (bool, error) {
 	return !unlocked, nil
 }
 
-// checkConcurrency enforces 4-sleeve portfolio quota (< MaxConcurrentPositions)
-// and per-sleeve/symbol quota (< MaxPositionsPerSymbol) with broker alias canonicalization.
-func (g *RiskGate) checkConcurrency(ctx context.Context, state *SystemState, pair string) (string, error) {
+// checkConcurrency enforces account-wide quota (< MaxConcurrentPositions),
+// per-symbol quota with SSOT overrides (< MaxPositionsForSymbol), and strict
+// per-magic_number quota (< MaxPositionsPerMagic).
+func (g *RiskGate) checkConcurrency(ctx context.Context, state *SystemState, pair string, magicNumber int64) (string, error) {
 	if state.ActivePositionsCount >= g.cfg.MaxConcurrentPositions {
 		return "max_concurrent_exceeded", nil
 	}
@@ -106,8 +108,17 @@ func (g *RiskGate) checkConcurrency(ctx context.Context, state *SystemState, pai
 	if err != nil {
 		return "database_error", fmt.Errorf("check open positions count for %s: %w", pair, err)
 	}
-	if symCount >= g.cfg.MaxPositionsPerSymbol {
+	if symCount >= g.cfg.MaxPositionsForSymbol(pair) {
 		return "max_per_symbol_exceeded", nil
+	}
+	if magicNumber > 0 {
+		magicCount, err := g.db.GetOpenPositionsCountByMagic(ctx, magicNumber)
+		if err != nil {
+			return "database_error", fmt.Errorf("check open positions count for magic %d: %w", magicNumber, err)
+		}
+		if magicCount >= g.cfg.MaxPositionsPerMagic {
+			return "max_per_magic_exceeded", nil
+		}
 	}
 	return "", nil
 }
@@ -218,7 +229,7 @@ func (g *RiskGate) ValidateOrder(ctx context.Context, req *OrderRequest) (*Order
 		return &OrderResponse{Allowed: false, Reason: "missing_pair"}, nil
 	}
 
-	if reason, err := g.checkConcurrency(ctx, state, req.Pair); err != nil || reason != "" {
+	if reason, err := g.checkConcurrency(ctx, state, req.Pair, req.MagicNumber); err != nil || reason != "" {
 		if err != nil {
 			return &OrderResponse{Allowed: false, Reason: "database_error"}, err
 		}

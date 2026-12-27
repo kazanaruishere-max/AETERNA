@@ -26,7 +26,16 @@ DEFAULT_COST_CONFIG = Path("config/cost_models.yaml")
 COST_MODELS_ENV_VAR = "AETERNA_COST_MODELS_PATH"
 DEFAULT_GATES_CONFIG = Path("config/validation_gates.yaml")
 ALLOWED_EXIT_POLICIES: frozenset[str] = frozenset(
-    {"BE_TRAIL_1_5", "BE_TRAIL_2_0", "FIXED", "INTRADAY_FLAT", "LEGACY_PARTIAL"}
+    {
+        "BE_TRAIL_1_5",
+        "BE_TRAIL_2_0",
+        "FIXED",
+        "FIXED_TP3_MH4",
+        "INTRADAY_FLAT",
+        "LEGACY_PARTIAL",
+        "NO_TP_EOD_FLAT",
+        "NO_TP_MH8",
+    }
 )
 ALLOWED_TIMEFRAMES: frozenset[str] = frozenset(
     {"TIMEFRAME_M15", "TIMEFRAME_H1", "TIMEFRAME_H4", "TIMEFRAME_D1"}
@@ -115,6 +124,112 @@ class ValidationGateSpec:
     require_ci95_low_gt_zero: bool
     require_3x_positive: bool
     max_daily_corr: float
+
+
+@dataclass(frozen=True)
+class ServerGuardPolicy:
+    """Fail-closed MT5 broker server guard & live server-time conversion policy."""
+
+    allowed_servers: tuple[str, ...]
+    fail_closed: bool
+    sizing_loss_basis: str
+    server_time_mode: str = "utc"
+    server_time_broker_tz: str = "America/New_York"
+    server_time_base_offset_hours: int = 7
+
+
+@dataclass(frozen=True)
+class ConcurrencyPolicy:
+    """Account-wide, per-symbol (with overrides), and per-magic concurrency quotas."""
+
+    max_concurrent_positions: int
+    max_positions_per_symbol: int
+    max_positions_per_magic: int
+    max_positions_per_symbol_overrides: dict[str, int]
+
+    def max_positions_for_symbol(self, symbol: str) -> int:
+        norm = symbol.strip().upper()
+        return self.max_positions_per_symbol_overrides.get(
+            norm, self.max_positions_per_symbol
+        )
+
+
+@dataclass(frozen=True)
+class SizingPolicy:
+    """Static/compounding sizing basis & DST-aware daily-loss reset definition."""
+
+    sizing_basis: str
+    static_equity_usd: float
+    daily_loss_reset_timezone: str
+    daily_loss_reset_hour: int
+    daily_loss_reset_minute: int
+    daily_loss_base: str
+
+
+@dataclass(frozen=True)
+class RiskProfileSpec:
+    """Named BASELINE_4 risk profile computed from avg_risk_pct * is_inverse_vol."""
+
+    name: str
+    avg_risk_pct: float
+    max_single_sleeve_risk_pct: float
+    dd_throttle_enabled: bool
+    dd_throttle_trigger_pct: float
+    dd_throttle_recover_pct: float
+    dd_throttle_multiplier: float
+    multipliers: dict[str, float]
+    allocations: dict[str, float]
+
+
+@dataclass(frozen=True)
+class DDThrottleState:
+    """Immutable causal drawdown throttle state (hysteresis trigger -> recover)."""
+
+    active: bool = False
+
+
+@dataclass(frozen=True)
+class Baseline4SleeveSpec:
+    """Per-sleeve SSOT specification loaded from `baseline4_sleeves` YAML."""
+
+    sleeve_id: str
+    instrument_id: str
+    broker_symbol: str
+    magic_number: int
+    strategy_id: str
+    timeframe: str
+    primary_timeframe: str
+    dedup_timeframe: str
+    exit_policy: str
+    allow_no_tp: bool
+    overnight_allowed: bool
+    weekend_hold_allowed: bool
+    max_hold_bars: int
+    max_trades_per_day: int
+    sl_atr_mult: float
+    tp_atr_mult: float | None
+    intraday_flat: IntradayFlatSchedule | None
+    slippage_assumption_source: str
+    params: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class QuantizationCheckRow:
+    """Dry-run min_lot quantization diagnostic row for one sleeve."""
+
+    risk_profile: str
+    sleeve_id: str
+    symbol: str
+    equity_usd: float
+    target_risk_pct: float
+    target_risk_usd: float
+    sl_dist_price: float
+    loss_per_lot_usd: float
+    lot_raw: float
+    lot_final: float
+    quantization_skip: bool
+    actual_risk_pct: float
+    oversize_ratio: float
 
 
 def _require_key(mapping: dict[str, Any], key: str, ctx: str) -> Any:
@@ -423,7 +538,7 @@ def load_portfolio_risk_allocations(
     *,
     config_path: Path | str | None = None,
 ) -> dict[str, float]:
-    """Load per-instrument portfolio risk weights (fractions in (0, 0.005]) from SSOT YAML."""
+    """Load per-instrument/sleeve risk weights (fractions) from SSOT YAML."""
     path = resolve_cost_config_path(config_path)
     doc = _load_yaml(path)
     allocs_raw: Any = doc.get("portfolio_allocations")
@@ -435,7 +550,18 @@ def load_portfolio_risk_allocations(
         if profile_name is not None and profile_name.strip()
         else str(allocs.get("active_profile") or "").strip()
     )
-    if not selected or selected not in allocs:
+    if not selected:
+        raise ConfigurationError(
+            f"Active portfolio allocation profile missing in {path}"
+        )
+    b4_profiles = doc.get("baseline4_risk_profiles")
+    if (
+        selected not in allocs
+        and isinstance(b4_profiles, dict)
+        and selected in b4_profiles
+    ):
+        return load_risk_profile(selected, config_path=path).allocations
+    if selected not in allocs:
         raise ConfigurationError(
             f"Portfolio allocation profile '{selected}' missing from {path}"
         )
@@ -463,6 +589,387 @@ def load_portfolio_risk_allocations(
             )
         out[str(inst_id).strip()] = val
     return out
+
+
+def load_server_guard_policy(
+    *, config_path: Path | str | None = None
+) -> ServerGuardPolicy:
+    """Load fail-closed MT5 server guard policy from SSOT YAML."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    raw_obj: Any = _require_key(doc, "mt5_server_guard", str(path))
+    if not isinstance(raw_obj, dict):
+        raise ConfigurationError(f"mt5_server_guard must be a mapping in {path}")
+    raw = cast(dict[str, Any], raw_obj)
+    ctx = f"{path}#mt5_server_guard"
+    servers_raw: Any = _require_key(raw, "allowed_servers", ctx)
+    if not isinstance(servers_raw, list) or not servers_raw:
+        raise ConfigurationError(f"allowed_servers must be a non-empty list in {ctx}")
+    servers = tuple(
+        str(s).strip() for s in cast(list[Any], servers_raw) if str(s).strip()
+    )
+    if not servers:
+        raise ConfigurationError(f"allowed_servers contains no valid names in {ctx}")
+    sizing_basis = str(_require_key(raw, "sizing_loss_basis", ctx)).strip().lower()
+    if sizing_basis not in ALLOWED_SIZING_LOSS_BASES:
+        raise ConfigurationError(
+            f"Unsupported sizing_loss_basis '{sizing_basis}' in {ctx}"
+        )
+    broker_tz = str(raw.get("server_time_broker_tz", "America/New_York")).strip()
+    try:
+        ZoneInfo(broker_tz)
+    except ZoneInfoNotFoundError as exc:
+        raise ConfigurationError(
+            f"Unknown server_time_broker_tz '{broker_tz}' in {ctx}"
+        ) from exc
+    return ServerGuardPolicy(
+        allowed_servers=servers,
+        fail_closed=bool(_require_key(raw, "fail_closed", ctx)),
+        sizing_loss_basis=sizing_basis,
+        server_time_mode=str(raw.get("server_time_mode", "utc")).strip().lower(),
+        server_time_broker_tz=broker_tz,
+        server_time_base_offset_hours=int(raw.get("server_time_base_offset_hours", 7)),
+    )
+
+
+def validate_server_guard(
+    server_name: str | None, *, config_path: Path | str | None = None
+) -> None:
+    """Fail-closed check: reject any MT5 server outside SSOT `allowed_servers`."""
+    policy = load_server_guard_policy(config_path=config_path)
+    if not policy.fail_closed:
+        return
+    clean = str(server_name or "").strip()
+    allowed_lower = {s.lower() for s in policy.allowed_servers}
+    if not clean or clean.lower() not in allowed_lower:
+        raise ConfigurationError(
+            f"MT5 server {server_name!r} rejected by fail-closed guard; "
+            f"allowed={list(policy.allowed_servers)}"
+        )
+
+
+def load_concurrency_policy(
+    *, config_path: Path | str | None = None
+) -> ConcurrencyPolicy:
+    """Load portfolio/symbol/magic concurrency quotas from SSOT YAML (fail-fast)."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    raw_obj: Any = _require_key(doc, "concurrency", str(path))
+    if not isinstance(raw_obj, dict):
+        raise ConfigurationError(f"concurrency must be a mapping in {path}")
+    raw = cast(dict[str, Any], raw_obj)
+    ctx = f"{path}#concurrency"
+    max_conc = int(_require_key(raw, "max_concurrent_positions", ctx))
+    max_sym = int(_require_key(raw, "max_positions_per_symbol", ctx))
+    max_magic = int(_require_key(raw, "max_positions_per_magic", ctx))
+    if max_conc <= 0 or max_sym <= 0 or max_magic <= 0:
+        raise ConfigurationError(f"Concurrency limits must be > 0 in {ctx}")
+    if max_sym > max_conc or max_magic > max_conc:
+        raise ConfigurationError(
+            f"Per-symbol/per-magic limits cannot exceed max_concurrent_positions={max_conc} in {ctx}"
+        )
+    overrides_raw: Any = raw.get("max_positions_per_symbol_overrides") or {}
+    if not isinstance(overrides_raw, dict):
+        raise ConfigurationError(
+            f"max_positions_per_symbol_overrides must be a mapping in {ctx}"
+        )
+    overrides: dict[str, int] = {}
+    for sym, lim_raw in cast(dict[str, Any], overrides_raw).items():
+        lim = int(lim_raw)
+        if lim <= 0 or lim > max_conc:
+            raise ConfigurationError(
+                f"Override limit {lim} for '{sym}' must be in [1, {max_conc}] in {ctx}"
+            )
+        overrides[str(sym).strip().upper()] = lim
+    return ConcurrencyPolicy(
+        max_concurrent_positions=max_conc,
+        max_positions_per_symbol=max_sym,
+        max_positions_per_magic=max_magic,
+        max_positions_per_symbol_overrides=overrides,
+    )
+
+
+def load_sizing_policy(*, config_path: Path | str | None = None) -> SizingPolicy:
+    """Load sizing_basis, static equity, and DST-aware daily reset policy from SSOT YAML."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    raw_obj: Any = _require_key(doc, "sizing_config", str(path))
+    if not isinstance(raw_obj, dict):
+        raise ConfigurationError(f"sizing_config must be a mapping in {path}")
+    raw = cast(dict[str, Any], raw_obj)
+    ctx = f"{path}#sizing_config"
+    basis = str(_require_key(raw, "sizing_basis", ctx)).strip().lower()
+    if basis not in ("static", "compounding"):
+        raise ConfigurationError(f"Unsupported sizing_basis '{basis}' in {ctx}")
+    eq = float(_require_key(raw, "static_equity_usd", ctx))
+    if not math.isfinite(eq) or eq <= 0.0:
+        raise ConfigurationError(f"static_equity_usd must be finite and > 0 in {ctx}")
+    tz_name = str(_require_key(raw, "daily_loss_reset_timezone", ctx)).strip()
+    try:
+        ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ConfigurationError(f"Unknown timezone '{tz_name}' in {ctx}") from exc
+    hh = int(_require_key(raw, "daily_loss_reset_hour", ctx))
+    mm = int(_require_key(raw, "daily_loss_reset_minute", ctx))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ConfigurationError(f"Out-of-range reset time {hh:02d}:{mm:02d} in {ctx}")
+    return SizingPolicy(
+        sizing_basis=basis,
+        static_equity_usd=eq,
+        daily_loss_reset_timezone=tz_name,
+        daily_loss_reset_hour=hh,
+        daily_loss_reset_minute=mm,
+        daily_loss_base=str(_require_key(raw, "daily_loss_base", ctx)).strip(),
+    )
+
+
+def load_risk_profile(
+    profile_name: str | None = None,
+    *,
+    config_path: Path | str | None = None,
+) -> RiskProfileSpec:
+    """Load named BASELINE_4 risk profile computing `avg_risk_pct * is_inverse_vol`."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    inv_meta_obj: Any = _require_key(doc, "is_inverse_vol_meta", str(path))
+    if not isinstance(inv_meta_obj, dict):
+        raise ConfigurationError(f"is_inverse_vol_meta must be a mapping in {path}")
+    inv_meta = cast(dict[str, Any], inv_meta_obj)
+    mults_raw_obj: Any = _require_key(
+        inv_meta, "multipliers", f"{path}#is_inverse_vol_meta"
+    )
+    if not isinstance(mults_raw_obj, dict) or not mults_raw_obj:
+        raise ConfigurationError(f"is_inverse_vol multipliers missing in {path}")
+    multipliers: dict[str, float] = {}
+    for sid, raw_m in cast(dict[str, Any], mults_raw_obj).items():
+        m = float(raw_m)
+        if not math.isfinite(m) or m <= 0.0:
+            raise ConfigurationError(f"Invalid multiplier {m} for '{sid}' in {path}")
+        multipliers[str(sid).strip()] = m
+
+    selected = (
+        profile_name.strip()
+        if profile_name is not None and profile_name.strip()
+        else str(_require_key(doc, "active_risk_profile", str(path))).strip()
+    )
+    profiles_obj: Any = _require_key(doc, "baseline4_risk_profiles", str(path))
+    if not isinstance(profiles_obj, dict) or selected not in profiles_obj:
+        raise ConfigurationError(
+            f"Risk profile '{selected}' missing from baseline4_risk_profiles in {path}"
+        )
+    profiles = cast(dict[str, Any], profiles_obj)
+    raw = cast(dict[str, Any], profiles[selected])
+    ctx = f"{path}#baseline4_risk_profiles.{selected}"
+    avg_risk = float(_require_key(raw, "avg_risk_pct", ctx))
+    max_single = float(_require_key(raw, "max_single_sleeve_risk_pct", ctx))
+    if not math.isfinite(avg_risk) or avg_risk <= 0.0 or avg_risk > 0.005:
+        raise ConfigurationError(
+            f"avg_risk_pct {avg_risk} must be in (0, 0.005] in {ctx}"
+        )
+    if not math.isfinite(max_single) or max_single <= 0.0 or max_single > 0.01:
+        raise ConfigurationError(
+            f"max_single_sleeve_risk_pct {max_single} must be in (0, 0.01] in {ctx}"
+        )
+    allocations: dict[str, float] = {}
+    for sid, mult in multipliers.items():
+        alloc = avg_risk * mult
+        if alloc > max_single + 1e-6:
+            raise ConfigurationError(
+                f"Sleeve '{sid}' computed risk {alloc:.6f} exceeds profile cap {max_single:.6f} in {ctx}"
+            )
+        allocations[sid] = round(alloc, 8)
+    trigger = float(_require_key(raw, "dd_throttle_trigger_pct", ctx))
+    recover = float(_require_key(raw, "dd_throttle_recover_pct", ctx))
+    t_mult = float(_require_key(raw, "dd_throttle_multiplier", ctx))
+    if not (0.0 <= recover < trigger < 0.10):
+        raise ConfigurationError(
+            f"Invalid DD throttle thresholds recover={recover}, trigger={trigger} in {ctx}"
+        )
+    if not (0.0 < t_mult <= 1.0):
+        raise ConfigurationError(f"Invalid dd_throttle_multiplier={t_mult} in {ctx}")
+    return RiskProfileSpec(
+        name=selected,
+        avg_risk_pct=avg_risk,
+        max_single_sleeve_risk_pct=max_single,
+        dd_throttle_enabled=bool(_require_key(raw, "dd_throttle_enabled", ctx)),
+        dd_throttle_trigger_pct=trigger,
+        dd_throttle_recover_pct=recover,
+        dd_throttle_multiplier=t_mult,
+        multipliers=multipliers,
+        allocations=allocations,
+    )
+
+
+def step_dd_throttle(
+    state: DDThrottleState, drawdown_pct: float, profile: RiskProfileSpec
+) -> tuple[DDThrottleState, float]:
+    """Causal hysteresis DD-throttle: off by default; trigger cuts to `multiplier`, recover restores 1.0x."""
+    if not profile.dd_throttle_enabled:
+        return DDThrottleState(active=False), 1.0
+    dd = max(0.0, float(drawdown_pct))
+    if not math.isfinite(dd):
+        return DDThrottleState(active=True), profile.dd_throttle_multiplier
+    if state.active:
+        if dd < profile.dd_throttle_recover_pct:
+            return DDThrottleState(active=False), 1.0
+        return DDThrottleState(active=True), profile.dd_throttle_multiplier
+    if dd >= profile.dd_throttle_trigger_pct:
+        return DDThrottleState(active=True), profile.dd_throttle_multiplier
+    return DDThrottleState(active=False), 1.0
+
+
+def load_baseline4_sleeve_spec(
+    sleeve_id: str, *, config_path: Path | str | None = None
+) -> Baseline4SleeveSpec:
+    """Load one active BASELINE_4 sleeve specification from SSOT YAML (fail-fast)."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    sleeves_obj: Any = _require_key(doc, "baseline4_sleeves", str(path))
+    if not isinstance(sleeves_obj, dict) or sleeve_id not in sleeves_obj:
+        raise ConfigurationError(
+            f"Sleeve '{sleeve_id}' missing from baseline4_sleeves in {path}"
+        )
+    sleeves = cast(dict[str, Any], sleeves_obj)
+    raw = cast(dict[str, Any], sleeves[sleeve_id])
+    ctx = f"{path}#baseline4_sleeves.{sleeve_id}"
+    exit_policy = str(_require_key(raw, "exit_policy", ctx)).strip().upper()
+    if exit_policy not in ALLOWED_EXIT_POLICIES:
+        raise ConfigurationError(f"Unsupported exit_policy '{exit_policy}' in {ctx}")
+    flat_sched: IntradayFlatSchedule | None = None
+    if raw.get("intraday_flat") is not None:
+        flat_sched = parse_intraday_flat_schedule(
+            cast(dict[str, Any], raw["intraday_flat"]), f"{ctx}.intraday_flat"
+        )
+    magic = int(_require_key(raw, "magic_number", ctx))
+    if magic <= 0:
+        raise ConfigurationError(f"magic_number must be > 0 in {ctx}")
+    tp_raw = raw.get("tp_atr_mult")
+    tp_val = float(tp_raw) if tp_raw is not None else None
+    return Baseline4SleeveSpec(
+        sleeve_id=sleeve_id,
+        instrument_id=str(_require_key(raw, "instrument_id", ctx)).strip(),
+        broker_symbol=str(_require_key(raw, "broker_symbol", ctx)).strip(),
+        magic_number=magic,
+        strategy_id=str(_require_key(raw, "strategy_id", ctx)).strip(),
+        timeframe=str(_require_key(raw, "timeframe", ctx)).strip().upper(),
+        primary_timeframe=str(_require_key(raw, "primary_timeframe", ctx))
+        .strip()
+        .upper(),
+        dedup_timeframe=str(_require_key(raw, "dedup_timeframe", ctx)).strip().upper(),
+        exit_policy=exit_policy,
+        allow_no_tp=bool(_require_key(raw, "allow_no_tp", ctx)),
+        overnight_allowed=bool(_require_key(raw, "overnight_allowed", ctx)),
+        weekend_hold_allowed=bool(_require_key(raw, "weekend_hold_allowed", ctx)),
+        max_hold_bars=int(_require_key(raw, "max_hold_bars", ctx)),
+        max_trades_per_day=int(_require_key(raw, "max_trades_per_day", ctx)),
+        sl_atr_mult=float(_require_key(raw, "sl_atr_mult", ctx)),
+        tp_atr_mult=tp_val,
+        intraday_flat=flat_sched,
+        slippage_assumption_source=str(
+            raw.get("slippage_assumption_source", "ASSUMPTION_EXNESS_BASELINE")
+        ).strip(),
+        params=dict(raw),
+    )
+
+
+def load_all_baseline4_sleeves(
+    *, config_path: Path | str | None = None
+) -> dict[str, Baseline4SleeveSpec]:
+    """Load all active BASELINE_4 sleeves and verify unique magic numbers (fail-fast)."""
+    path = resolve_cost_config_path(config_path)
+    doc = _load_yaml(path)
+    sleeves_raw: Any = _require_key(doc, "baseline4_sleeves", str(path))
+    if not isinstance(sleeves_raw, dict) or not sleeves_raw:
+        raise ConfigurationError(f"baseline4_sleeves missing or empty in {path}")
+    out: dict[str, Baseline4SleeveSpec] = {}
+    seen_magics: dict[int, str] = {}
+    for sid in cast(dict[str, Any], sleeves_raw):
+        spec = load_baseline4_sleeve_spec(str(sid), config_path=path)
+        if spec.magic_number in seen_magics:
+            raise ConfigurationError(
+                f"Duplicate magic_number {spec.magic_number} across "
+                f"{seen_magics[spec.magic_number]} and {spec.sleeve_id}"
+            )
+        seen_magics[spec.magic_number] = spec.sleeve_id
+        out[spec.sleeve_id] = spec
+    return out
+
+
+def convert_mt5_server_epoch_to_utc(
+    server_epoch: int,
+    *,
+    broker_tz: str = "America/New_York",
+    base_offset_hours: int = 7,
+    extra_hour: int = 0,
+) -> datetime:
+    """Convert one FundingPips/MT5 server-encoded epoch timestamp to true UTC (IANA DST-safe).
+
+    FundingPips-Trial encodes broker server local clock (NY + 7h normal, or +8h on EU/US DST
+    mismatch weeks) directly as a Unix integer. Never uses a static +2h/+3h UTC offset.
+    """
+    tz = ZoneInfo(broker_tz)
+    server_naive = datetime.fromtimestamp(int(server_epoch), tz=UTC).replace(
+        tzinfo=None
+    )
+    ny_naive = server_naive - timedelta(hours=int(base_offset_hours) + int(extra_hour))
+    dt_fold0 = ny_naive.replace(tzinfo=tz, fold=0)
+    dt_fold1 = ny_naive.replace(tzinfo=tz, fold=1)
+    # Check whether local naive time is nonexistent (spring-forward gap)
+    if dt_fold0.astimezone(UTC).astimezone(tz).replace(tzinfo=None) != ny_naive:
+        # Advance by 1h through the spring-forward gap to the valid wall time.
+        return (ny_naive + timedelta(hours=1)).replace(tzinfo=tz).astimezone(UTC)
+    # For ambiguous fall-back hour, preserve monotonic offset using fold=0 (EDT) unless extra_hour requested.
+    chosen = (
+        dt_fold1
+        if int(extra_hour) > 0 and dt_fold0.utcoffset() != dt_fold1.utcoffset()
+        else dt_fold0
+    )
+    return chosen.astimezone(UTC)
+
+
+def compute_min_lot_quantization_row(
+    *,
+    risk_profile: str,
+    sleeve_id: str,
+    symbol: str,
+    equity_usd: float,
+    target_risk_pct: float,
+    sl_dist_price: float,
+    loss_per_lot_usd: float,
+    min_lot: float = 0.01,
+    lot_step: float = 0.01,
+) -> QuantizationCheckRow:
+    """Compute raw vs floored lot (`lot_step`), quantization skip flag, and actual risk %."""
+    if equity_usd <= 0.0 or loss_per_lot_usd <= 0.0 or lot_step <= 0.0:
+        raise ConfigurationError(
+            "equity_usd, loss_per_lot_usd, and lot_step must be > 0"
+        )
+    target_usd = equity_usd * target_risk_pct
+    lot_raw = target_usd / loss_per_lot_usd
+    steps = math.floor((lot_raw + 1e-12) / lot_step)
+    lot_final = round(steps * lot_step, 8)
+    skipped = lot_final < min_lot
+    if skipped:
+        lot_final = 0.0
+    actual_risk_pct = (lot_final * loss_per_lot_usd) / equity_usd
+    oversize_ratio = (
+        (actual_risk_pct / target_risk_pct) if target_risk_pct > 0.0 else 0.0
+    )
+    return QuantizationCheckRow(
+        risk_profile=risk_profile,
+        sleeve_id=sleeve_id,
+        symbol=symbol,
+        equity_usd=equity_usd,
+        target_risk_pct=target_risk_pct,
+        target_risk_usd=target_usd,
+        sl_dist_price=sl_dist_price,
+        loss_per_lot_usd=loss_per_lot_usd,
+        lot_raw=lot_raw,
+        lot_final=lot_final,
+        quantization_skip=skipped,
+        actual_risk_pct=actual_risk_pct,
+        oversize_ratio=oversize_ratio,
+    )
 
 
 def load_validation_gate(

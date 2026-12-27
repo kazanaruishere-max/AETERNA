@@ -230,6 +230,8 @@ def build_adapter_contract_from_mt5_symbol_info(
     min_rr: Decimal = Decimal("2.0"),
     session_verified: bool = True,
     cost_model_complete: bool = True,
+    allow_no_tp: bool = False,
+    max_risk_ceiling_pct: Decimal = Decimal("0.005"),
 ) -> AdapterContractError | AdapterContract:
     """Build AdapterContract strictly from live ``mt5.symbol_info`` (fail-closed).
 
@@ -274,7 +276,9 @@ def build_adapter_contract_from_mt5_symbol_info(
 
         if max_lot < min_lot or lot_step > max_lot:
             raise AdapterContractError("invalid_mt5_volume_bounds")
-        if risk_cap_pct <= Decimal(0) or risk_cap_pct > Decimal("0.005"):
+        if max_risk_ceiling_pct <= Decimal(0) or max_risk_ceiling_pct > Decimal("0.01"):
+            raise AdapterContractError("invalid_risk_field:max_risk_ceiling_pct")
+        if risk_cap_pct <= Decimal(0) or risk_cap_pct > max_risk_ceiling_pct:
             raise AdapterContractError("invalid_risk_field:risk_cap_pct")
         if max_daily_loss_pct <= Decimal(0) or max_daily_loss_pct > Decimal("0.02"):
             raise AdapterContractError("invalid_risk_field:max_daily_loss_pct")
@@ -302,6 +306,8 @@ def build_adapter_contract_from_mt5_symbol_info(
             min_rr=min_rr,
             session_verified=session_verified,
             cost_model_complete=cost_model_complete,
+            allow_no_tp=allow_no_tp,
+            max_risk_ceiling_pct=max_risk_ceiling_pct,
         )
     except AdapterContractError as exc:
         return exc

@@ -301,7 +301,9 @@ def test_registry_4sleeve_fundingpips_symbols_and_ssot_allocations(
         assert not isinstance(evaluator, _FailClosedPlaceholderEvaluator)
         assert isinstance(evaluator, DataFrameStrategyAdapter)
         prof = load_calibrated_runtime_risk_profile(
-            inst_id, cost_config_path=FUNDINGPIPS_YAML
+            inst_id,
+            cost_config_path=FUNDINGPIPS_YAML,
+            allocation_profile="adjusted_012_cons",
         )
         assert prof.risk_cap_pct == expected_weights[inst_id]
 
@@ -534,6 +536,7 @@ def test_main_4sleeve_bundles_wired_with_canary_pipeline(tmp_path: Path) -> None
         execution_enabled=False,
         cost_config_path=FUNDINGPIPS_YAML,
         db_path=str(tmp_path / "fp_4sleeve.db"),
+        allocation_profile="adjusted_012_cons",
     )
     assert [b.instrument.venue_symbol for b in bundles if b.instrument] == [
         "XAUUSD",
@@ -567,6 +570,7 @@ async def test_main_async_wires_non_none_execution_pipeline_canary_default(
     monkeypatch.delenv("AETERNA_EXECUTION_ENABLED", raising=False)
     monkeypatch.delenv("AETERNA_INSTRUMENT_IDS", raising=False)
     monkeypatch.setenv("AETERNA_COST_MODELS_PATH", str(FUNDINGPIPS_YAML))
+    monkeypatch.setenv("AETERNA_ALLOCATION_PROFILE", "adjusted_012_cons")
 
     dummy_creds = {
         "telegram_bot_token": "tok",

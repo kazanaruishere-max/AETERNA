@@ -59,6 +59,7 @@ class PositionState:
     elapsed_bars_m15: int = 0  # Number of closed M15 bars elapsed since entry
     account_login: int | None = None  # Broker account login for scoped trade_id
     broker_server: str | None = None  # Broker server name for scoped trade_id
+    magic_number: int = DEFAULT_AETERNA_MAGIC_NUMBER  # Per-sleeve isolation identifier
 
     def with_break_even_sl(self, new_sl: float, timestamp_mono: float) -> PositionState:
         """Return new state after successful SL break-even or trailing modification."""
@@ -80,6 +81,7 @@ class PositionState:
             elapsed_bars_m15=self.elapsed_bars_m15,
             account_login=self.account_login,
             broker_server=self.broker_server,
+            magic_number=self.magic_number,
         )
 
     def with_partial_close(
@@ -104,6 +106,7 @@ class PositionState:
             elapsed_bars_m15=self.elapsed_bars_m15,
             account_login=self.account_login,
             broker_server=self.broker_server,
+            magic_number=self.magic_number,
         )
 
     def with_elapsed_bar(self, count: int = 1) -> PositionState:
@@ -126,6 +129,7 @@ class PositionState:
             elapsed_bars_m15=self.elapsed_bars_m15 + count,
             account_login=self.account_login,
             broker_server=self.broker_server,
+            magic_number=self.magic_number,
         )
 
 
@@ -156,6 +160,7 @@ class PositionManager:
         db_manager: Any | None = None,
         broker_server: str | None = None,
         account_login: int | None = None,
+        symbol: str | None = None,
     ) -> None:
         self.bridge = bridge
         self.stops_level_buffer_pts = stops_level_buffer_pts
@@ -175,6 +180,7 @@ class PositionManager:
         self.news_exit_guard_minutes = int(news_exit_guard_minutes)
         self.intraday_flat_schedule = intraday_flat_schedule
         self.magic_number = int(magic_number)
+        self.symbol = symbol.strip().upper() if symbol and symbol.strip() else None
         self.db_manager = db_manager
         self.broker_server = broker_server
         self.account_login = account_login
@@ -182,6 +188,12 @@ class PositionManager:
         self.active_positions: dict[int, PositionState] = {}
         if active_position is not None:
             self.active_positions[active_position.ticket] = active_position
+
+    def _owns_position(self, pos: PositionState) -> bool:
+        """Strict `(symbol, magic_number)` ownership check so sleeves never touch foreign positions."""
+        if int(pos.magic_number) != self.magic_number:
+            return False
+        return self.symbol is None or pos.symbol.strip().upper() == self.symbol
 
     @staticmethod
     def _normalize_utc(current_utc: datetime | None) -> datetime:
@@ -446,18 +458,24 @@ class PositionManager:
         eff_login = account_login if account_login is not None else self.account_login
 
         live_list: list[Any] = []
-        ignored_magic = 0
+        ignored_foreign = 0
         for mpos in mt5_positions:
             raw_magic = getattr(mpos, "magic", None)
             if raw_magic is not None and int(raw_magic) != target_magic:
-                ignored_magic += 1
+                ignored_foreign += 1
                 continue
+            if self.symbol is not None:
+                raw_sym = str(getattr(mpos, "symbol", "") or "").strip().upper()
+                if raw_sym and raw_sym != self.symbol:
+                    ignored_foreign += 1
+                    continue
             live_list.append(mpos)
 
-        if ignored_magic:
+        if ignored_foreign:
             logger.info(
-                "PositionManager sync ignored %d foreign position(s) (expected magic=%d)",
-                ignored_magic,
+                "PositionManager sync ignored %d foreign position(s) (expected symbol=%s magic=%d)",
+                ignored_foreign,
+                self.symbol or "*",
                 target_magic,
             )
 
@@ -551,6 +569,7 @@ class PositionManager:
                     elapsed_bars_m15=elapsed_m15,
                     account_login=eff_login,
                     broker_server=eff_server,
+                    magic_number=target_magic,
                 )
             )
             rehydrated_count += 1
@@ -811,6 +830,8 @@ class PositionManager:
         current_utc: datetime | None = None,
     ) -> tuple[PositionState, PartialCloseResult | None]:
         """Evaluate Lapis 4 Time Invalidation and liquidate if expired (deferred during news guard)."""
+        if not self._owns_position(pos):
+            return pos, None
         if bar_closed:
             pos = pos.with_elapsed_bar(1)
         bars = pos.elapsed_bars_m15 if elapsed_bars_m15 is None else elapsed_bars_m15
@@ -850,6 +871,8 @@ class PositionManager:
         NDX100) cannot leak past daily rollover or Friday early-close into the weekend.
         """
         if pos.current_lot <= 0.0 or not self.is_intraday_flat_due(current_utc):
+            return pos, None
+        if not self._owns_position(pos):
             return pos, None
         eval_utc = self._normalize_utc(current_utc)
         news_guard_active = self.is_in_news_exit_guard(eval_utc)
@@ -918,6 +941,9 @@ class PositionManager:
         if flat_res is not None:
             return pos, None, flat_res
 
+        if not self._owns_position(pos):
+            return pos, None, None
+
         pos, time_inv_res = self.evaluate_time_invalidation(
             pos,
             elapsed_bars_m15=elapsed_bars_m15,
@@ -926,6 +952,10 @@ class PositionManager:
         )
         if time_inv_res is not None:
             return pos, None, time_inv_res
+
+        # BASELINE_4 fixed/no-TP modes rely on server-side SL/TP + MAX_HOLD or EOD flat only.
+        if self.exit_mode in ("NO_TP_EOD_FLAT", "NO_TP_MH8", "FIXED_TP3_MH4", "FIXED"):
+            return pos, None, None
 
         if self.is_in_news_exit_guard(current_utc):
             logger.warning(

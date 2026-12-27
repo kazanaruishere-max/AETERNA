@@ -126,14 +126,26 @@ def validate_order_request(
         volume_step=eff_step,
         volume_max=eff_max,
     )
-    if req.sl_price <= 0.0 or req.tp_price <= 0.0:
+    if req.sl_price <= 0.0:
+        raise ValueError(
+            "Server-side SL is strictly mandatory. Naked orders are prohibited."
+        )
+    if not req.allow_no_tp and req.tp_price <= 0.0:
         raise ValueError(
             "Server-side SL and TP are strictly mandatory. Naked orders are prohibited."
         )
-    if req.direction == "BUY" and not (req.sl_price < req.entry_price < req.tp_price):
-        raise ValueError("Invalid BUY price bracket: must satisfy SL < Entry < TP.")
-    if req.direction == "SELL" and not (req.tp_price < req.entry_price < req.sl_price):
-        raise ValueError("Invalid SELL price bracket: must satisfy TP < Entry < SL.")
+    if req.direction == "BUY":
+        if not (req.sl_price < req.entry_price):
+            raise ValueError("Invalid BUY price bracket: must satisfy SL < Entry.")
+        if not req.allow_no_tp and not (req.entry_price < req.tp_price):
+            raise ValueError("Invalid BUY price bracket: must satisfy SL < Entry < TP.")
+    if req.direction == "SELL":
+        if not (req.entry_price < req.sl_price):
+            raise ValueError("Invalid SELL price bracket: must satisfy Entry < SL.")
+        if not req.allow_no_tp and not (req.tp_price < req.entry_price):
+            raise ValueError(
+                "Invalid SELL price bracket: must satisfy TP < Entry < SL."
+            )
 
 
 @dataclass(frozen=True)
@@ -152,6 +164,7 @@ class OrderRequest:
     min_lot: float | None = None
     lot_step: float | None = None
     max_lot: float | None = None
+    allow_no_tp: bool = False
 
     def __post_init__(self) -> None:
         validate_order_request(self)

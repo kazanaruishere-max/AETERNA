@@ -159,7 +159,7 @@ def test_cost_model_sizing_loss_basis_defaults_and_opt_in() -> None:
 
     for inst in ("NAS100", "BTCUSD", "USDJPY"):
         cm = load_cost_model(inst, config_path=FP_COST_CONFIG)
-        assert cm.execution_profile.sizing_loss_basis == "formula_crosscheck"
+        assert cm.execution_profile.sizing_loss_basis == "mt5_order_calc_profit"
 
     xau_exness = load_cost_model("XAUUSD", config_path=EXNESS_COST_CONFIG)
     assert xau_exness.execution_profile.sizing_loss_basis == "formula_crosscheck"
@@ -216,6 +216,7 @@ def test_calibrated_pipeline_propagates_fundingpips_sizing_loss_basis(
         execution_enabled=True,
         cost_config_path=FP_COST_CONFIG,
         use_live_symbol_info=True,
+        allocation_profile="adjusted_012_cons",
     )
     assert xau_pipe.sizing_loss_basis == "mt5_order_calc_profit"
     assert xau_pipe.verify_order_calc_profit is True
@@ -228,8 +229,9 @@ def test_calibrated_pipeline_propagates_fundingpips_sizing_loss_basis(
         execution_enabled=True,
         cost_config_path=FP_COST_CONFIG,
         use_live_symbol_info=True,
+        allocation_profile="adjusted_012_cons",
     )
-    assert nas_pipe.sizing_loss_basis == "formula_crosscheck"
+    assert nas_pipe.sizing_loss_basis == "mt5_order_calc_profit"
     assert nas_pipe.verify_order_calc_profit is True
 
 

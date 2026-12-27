@@ -49,6 +49,7 @@ type DatabaseReader interface {
 	GetOpenPositionsCount(ctx context.Context) (int, error)
 	GetOpenSymbols(ctx context.Context) ([]string, error)
 	GetOpenPositionsCountBySymbol(ctx context.Context, symbol string, canonical func(string) string) (int, error)
+	GetOpenPositionsCountByMagic(ctx context.Context, magicNumber int64) (int, error)
 	GetTradesCountToday(ctx context.Context, datePrefixUTC string) (int, error)
 	GetTradesCountSinceUTC(ctx context.Context, startUTC time.Time) (int, error)
 	GetDailyLossUSD(ctx context.Context, datePrefixUTC string) (float64, error)
@@ -237,6 +238,55 @@ func (r *ReadOnlyDB) GetOpenPositionsCountBySymbol(ctx context.Context, symbol s
 		if norm(s) == target {
 			count++
 		}
+	}
+	return count, nil
+}
+
+// GetOpenPositionsCountByMagic counts open positions matching magic_number (scoped to active account).
+// Gracefully handles pre-migration SQLite tables lacking the magic_number column by returning 0.
+func (r *ReadOnlyDB) GetOpenPositionsCountByMagic(ctx context.Context, magicNumber int64) (int, error) {
+	if magicNumber <= 0 {
+		return 0, nil
+	}
+	hasCol := false
+	cols, err := r.db.QueryContext(ctx, `PRAGMA table_info(trades)`)
+	if err != nil {
+		return 0, fmt.Errorf("inspect trades schema: %w", err)
+	}
+	for cols.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if scanErr := cols.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr != nil {
+			_ = cols.Close()
+			return 0, fmt.Errorf("scan trades schema: %w", scanErr)
+		}
+		if strings.EqualFold(name, "magic_number") {
+			hasCol = true
+			break
+		}
+	}
+	if err := cols.Err(); err != nil {
+		_ = cols.Close()
+		return 0, fmt.Errorf("iterate trades schema: %w", err)
+	}
+	// Release single DB connection (MaxOpenConns=1) before calling activeAccountScope.
+	if err := cols.Close(); err != nil {
+		return 0, fmt.Errorf("close trades schema cursor: %w", err)
+	}
+	if !hasCol {
+		return 0, nil
+	}
+	scopeSQL, scopeArgs, err := r.activeAccountScope(ctx)
+	if err != nil {
+		return 0, err
+	}
+	query := `SELECT COUNT(*) FROM trades WHERE (timestamp_exit_utc IS NULL OR timestamp_exit_utc = '') AND magic_number = ?` + scopeSQL
+	args := append([]any{magicNumber}, scopeArgs...)
+	var count int
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("query open positions count for magic %d: %w", magicNumber, err)
 	}
 	return count, nil
 }

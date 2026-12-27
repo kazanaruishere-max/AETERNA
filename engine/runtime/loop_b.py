@@ -77,6 +77,7 @@ class AnalysisLoopB:
         primary_timeframe: Literal["M15", "H1"] = "M15",
         bar_lookback_h1: int = 100,
         dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
+        allow_no_tp: bool = False,
     ) -> None:
         if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0 or bar_lookback_h1 <= 0:
             raise ValueError("bar lookbacks must be positive")
@@ -119,6 +120,7 @@ class AnalysisLoopB:
         self.strategy_id = type(strategy_evaluator).__name__
         self.last_closed_bar_ts_provider = last_closed_bar_ts_provider
         self.intraday_flat_schedule = intraday_flat_schedule
+        self.allow_no_tp = bool(allow_no_tp)
         self._signal_confidence: dict[str, float] = {}
 
     def get_signal_confidence(self, signal_id: str) -> float | None:
@@ -396,21 +398,24 @@ class AnalysisLoopB:
             order_type = _extract_order_type(signal.signal_type)
             if order_type is None:
                 continue
-            if signal.stop_loss <= 0.0 or signal.take_profit <= 0.0:
+            if signal.stop_loss <= 0.0:
                 continue
-            risk = abs(signal.entry_price - signal.stop_loss)
-            reward = abs(signal.take_profit - signal.entry_price)
-            rr_ratio = reward / risk if risk > 0.0 else 0.0
-            if rr_ratio < self.min_rr_ratio:
-                self._record_blocked(
-                    bar_ts,
-                    # No dedicated schema reason exists for a sub-floor R:R.
-                    "stale_signal_expired",
-                    _direction(order_type),
-                    signal.entry_price,
-                    f"gate=min_rr rr_ratio={rr_ratio:.2f} min_rr={self.min_rr_ratio:.2f}",
-                )
+            if not self.allow_no_tp and signal.take_profit <= 0.0:
                 continue
+            if not (self.allow_no_tp and signal.take_profit <= 0.0):
+                risk = abs(signal.entry_price - signal.stop_loss)
+                reward = abs(signal.take_profit - signal.entry_price)
+                rr_ratio = reward / risk if risk > 0.0 else 0.0
+                if rr_ratio < self.min_rr_ratio:
+                    self._record_blocked(
+                        bar_ts,
+                        # No dedicated schema reason exists for a sub-floor R:R.
+                        "stale_signal_expired",
+                        _direction(order_type),
+                        signal.entry_price,
+                        f"gate=min_rr rr_ratio={rr_ratio:.2f} min_rr={self.min_rr_ratio:.2f}",
+                    )
+                    continue
             obs = self._build_observation(bar_ts, signal, order_type)
             raw_conf = getattr(signal, "confidence_score", None)
             if (

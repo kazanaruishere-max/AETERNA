@@ -421,6 +421,7 @@ def _build_loops_and_tracker(
     primary_timeframe: Literal["M15", "H1"] = "M15",
     bar_lookback_h1: int = 100,
     dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
+    allow_no_tp: bool = False,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
@@ -453,6 +454,7 @@ def _build_loops_and_tracker(
         primary_timeframe=primary_timeframe,
         bar_lookback_h1=bar_lookback_h1,
         dedup_timeframe=dedup_timeframe,
+        allow_no_tp=allow_no_tp,
     )
     loop_b.last_closed_bar_ts_provider = lambda: loop_a.last_closed_bar_ts
     tracker = VirtualSignalTracker(
@@ -498,6 +500,7 @@ def build_runtime_bundle(
     primary_timeframe: Literal["M15", "H1"] = "M15",
     bar_lookback_h1: int = 100,
     dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
+    allow_no_tp: bool = False,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
@@ -595,6 +598,7 @@ def build_runtime_bundle(
         primary_timeframe=primary_timeframe,
         bar_lookback_h1=bar_lookback_h1,
         dedup_timeframe=dedup_timeframe,
+        allow_no_tp=allow_no_tp,
     )
 
     dashboard = SignalOnlyDashboard(
@@ -629,11 +633,13 @@ def build_runtime_bundle(
                 trail_atr_mult=trail_atr_mult,
                 news_filter=news_filter,
                 intraday_flat_schedule=resolved_intraday_flat,
+                symbol=symbol,
             )
         else:
             effective_position_manager = PositionManager(
                 bridge=bridge,
                 news_filter=news_filter,
+                symbol=symbol,
             )
 
     runtime = RuntimeService(

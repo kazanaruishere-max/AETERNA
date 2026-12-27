@@ -89,6 +89,7 @@ class TradeRecord:
     trade_mode: int | None = None
     initial_sl: float | None = None
     partial_closed: int = 0
+    magic_number: int | None = None
 
 
 @dataclass(frozen=True)

@@ -98,6 +98,8 @@ class ExecutionCandidate:
     account_login: int | None = None
     broker_server: str | None = None
     trade_mode: int | None = None
+    magic_number: int | None = None
+    sleeve_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,7 @@ class TradeReconciliationRecorder:
         account_login: int | None = None,
         broker_server: str | None = None,
         trade_mode: int | None = None,
+        magic_number: int | None = None,
     ) -> TradeRecord:
         """Persist opened deal into SQLite `trades` once per broker-scoped ticket."""
         eff_login = (
@@ -163,6 +166,7 @@ class TradeReconciliationRecorder:
             broker_server if broker_server is not None else candidate.broker_server
         )
         eff_mode = trade_mode if trade_mode is not None else candidate.trade_mode
+        eff_magic = magic_number if magic_number is not None else candidate.magic_number
         trade_id = format_trade_id(
             ticket, broker_server=eff_server, account_login=eff_login
         )
@@ -189,6 +193,7 @@ class TradeReconciliationRecorder:
             account_login=eff_login,
             broker_server=eff_server,
             trade_mode=eff_mode,
+            magic_number=eff_magic,
         )
         if trade_id not in self._recorded_trade_ids:
             self.db_manager.insert_trade(rec)
@@ -258,6 +263,7 @@ def build_calibrated_execution_pipeline(
     intraday_flat_schedule: IntradayFlatSchedule | None = None,
     use_live_symbol_info: bool = True,
     symbol_info_provider: Callable[[str], Any] | None = None,
+    allocation_profile: str | None = None,
 ) -> ExecutionPipeline:
     """Construct an ExecutionPipeline pre-wired with calibrated risk, decay, venue & regime gates."""
     from engine.runtime.instrument_registry import (
@@ -274,7 +280,9 @@ def build_calibrated_execution_pipeline(
         )
     ctx = binding.context
     profile = load_calibrated_runtime_risk_profile(
-        instrument_id, cost_config_path=cost_config_path
+        instrument_id,
+        cost_config_path=cost_config_path,
+        allocation_profile=allocation_profile,
     )
 
     effective_cost_path = resolve_cost_config_path(cost_config_path)
@@ -325,6 +333,96 @@ def build_calibrated_execution_pipeline(
     )
 
 
+def build_baseline4_execution_pipeline(
+    sleeve_id: str,
+    *,
+    bridge: ExnessBrokerBridge,
+    position_manager: PositionManager,
+    db_manager: DatabaseManager,
+    execution_enabled: bool = False,
+    risk_profile_name: str | None = None,
+    watchdog_validator: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    cost_config_path: Path | str | None = None,
+    telemetry_writer: Any | None = None,
+    server_name: str | None = None,
+    use_live_symbol_info: bool = True,
+    symbol_info_provider: Callable[[str], Any] | None = None,
+    order_calc_profit_provider: Callable[
+        [str, str, Decimal, Decimal, Decimal], Decimal | AdapterContractError
+    ]
+    | None = None,
+) -> ExecutionPipeline:
+    """Construct a fail-closed BASELINE_4 sleeve pipeline strictly from SSOT YAML."""
+    from engine.runtime.instrument_registry import resolve_baseline4_sleeve_binding
+    from engine.shared.cost_model import (
+        load_baseline4_sleeve_spec,
+        load_concurrency_policy,
+        load_cost_model,
+        load_risk_profile,
+        load_server_guard_policy,
+        load_sizing_policy,
+        validate_server_guard,
+    )
+
+    eff_cost_path = resolve_cost_config_path(cost_config_path)
+    # Fail-closed unconditionally: omitting server_name MUST NOT bypass the allowed-server guard.
+    validate_server_guard(server_name, config_path=eff_cost_path)
+    guard = load_server_guard_policy(config_path=eff_cost_path)
+    spec = load_baseline4_sleeve_spec(sleeve_id, config_path=eff_cost_path)
+    binding = resolve_baseline4_sleeve_binding(
+        sleeve_id, cost_config_path=eff_cost_path
+    )
+    risk_profile = load_risk_profile(risk_profile_name, config_path=eff_cost_path)
+    concurrency = load_concurrency_policy(config_path=eff_cost_path)
+    sizing_policy = load_sizing_policy(config_path=eff_cost_path)
+    cost_model = load_cost_model(spec.instrument_id, config_path=eff_cost_path)
+    ctx = binding.context
+    sleeve_risk = Decimal(str(risk_profile.allocations[sleeve_id]))
+
+    adapter = AdapterContract(
+        instrument_id=ctx.instrument_id,
+        venue_symbol=cost_model.symbol,
+        contract_size=Decimal(str(cost_model.contract_size)),
+        tick_size=Decimal(str(cost_model.tick_size)),
+        tick_value=Decimal(str(ctx.tick_value)),
+        min_lot=Decimal(str(ctx.min_lot)),
+        lot_step=Decimal(str(ctx.lot_step)),
+        max_lot=Decimal(100),
+        risk_cap_pct=sleeve_risk,
+        max_concurrent_positions=concurrency.max_concurrent_positions,
+        max_trades_per_day=spec.max_trades_per_day,
+        min_rr=Decimal(str(cost_model.execution_profile.min_rr)),
+        session_verified=True,
+        cost_model_complete=True,
+        allow_no_tp=spec.allow_no_tp,
+        max_risk_ceiling_pct=Decimal(str(risk_profile.max_single_sleeve_risk_pct)),
+    )
+    static_eq = (
+        Decimal(str(sizing_policy.static_equity_usd))
+        if sizing_policy.sizing_basis == "static"
+        else None
+    )
+    return ExecutionPipeline(
+        adapter=adapter,
+        bridge=bridge,
+        position_manager=position_manager,
+        db_manager=db_manager,
+        execution_enabled=execution_enabled,
+        watchdog_validator=watchdog_validator,
+        use_probability_scaling=False,
+        intraday_flat_schedule=spec.intraday_flat,
+        use_live_symbol_info=use_live_symbol_info,
+        symbol_info_provider=symbol_info_provider,
+        order_calc_profit_provider=order_calc_profit_provider,
+        sizing_loss_basis=guard.sizing_loss_basis,
+        risk_profile_name=risk_profile.name,
+        sleeve_id=spec.sleeve_id,
+        dd_throttle_profile=risk_profile if risk_profile.dd_throttle_enabled else None,
+        telemetry_writer=telemetry_writer,
+        static_equity_usd=static_eq,
+    )
+
+
 class ExecutionPipeline:
     """Fail-closed execution pipeline wiring UniversalSizer, Watchdog, Bridge, PM, and DB."""
 
@@ -350,6 +448,11 @@ class ExecutionPipeline:
         | None = None,
         order_calc_profit_max_dev_pct: float = 1.0,
         sizing_loss_basis: str = DEFAULT_SIZING_LOSS_BASIS,
+        risk_profile_name: str = "legacy",
+        sleeve_id: str | None = None,
+        dd_throttle_profile: Any | None = None,
+        telemetry_writer: Any | None = None,
+        static_equity_usd: Decimal | None = None,
     ) -> None:
         self.adapter = adapter
         self.bridge = bridge
@@ -364,6 +467,14 @@ class ExecutionPipeline:
         self.use_live_symbol_info = bool(use_live_symbol_info)
         self.symbol_info_provider = symbol_info_provider
         self.order_calc_profit_provider = order_calc_profit_provider
+        self.risk_profile_name = str(risk_profile_name)
+        self.sleeve_id = sleeve_id
+        self.dd_throttle_profile = dd_throttle_profile
+        self.telemetry_writer = telemetry_writer
+        self.static_equity_usd = static_equity_usd
+        from engine.shared.cost_model import DDThrottleState
+
+        self._dd_throttle_state = DDThrottleState(active=False)
         norm_basis = str(sizing_loss_basis).strip().lower()
         if norm_basis not in ALLOWED_SIZING_LOSS_BASES:
             raise ValueError(
@@ -591,6 +702,8 @@ class ExecutionPipeline:
             min_rr=self.adapter.min_rr,
             session_verified=self.adapter.session_verified,
             cost_model_complete=self.adapter.cost_model_complete,
+            allow_no_tp=self.adapter.allow_no_tp,
+            max_risk_ceiling_pct=self.adapter.max_risk_ceiling_pct,
         )
         return contract, quote_currency
 
@@ -674,10 +787,24 @@ class ExecutionPipeline:
                 )
             eff_mult = min(eff_mult, Decimal(str(reg_mult)))
 
+        if self.dd_throttle_profile is not None:
+            from engine.shared.cost_model import step_dd_throttle
+
+            dd_val = float(ledger.drawdown_pct)
+            self._dd_throttle_state, throttle_mult = step_dd_throttle(
+                self._dd_throttle_state, dd_val, self.dd_throttle_profile
+            )
+            eff_mult = min(eff_mult, Decimal(str(throttle_mult)))
+
+        eff_ledger = (
+            replace(ledger, equity_usd=self.static_equity_usd)
+            if self.static_equity_usd is not None and ledger.equity_usd is not None
+            else ledger
+        )
         sizing = calculate_lot(
             SizingRequest(
                 adapter=eff_adapter,
-                ledger=ledger,
+                ledger=eff_ledger,
                 entry_price=Decimal(str(candidate.entry_price)),
                 sl_price=Decimal(str(candidate.sl_price)),
                 tp_price=Decimal(str(candidate.tp_price)),
@@ -686,13 +813,59 @@ class ExecutionPipeline:
                 spread_state=spread_state,
             )
         )
+        eff_magic = (
+            int(candidate.magic_number)
+            if candidate.magic_number is not None
+            else int(self.position_manager.magic_number)
+        )
+        eff_sleeve = candidate.sleeve_id or self.sleeve_id or candidate.strategy_id
         if not sizing.allowed or sizing.lot_size <= Decimal(0):
+            if (
+                self.telemetry_writer is not None
+                and sizing.reason_code == "insufficient_equity_for_min_lot"
+            ):
+                from engine.execution.trial_telemetry import (
+                    TrialFillTelemetryRecord,
+                    compute_spread_bps,
+                )
+
+                self.telemetry_writer.append(
+                    TrialFillTelemetryRecord(
+                        timestamp_utc=datetime.now(tz=UTC).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"
+                        ),
+                        sleeve_id=eff_sleeve,
+                        magic_number=eff_magic,
+                        symbol=candidate.symbol,
+                        direction=candidate.direction,
+                        risk_profile=self.risk_profile_name,
+                        intended_entry_px=float(candidate.entry_price),
+                        fill_px=0.0,
+                        spread_bps_entry=compute_spread_bps(
+                            spread_price=float(candidate.spread_at_entry),
+                            reference_px=float(candidate.entry_price),
+                        ),
+                        spread_bps_exit=None,
+                        slippage_bps_entry=0.0,
+                        slippage_bps_exit=None,
+                        commission_usd=0.0,
+                        swap_usd=0.0,
+                        lot_raw=float(sizing.raw_lot),
+                        lot_final=0.0,
+                        lot_quantization_skip=True,
+                        sizing_method=self.sizing_loss_basis,
+                        close_reason=sizing.reason_code,
+                        net_r=None,
+                    )
+                )
             return PipelineOutcome(
                 executed=False, reason=f"sizer_rejected:{sizing.reason_code}"
             )
 
         lot_f = float(sizing.lot_size)
-        eq_usd = ledger.equity_usd if ledger.equity_usd is not None else Decimal(0)
+        eq_usd = (
+            eff_ledger.equity_usd if eff_ledger.equity_usd is not None else Decimal(0)
+        )
         if (
             eff_adapter.contract_size is None
             or eff_adapter.tick_size is None
@@ -711,6 +884,7 @@ class ExecutionPipeline:
             "contract_size": float(eff_adapter.contract_size),
             "tick_size": float(eff_adapter.tick_size),
             "tick_value": float(eff_adapter.tick_value),
+            "magic_number": eff_magic,
         }
         wd_res = self.watchdog_validator(wd_payload)
         if not wd_res.get("allowed"):
@@ -727,6 +901,7 @@ class ExecutionPipeline:
             entry_price=float(candidate.entry_price),
             sl_price=float(candidate.sl_price),
             tp_price=float(candidate.tp_price),
+            magic_number=eff_magic,
             comment=f"AETERNA-{candidate.strategy_id[:16]}",
             min_lot=float(eff_adapter.min_lot)
             if eff_adapter.min_lot is not None
@@ -737,6 +912,7 @@ class ExecutionPipeline:
             max_lot=float(eff_adapter.max_lot)
             if eff_adapter.max_lot is not None
             else None,
+            allow_no_tp=eff_adapter.allow_no_tp,
         )
         res = self.bridge.send_market_order(order_req)
         if not res.success or res.order_ticket is None:
@@ -761,6 +937,7 @@ class ExecutionPipeline:
             spread_at_entry_usd=float(candidate.spread_at_entry),
             account_login=candidate.account_login,
             broker_server=candidate.broker_server,
+            magic_number=eff_magic,
         )
         self.position_manager.track_position(pos_state)
         trade_rec = self.recorder.record_open(
@@ -768,7 +945,46 @@ class ExecutionPipeline:
             candidate=candidate,
             lot_size=lot_f,
             executed_price=exec_px,
+            magic_number=eff_magic,
         )
+        if self.telemetry_writer is not None:
+            from engine.execution.trial_telemetry import (
+                TrialFillTelemetryRecord,
+                compute_adverse_slippage_bps,
+                compute_spread_bps,
+            )
+
+            self.telemetry_writer.append(
+                TrialFillTelemetryRecord(
+                    timestamp_utc=datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    sleeve_id=eff_sleeve,
+                    magic_number=eff_magic,
+                    symbol=candidate.symbol,
+                    direction=candidate.direction,
+                    risk_profile=self.risk_profile_name,
+                    intended_entry_px=float(candidate.entry_price),
+                    fill_px=exec_px,
+                    spread_bps_entry=compute_spread_bps(
+                        spread_price=float(candidate.spread_at_entry),
+                        reference_px=float(candidate.entry_price),
+                    ),
+                    spread_bps_exit=None,
+                    slippage_bps_entry=compute_adverse_slippage_bps(
+                        direction=candidate.direction,
+                        intended_px=float(candidate.entry_price),
+                        fill_px=exec_px,
+                    ),
+                    slippage_bps_exit=None,
+                    commission_usd=0.0,
+                    swap_usd=0.0,
+                    lot_raw=float(sizing.raw_lot),
+                    lot_final=lot_f,
+                    lot_quantization_skip=False,
+                    sizing_method=self.sizing_loss_basis,
+                    close_reason=None,
+                    net_r=None,
+                )
+            )
         return PipelineOutcome(
             executed=True,
             reason="executed_and_recorded",

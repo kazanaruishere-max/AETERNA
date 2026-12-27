@@ -39,6 +39,8 @@ class AdapterContract:
     min_rr: Decimal = Decimal("2.0")
     session_verified: bool = False
     cost_model_complete: bool = False
+    allow_no_tp: bool = False
+    max_risk_ceiling_pct: Decimal = Decimal("0.005")
 
 
 @dataclass(frozen=True)
@@ -136,8 +138,10 @@ def _validate_adapter(a: AdapterContract) -> str | None:
         or a.min_rr <= Decimal(0)
     ):
         return "adapter_contract_invalid"
+    if a.max_risk_ceiling_pct <= Decimal(0) or a.max_risk_ceiling_pct > Decimal("0.01"):
+        return "adapter_contract_invalid"
     if (
-        a.risk_cap_pct > Decimal("0.005")
+        a.risk_cap_pct > a.max_risk_ceiling_pct
         or a.max_daily_loss_pct > Decimal("0.02")
         or a.max_drawdown_pct > Decimal("0.10")
     ):
@@ -214,13 +218,18 @@ def calculate_lot(req: SizingRequest) -> SizingDecision:
     entry = _dec(req.entry_price)
     sl = _dec(req.sl_price)
     tp = _dec(req.tp_price)
-    if entry is None or sl is None or tp is None or entry == sl:
+    if entry is None or sl is None or entry == sl or sl <= 0:
         return _reject("invalid_risk_geometry", multiplier=mult)
     sl_dist = abs(entry - sl)
-    tp_dist = abs(tp - entry)
-    risk_distance = sl_dist
-    if risk_distance <= 0 or tp_dist / risk_distance < a.min_rr:
-        return _reject("invalid_risk_geometry", multiplier=mult)
+    if a.allow_no_tp and (tp is None or tp == 0):
+        if sl_dist <= 0:
+            return _reject("invalid_risk_geometry", multiplier=mult)
+    else:
+        if tp is None or tp <= 0:
+            return _reject("invalid_risk_geometry", multiplier=mult)
+        tp_dist = abs(tp - entry)
+        if sl_dist <= 0 or tp_dist / sl_dist < a.min_rr:
+            return _reject("invalid_risk_geometry", multiplier=mult)
 
     loss_per_lot = (sl_dist / a.tick_size) * a.tick_value
     if not _positive(loss_per_lot):

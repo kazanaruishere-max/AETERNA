@@ -218,6 +218,7 @@ def _build_position_manager_and_pipeline(
     db_manager: DatabaseManager,
     execution_enabled: bool,
     cost_config_path: Path,
+    allocation_profile: str | None = None,
 ) -> tuple[PositionManager, Any]:
     """Construct isolated PositionManager + calibrated ExecutionPipeline for one sleeve."""
     ctx = binding.context
@@ -250,6 +251,7 @@ def _build_position_manager_and_pipeline(
         cost_config_path=cost_config_path,
         intraday_flat_schedule=flat_sched,
         use_live_symbol_info=True,
+        allocation_profile=allocation_profile,
     )
     return pm, pipeline
 
@@ -266,6 +268,7 @@ def build_multi_instrument_bundles(
     premium_publisher: PremiumCopyTradePublisher | None = None,
     cost_config_path: Path | str | None = None,
     db_path: str = "data/trading.db",
+    allocation_profile: str | None = None,
 ) -> list[RuntimeBundle]:
     """Build isolated RuntimeBundles with active ExecutionPipeline for every sleeve."""
     effective_cost_path = resolve_cost_config_path(cost_config_path)
@@ -304,6 +307,7 @@ def build_multi_instrument_bundles(
             db_manager=db_manager,
             execution_enabled=execution_enabled,
             cost_config_path=effective_cost_path,
+            allocation_profile=allocation_profile,
         )
         bundle = build_runtime_bundle(
             exness_client=sleeve_client,
@@ -839,12 +843,14 @@ async def main_async() -> int:
             else None
         )
         if len(instrument_bindings) == 1:
+            alloc_prof = os.getenv("AETERNA_ALLOCATION_PROFILE", "").strip() or None
             pm, pipeline = _build_position_manager_and_pipeline(
                 binding=primary_binding,
                 sleeve_client=exness,
                 db_manager=db_manager,
                 execution_enabled=execution_enabled,
                 cost_config_path=effective_cost_path,
+                allocation_profile=alloc_prof,
             )
             runtime_bundles.append(
                 build_runtime_bundle(
@@ -877,6 +883,8 @@ async def main_async() -> int:
                 premium_publisher=premium_pub,
                 cost_config_path=effective_cost_path,
                 db_path=db_path,
+                allocation_profile=os.getenv("AETERNA_ALLOCATION_PROFILE", "").strip()
+                or None,
             )
         logger.info(
             "RuntimeBundles built count=%d symbols=%s",
