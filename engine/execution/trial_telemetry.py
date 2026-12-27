@@ -7,10 +7,80 @@ the runtime SQLite ledger and dashboard remain untouched during calibration.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 DEFAULT_TELEMETRY_DIR = Path("data/trial_telemetry")
+
+
+@dataclass(frozen=True)
+class PositionDealTotals:
+    """Aggregated cashflows across ALL deals (DEAL_ENTRY_IN + DEAL_ENTRY_OUT) for one position_id."""
+
+    deal_count: int
+    gross_profit_usd: float
+    commission_usd: float
+    swap_usd: float
+    fee_usd: float
+    total_net_pnl_usd: float
+    net_r: float | None
+    deals_complete: bool
+
+
+def aggregate_position_deals(
+    deals: Iterable[Any] | None,
+    *,
+    initial_risk_usd: float | None = None,
+) -> PositionDealTotals:
+    """Sum profit, commission, swap, and fee across ALL deals in one MT5 position_id."""
+    if deals is None:
+        return PositionDealTotals(
+            deal_count=0,
+            gross_profit_usd=0.0,
+            commission_usd=0.0,
+            swap_usd=0.0,
+            fee_usd=0.0,
+            total_net_pnl_usd=0.0,
+            net_r=None,
+            deals_complete=False,
+        )
+    deal_list = list(deals)
+    if not deal_list:
+        return PositionDealTotals(
+            deal_count=0,
+            gross_profit_usd=0.0,
+            commission_usd=0.0,
+            swap_usd=0.0,
+            fee_usd=0.0,
+            total_net_pnl_usd=0.0,
+            net_r=None,
+            deals_complete=False,
+        )
+    gross = 0.0
+    comm = 0.0
+    swap = 0.0
+    fee = 0.0
+    for d in deal_list:
+        gross += float(getattr(d, "profit", 0.0) or 0.0)
+        comm += float(getattr(d, "commission", 0.0) or 0.0)
+        swap += float(getattr(d, "swap", 0.0) or 0.0)
+        fee += float(getattr(d, "fee", 0.0) or 0.0)
+    total_net = gross + comm + swap + fee
+    net_r: float | None = None
+    if initial_risk_usd is not None and initial_risk_usd > 0.0:
+        net_r = round(total_net / float(initial_risk_usd), 6)
+    return PositionDealTotals(
+        deal_count=len(deal_list),
+        gross_profit_usd=round(gross, 6),
+        commission_usd=round(comm, 6),
+        swap_usd=round(swap, 6),
+        fee_usd=round(fee, 6),
+        total_net_pnl_usd=round(total_net, 6),
+        net_r=net_r,
+        deals_complete=True,
+    )
 
 
 @dataclass(frozen=True)

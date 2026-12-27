@@ -228,11 +228,54 @@ class TradeReconciliationRecorder:
         sleeve_id: str | None = None,
         magic_number: int | None = None,
         lot_raw: float | None = None,
+        position_id: int | None = None,
+        mt5_client: Any | None = None,
+        initial_risk_usd: float | None = None,
+        deals: list[Any] | tuple[Any, ...] | None = None,
     ) -> bool:
-        """Reconcile closed MT5 deal into SQLite `trades` idempotently and append exit telemetry."""
+        """Reconcile closed MT5 deal into SQLite `trades` and append full ENTRY+EXIT telemetry."""
+        from engine.execution.trial_telemetry import aggregate_position_deals
+
         exit_ts = timestamp_exit_utc or datetime.now(tz=UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
+        eff_comm = float(commission_usd)
+        eff_swap = float(swap_usd)
+        eff_pnl_usd = float(pnl_usd)
+        eff_net_r = net_r
+
+        raw_deals: Any = deals
+        if raw_deals is None and mt5_client is not None and position_id is not None:
+            hist_fn = getattr(mt5_client, "history_deals_get", None)
+            if callable(hist_fn):
+                fetched: Any = hist_fn(position=int(position_id))
+                if isinstance(fetched, (list, tuple)):
+                    raw_deals = cast(list[Any] | tuple[Any, ...], fetched)
+                else:
+                    logger.warning(
+                        "DEAL_HISTORY_MISSING trade_id=%s position_id=%s (history_deals_get returned %r)",
+                        trade_id,
+                        position_id,
+                        type(fetched).__name__,
+                    )
+        if raw_deals is not None:
+            totals = aggregate_position_deals(
+                cast(list[Any] | tuple[Any, ...], raw_deals),
+                initial_risk_usd=initial_risk_usd,
+            )
+            if totals.deals_complete:
+                eff_comm = totals.commission_usd
+                eff_swap = totals.swap_usd
+                eff_pnl_usd = totals.total_net_pnl_usd
+                if totals.net_r is not None:
+                    eff_net_r = totals.net_r
+            else:
+                logger.warning(
+                    "DEAL_HISTORY_EMPTY trade_id=%s position_id=%s; keeping explicit caller values",
+                    trade_id,
+                    position_id,
+                )
+
         with self.db_manager.get_connection() as conn:
             row = conn.execute(
                 "SELECT pair, direction, entry_price, sl, initial_sl, lot_size, "
@@ -255,7 +298,7 @@ class TradeReconciliationRecorder:
                     exit_ts,
                     float(exit_price),
                     exit_reason,
-                    float(pnl_usd),
+                    eff_pnl_usd,
                     float(pnl_pips),
                     float(slippage_realized) if slippage_realized is not None else None,
                     trade_id,
@@ -269,7 +312,7 @@ class TradeReconciliationRecorder:
             )
             direction = str(row["direction"])
             risk_dist = abs(entry_px - init_sl)
-            computed_net_r = net_r
+            computed_net_r = eff_net_r
             if computed_net_r is None and risk_dist > 0.0:
                 sign = 1.0 if direction.upper() in ("LONG", "BUY") else -1.0
                 computed_net_r = (sign * (float(exit_price) - entry_px)) / risk_dist
@@ -289,8 +332,8 @@ class TradeReconciliationRecorder:
                 exit_px=float(exit_price),
                 intended_exit_px=intended_exit_price,
                 spread_price_exit=float(spread_at_exit),
-                commission_usd=float(commission_usd),
-                swap_usd=float(swap_usd),
+                commission_usd=eff_comm,
+                swap_usd=eff_swap,
                 lot_raw=float(lot_raw) if lot_raw is not None else eff_lot,
                 lot_final=eff_lot,
                 sizing_method=self.sizing_method,

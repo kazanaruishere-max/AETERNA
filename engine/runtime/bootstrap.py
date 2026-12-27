@@ -405,6 +405,43 @@ class _DeterministicH4RegimeMemo:
         return getattr(self._inner, name)
 
 
+class _BypassKronosRegimeEngine:
+    """Explicit Kronos bypass for BASELINE_4 deterministic sleeves.
+
+    Certifies chronological ordering without loading ``kronos_h4.onnx`` and without
+    enforcing the 512-bar H4 context window requirement. Non-BASELINE_4 paths keep
+    ``KronosH4RegimeEngine`` unchanged.
+    """
+
+    model_id = "bypass-baseline4"
+
+    def validate_context_window(self, candles: list[CandleDict]) -> bool:
+        for i in range(len(candles) - 1):
+            t_curr = candles[i].get("timestamp_utc")
+            t_next = candles[i + 1].get("timestamp_utc")
+            if not t_curr or not t_next or t_curr >= t_next:
+                return False
+        return True
+
+    def infer_regime(self, context_candles: list[CandleDict]) -> Any:
+        from engine.analysis_engine.python.types import ModelInferenceResult
+
+        ts = context_candles[-1]["timestamp_utc"] if context_candles else ""
+        return ModelInferenceResult(
+            model_id=self.model_id,
+            timestamp_utc=ts,
+            regime="RANGING",
+            confidence=1.0,
+            probabilities={
+                "BULLISH_TRENDING": 0.0,
+                "BEARISH_TRENDING": 0.0,
+                "RANGING": 1.0,
+            },
+            context_candles_count=len(context_candles),
+            temporal_assertion_passed=self.validate_context_window(context_candles),
+        )
+
+
 def _build_loops_and_tracker(
     exness_client: ExnessClient,
     state_machine: NewsStateMachine,
@@ -422,6 +459,7 @@ def _build_loops_and_tracker(
     bar_lookback_h1: int = 100,
     dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
     allow_no_tp: bool = False,
+    bypass_kronos: bool = False,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
@@ -455,6 +493,7 @@ def _build_loops_and_tracker(
         bar_lookback_h1=bar_lookback_h1,
         dedup_timeframe=dedup_timeframe,
         allow_no_tp=allow_no_tp,
+        bypass_kronos=bypass_kronos,
     )
     loop_b.last_closed_bar_ts_provider = lambda: loop_a.last_closed_bar_ts
     tracker = VirtualSignalTracker(
@@ -501,6 +540,7 @@ def build_runtime_bundle(
     bar_lookback_h1: int = 100,
     dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
     allow_no_tp: bool = False,
+    bypass_kronos: bool = False,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
@@ -546,7 +586,11 @@ def build_runtime_bundle(
         news_filter=news_filter,
         db_manager=db_manager,
     )
-    effective_kronos = _build_kronos(kronos_engine, model_path)
+    if bypass_kronos:
+        effective_kronos: KronosInferenceEngine = _BypassKronosRegimeEngine()
+        logger.info("KRONOS_GATE=BYPASSED_BASELINE4")
+    else:
+        effective_kronos = _build_kronos(kronos_engine, model_path)
     kronos_memo = _KronosRegimeMemoWrapper(effective_kronos)
     regime_memo = _DeterministicH4RegimeMemo(kronos_memo)
     logger.info("REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200")
@@ -599,6 +643,7 @@ def build_runtime_bundle(
         bar_lookback_h1=bar_lookback_h1,
         dedup_timeframe=dedup_timeframe,
         allow_no_tp=allow_no_tp,
+        bypass_kronos=bypass_kronos,
     )
 
     dashboard = SignalOnlyDashboard(

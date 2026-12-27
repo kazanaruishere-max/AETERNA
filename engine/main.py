@@ -27,7 +27,10 @@ from typing import Any
 
 from engine.execution.broker_bridge import ExnessBrokerBridge
 from engine.execution.emergency_handler import EmergencyHandler
-from engine.execution.pipeline import build_calibrated_execution_pipeline
+from engine.execution.pipeline import (
+    build_baseline4_execution_pipeline,
+    build_calibrated_execution_pipeline,
+)
 from engine.execution.position_manager import PositionManager
 from engine.ingestion.python.exness_client import (
     TIMEFRAME_MAP,
@@ -40,8 +43,11 @@ from engine.risk_gate.universal_sizer import LedgerSnapshot
 from engine.runtime.bootstrap import RuntimeBundle, build_runtime_bundle
 from engine.runtime.dashboard import PremiumCopyTradePublisher
 from engine.runtime.instrument_registry import (
+    BASELINE4_SLEEVE_IDS,
     INSTRUMENT_ENV_VAR,
     InstrumentRuntimeBinding,
+    resolve_baseline4_bindings,
+    resolve_baseline4_sleeve_binding,
     resolve_instrument_binding,
     resolve_instrument_id,
 )
@@ -112,6 +118,8 @@ def resolve_instrument_ids(
     )
     if raw_multi is not None and raw_multi.strip():
         token = raw_multi.strip()
+        if token.upper() in ("BASELINE_4", "BASELINE4"):
+            return BASELINE4_SLEEVE_IDS
         if token.upper() in ("ALL", "4SLEEVE", "FOUR_SLEEVE"):
             return DEFAULT_FOUR_SLEEVE_IDS
         parts = [p.strip() for p in token.split(",")]
@@ -254,6 +262,120 @@ def _build_position_manager_and_pipeline(
         allocation_profile=allocation_profile,
     )
     return pm, pipeline
+
+
+def build_baseline4_bundles(
+    *,
+    base_exness_client: ExnessClient,
+    control_bot: TelegramControlBot,
+    admin_chat_id: int,
+    db_manager: DatabaseManager,
+    calendar_snapshot_path: str | None,
+    server_name: str | None,
+    execution_enabled: bool = False,
+    risk_profile_name: str | None = None,
+    premium_publisher: PremiumCopyTradePublisher | None = None,
+    cost_config_path: Path | str | None = None,
+    db_path: str = "data/trading.db",
+    telemetry_dir: Path | str | None = None,
+) -> list[RuntimeBundle]:
+    """Build isolated BASELINE_4 RuntimeBundles with Kronos bypassed and fail-closed guards."""
+    from engine.execution.trial_telemetry import (
+        DEFAULT_TELEMETRY_DIR,
+        TrialTelemetryWriter,
+    )
+    from engine.shared.cost_model import (
+        load_baseline4_sleeve_spec,
+        load_cost_model,
+        load_risk_profile,
+        validate_server_guard,
+    )
+
+    effective_cost_path = resolve_cost_config_path(cost_config_path)
+    # Fail-closed unconditionally: reject anything outside FundingPips-Trial.
+    validate_server_guard(server_name, config_path=effective_cost_path)
+    risk_profile = load_risk_profile(risk_profile_name, config_path=effective_cost_path)
+    telemetry_writer = TrialTelemetryWriter(
+        risk_profile=risk_profile.name,
+        output_dir=telemetry_dir
+        if telemetry_dir is not None
+        else DEFAULT_TELEMETRY_DIR,
+    )
+    bindings = resolve_baseline4_bindings(cost_config_path=effective_cost_path)
+    ledger_provider = make_ledger_provider(base_exness_client, db_manager)
+    bundles: list[RuntimeBundle] = []
+
+    for binding in bindings:
+        if binding.sleeve_id is None or binding.magic_number is None:
+            raise ValueError(f"Invalid BASELINE_4 binding: {binding.binding_note}")
+        spec = load_baseline4_sleeve_spec(
+            binding.sleeve_id, config_path=effective_cost_path
+        )
+        cost_model = load_cost_model(
+            spec.instrument_id, config_path=effective_cost_path
+        )
+        venue_sym = binding.context.venue_symbol
+        mt5 = getattr(base_exness_client, "mt5", None)
+        if mt5 is not None and hasattr(mt5, "symbol_select"):
+            lock = getattr(base_exness_client, "lock", None)
+            if lock is not None:
+                with lock:
+                    selected = mt5.symbol_select(venue_sym, True)
+            else:
+                selected = mt5.symbol_select(venue_sym, True)
+            if selected is False:
+                raise ValueError(
+                    f"MT5 symbol_select failed for {venue_sym!r} ({binding.sleeve_id}) — fail-closed"
+                )
+        sleeve_client: Any = _InstrumentClientView(base_exness_client, venue_sym)
+        bridge = ExnessBrokerBridge(client=sleeve_client)
+        pm = PositionManager(
+            bridge=bridge,
+            price_digits=_resolve_price_digits_from_tick(cost_model.tick_size),
+            min_lot=binding.context.min_lot,
+            lot_step=binding.context.lot_step,
+            pip_size=binding.context.pip_size,
+            time_invalidation_bars=cost_model.execution_profile.time_invalidation_bars,
+            exit_mode=spec.exit_policy,
+            trail_atr_mult=cost_model.execution_profile.trail_atr_mult,
+            intraday_flat_schedule=spec.intraday_flat,
+            magic_number=binding.magic_number,
+            db_manager=db_manager,
+            symbol=venue_sym,
+        )
+        pipeline = build_baseline4_execution_pipeline(
+            binding.sleeve_id,
+            bridge=bridge,
+            position_manager=pm,
+            db_manager=db_manager,
+            execution_enabled=execution_enabled,
+            risk_profile_name=risk_profile.name,
+            cost_config_path=effective_cost_path,
+            telemetry_writer=telemetry_writer,
+            server_name=server_name,
+            use_live_symbol_info=True,
+        )
+        bundle = build_runtime_bundle(
+            exness_client=sleeve_client,
+            control_bot=control_bot,
+            admin_chat_id=admin_chat_id,
+            db_path=db_path,
+            calendar_snapshot_path=calendar_snapshot_path,
+            strategy_evaluator=binding.evaluator_factory(),
+            instrument=binding.context,
+            position_manager=pm,
+            execution_enabled=execution_enabled,
+            execution_pipeline=pipeline,
+            premium_publisher=premium_publisher,
+            ledger_provider=ledger_provider,
+            cost_config_path=effective_cost_path,
+            primary_timeframe=binding.primary_timeframe,
+            dedup_timeframe=binding.dedup_timeframe,
+            allow_no_tp=binding.allow_no_tp,
+            bypass_kronos=True,
+        )
+        bundles.append(bundle)
+    return bundles
 
 
 def build_multi_instrument_bundles(
@@ -670,10 +792,25 @@ async def main_async() -> int:
     effective_cost_path = resolve_cost_config_path()
     try:
         instrument_ids = resolve_instrument_ids()
-        instrument_bindings = [
-            resolve_instrument_binding(inst_id, cost_config_path=effective_cost_path)
-            for inst_id in instrument_ids
-        ]
+        is_baseline4_mode = (
+            instrument_ids == BASELINE4_SLEEVE_IDS
+            or os.getenv("AETERNA_RUNTIME_MODE", "").strip().upper() == "BASELINE_4"
+        )
+        instrument_bindings = (
+            [
+                resolve_baseline4_sleeve_binding(
+                    sid, cost_config_path=effective_cost_path
+                )
+                for sid in BASELINE4_SLEEVE_IDS
+            ]
+            if is_baseline4_mode
+            else [
+                resolve_instrument_binding(
+                    inst_id, cost_config_path=effective_cost_path
+                )
+                for inst_id in instrument_ids
+            ]
+        )
     except ValueError as exc:
         logger.error("Instrument resolution failed (NO_ENTRY): %s", exc)
         return 1
@@ -842,7 +979,21 @@ async def main_async() -> int:
             if copytrade_enabled and premium_chat_id > 0
             else None
         )
-        if len(instrument_bindings) == 1:
+        if is_baseline4_mode:
+            runtime_bundles = build_baseline4_bundles(
+                base_exness_client=exness,
+                control_bot=control_bot,
+                admin_chat_id=tg_admin_id,
+                db_manager=db_manager,
+                calendar_snapshot_path=calendar_snapshot_path,
+                server_name=mt5_server,
+                execution_enabled=execution_enabled,
+                risk_profile_name=os.getenv("AETERNA_RISK_PROFILE", "").strip() or None,
+                premium_publisher=premium_pub,
+                cost_config_path=effective_cost_path,
+                db_path=db_path,
+            )
+        elif len(instrument_bindings) == 1:
             alloc_prof = os.getenv("AETERNA_ALLOCATION_PROFILE", "").strip() or None
             pm, pipeline = _build_position_manager_and_pipeline(
                 binding=primary_binding,

@@ -78,6 +78,7 @@ class AnalysisLoopB:
         bar_lookback_h1: int = 100,
         dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
         allow_no_tp: bool = False,
+        bypass_kronos: bool = False,
     ) -> None:
         if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0 or bar_lookback_h1 <= 0:
             raise ValueError("bar lookbacks must be positive")
@@ -121,6 +122,7 @@ class AnalysisLoopB:
         self.last_closed_bar_ts_provider = last_closed_bar_ts_provider
         self.intraday_flat_schedule = intraday_flat_schedule
         self.allow_no_tp = bool(allow_no_tp)
+        self.bypass_kronos = bool(bypass_kronos)
         self._signal_confidence: dict[str, float] = {}
 
     def get_signal_confidence(self, signal_id: str) -> float | None:
@@ -351,7 +353,7 @@ class AnalysisLoopB:
                 f"insufficient {self.primary_timeframe} candles: "
                 f"{len(primary_candles)} < {primary_lookback}"
             )
-        if len(h4_candles) != self.bar_lookback_h4:
+        if not self.bypass_kronos and len(h4_candles) != self.bar_lookback_h4:
             raise ValueError(
                 f"H4 window must be exactly {self.bar_lookback_h4}, got {len(h4_candles)}"
             )
