@@ -165,6 +165,9 @@ concurrency:
   max_positions_per_magic: 1
   max_positions_per_symbol_overrides:
     USDJPY: 2
+  # 8-sleeve expansion note (non-breaking comment; keep strict keys for engine/watchdog loaders):
+  # Maintain N_concurrent * avg_risk_pct <= internal_daily_loss_cap_pct (2.0%).
+  # E.g. at avg_risk_pct=0.0040 cap N_concurrent<=5; at 8 concurrent sleeves cap equal risk<=0.0025.
 
 sizing_config:
   sizing_basis: static
@@ -176,29 +179,36 @@ sizing_config:
 
 is_inverse_vol_meta:
   source_commit: edb481a
+  scheme: capped_inv_vol_125
   is_window: "2020-01-01..2023-12-31"
   multipliers:
-    XAUUSD_H4: 1.1703
-    USDJPY_H4_VOL_COMP_EXP: 1.7109
-    USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD: 0.5678
-    NDX100_H1_VOL_COMP_EXP_NO_TP_MH8: 0.5510
+    XAUUSD_H4: 1.25
+    USDJPY_H4_VOL_COMP_EXP: 1.25
+    USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD: 0.761262
+    NDX100_H1_VOL_COMP_EXP_NO_TP_MH8: 0.738738
 
 active_risk_profile: eval_2step_040
 baseline4_risk_profiles:
   eval_2step_040:
     avg_risk_pct: 0.0040
-    max_single_sleeve_risk_pct: 0.006844
+    max_single_sleeve_risk_pct: 0.0050
     risk_per_trade_magic_overrides:
-      202621: 0.006844
+      202611: 0.0050
+      202621: 0.0050
+      202622: 0.003045
+      202623: 0.002955
     dd_throttle_enabled: false
     dd_throttle_trigger_pct: 0.03
     dd_throttle_recover_pct: 0.015
     dd_throttle_multiplier: 0.5
   eval_2step_035:
     avg_risk_pct: 0.0035
-    max_single_sleeve_risk_pct: 0.005988
+    max_single_sleeve_risk_pct: 0.004375
     risk_per_trade_magic_overrides:
-      202621: 0.005988
+      202611: 0.004375
+      202621: 0.004375
+      202622: 0.002664
+      202623: 0.002586
     dd_throttle_enabled: false
     dd_throttle_trigger_pct: 0.03
     dd_throttle_recover_pct: 0.015

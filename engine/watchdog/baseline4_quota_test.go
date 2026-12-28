@@ -114,13 +114,20 @@ func TestBaseline4WatchdogSSOTYAMLLoadAndUSDJPYOverride(t *testing.T) {
 	if cfg.RiskPerTradeLimitPct != 0.005 {
 		t.Fatalf("global RiskPerTradeLimitPct MUST stay locked at 0.005, got %f", cfg.RiskPerTradeLimitPct)
 	}
-	magicCap := cfg.RiskLimitEpsilonForMagic(202621)
-	if magicCap < 0.00684 || magicCap > 0.00685 {
-		t.Fatalf("expected magic 202621 override ~0.006844, got %f", magicCap)
+	expectedCaps := map[int64]float64{
+		0:      cfg.RiskLimitEpsilon,
+		202611: 0.0050 + 1e-7,
+		202621: 0.0050 + 1e-7,
+		202622: 0.003045 + 1e-7,
+		202623: 0.002955 + 1e-7,
 	}
-	for _, otherMagic := range []int64{0, 202611, 202622, 202623} {
-		if cfg.RiskLimitEpsilonForMagic(otherMagic) != cfg.RiskLimitEpsilon {
-			t.Fatalf("magic %d must use global cap %f, got %f", otherMagic, cfg.RiskLimitEpsilon, cfg.RiskLimitEpsilonForMagic(otherMagic))
+	for magic, wantCap := range expectedCaps {
+		gotCap := cfg.RiskLimitEpsilonForMagic(magic)
+		if gotCap > 0.0050+2e-7 {
+			t.Fatalf("magic %d cap %f exceeds 0.50%% ceiling", magic, gotCap)
+		}
+		if gotCap < wantCap-1e-9 || gotCap > wantCap+1e-9 {
+			t.Fatalf("magic %d expected cap %f, got %f", magic, wantCap, gotCap)
 		}
 	}
 }
@@ -135,21 +142,32 @@ func TestBaseline4PerMagicRiskLimitLock(t *testing.T) {
 	gate.SetNowFunc(func() time.Time { return time.Date(2026, 7, 16, 9, 5, 0, 0, time.UTC) })
 	ctx := context.Background()
 
-	// riskUSD = (0.5 / 0.001) * 0.65 * 1.0 = $325 on $50,000 => 0.65% (> 0.50%, <= 0.6844%)
-	respAllowed, err := gate.ValidateOrder(ctx, &OrderRequest{
-		Pair: "USDJPY", Direction: "BUY", LotSize: 1.0, EntryPrice: 155.0, SLPrice: 154.5,
-		AccountEquity: 50000, ContractSize: 100000, TickSize: 0.001, TickValue: 0.65, MagicNumber: 202621,
-	})
-	if err != nil || !respAllowed.Allowed {
-		t.Fatalf("expected magic 202621 allowed at 0.65%%, got allowed=%v reason=%s err=%v", respAllowed.Allowed, respAllowed.Reason, err)
-	}
-	for _, m := range []int64{0, 202611, 202622, 202623} {
+	// riskUSD = (0.5 / 0.001) * 0.65 * 1.0 = $325 on $50,000 => 0.65% (> 0.50% ceiling for ALL magics)
+	for _, m := range []int64{0, 202611, 202621, 202622, 202623} {
 		respBlocked, err := gate.ValidateOrder(ctx, &OrderRequest{
 			Pair: "USDJPY", Direction: "BUY", LotSize: 1.0, EntryPrice: 155.0, SLPrice: 154.5,
 			AccountEquity: 50000, ContractSize: 100000, TickSize: 0.001, TickValue: 0.65, MagicNumber: m,
 		})
 		if err != nil || respBlocked.Allowed || respBlocked.Reason != "risk_limit_exceeded" {
 			t.Fatalf("expected magic %d rejected at 0.65%% (risk_limit_exceeded), got allowed=%v reason=%s err=%v", m, respBlocked.Allowed, respBlocked.Reason, err)
+		}
+	}
+
+	// riskUSD = (0.4 / 0.001) * 0.60 * 1.0 = $240 on $50,000 => 0.48% (<= 0.50% for 202621, > 0.3045%/0.2955% for 202622/202623)
+	respAllowed, err := gate.ValidateOrder(ctx, &OrderRequest{
+		Pair: "USDJPY", Direction: "BUY", LotSize: 1.0, EntryPrice: 155.0, SLPrice: 154.6,
+		AccountEquity: 50000, ContractSize: 100000, TickSize: 0.001, TickValue: 0.60, MagicNumber: 202621,
+	})
+	if err != nil || !respAllowed.Allowed {
+		t.Fatalf("expected magic 202621 allowed at 0.48%%, got allowed=%v reason=%s err=%v", respAllowed.Allowed, respAllowed.Reason, err)
+	}
+	for _, m := range []int64{202622, 202623} {
+		respBlocked, err := gate.ValidateOrder(ctx, &OrderRequest{
+			Pair: "USDJPY", Direction: "BUY", LotSize: 1.0, EntryPrice: 155.0, SLPrice: 154.6,
+			AccountEquity: 50000, ContractSize: 100000, TickSize: 0.001, TickValue: 0.60, MagicNumber: m,
+		})
+		if err != nil || respBlocked.Allowed || respBlocked.Reason != "risk_limit_exceeded" {
+			t.Fatalf("expected magic %d rejected at 0.48%% (risk_limit_exceeded), got allowed=%v reason=%s err=%v", m, respBlocked.Allowed, respBlocked.Reason, err)
 		}
 	}
 }
