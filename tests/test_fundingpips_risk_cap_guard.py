@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -16,9 +16,9 @@ FUNDINGPIPS_YAML = REPO_ROOT / "config" / "cost_models_fundingpips_50k.yaml"
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert isinstance(doc, dict)
-    return doc
+    return cast(dict[str, Any], doc)
 
 
 def _read_watchdog_max_risk_pct() -> float:
@@ -61,8 +61,10 @@ def test_no_magic_override_exceeds_ssot_watchdog_ceiling() -> None:
     profiles: dict[str, dict[str, Any]] = fp_doc["baseline4_risk_profiles"]
 
     for profile_name, raw_profile in profiles.items():
-        overrides = raw_profile.get("risk_per_trade_magic_overrides") or {}
-        assert isinstance(overrides, dict)
+        raw_overrides: Any = raw_profile.get("risk_per_trade_magic_overrides")
+        overrides: dict[str, Any] = (
+            cast(dict[str, Any], raw_overrides) if isinstance(raw_overrides, dict) else {}
+        )
         for magic, override_pct in overrides.items():
             val = float(override_pct)
             assert 0.0 < val <= watchdog_cap + 1e-12, (

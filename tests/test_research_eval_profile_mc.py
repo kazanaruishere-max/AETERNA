@@ -113,6 +113,16 @@ def _make_constant_series(
 
 def test_is_inverse_vol_zero_lookahead_and_parity() -> None:
     """IS weights must match `42095fb` at avg=0.18% and remain invariant to OOS mutation."""
+    from pathlib import Path
+
+    anchor_csv = (
+        Path(__file__).resolve().parent.parent
+        / "data"
+        / "research_falsify_eda_top3"
+        / "xauusd_h4_anchor_gap_adjusted_trades.csv"
+    )
+    if not anchor_csv.is_file():
+        pytest.skip(f"gitignored research trade CSV missing in CI: {anchor_csv.name}")
     all_trades: list[MTMTrade] = []
     xau_trs, _ = _recover_xauusd_anchor_trades()
     all_trades.extend(xau_trs)

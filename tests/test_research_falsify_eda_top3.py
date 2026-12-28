@@ -396,6 +396,15 @@ def test_fixed_set_cost_stress_no_refiltering() -> None:
 
 def test_swing_10_vs_standard_5_commission_bps_parity() -> None:
     """Swing $10/lot RT MUST equal exactly 2x Standard $5/lot RT commission bps."""
+    from pathlib import Path
+
+    probe_json = (
+        Path(__file__).resolve().parent.parent
+        / "data"
+        / "fundingpips_specs_probe_report.json"
+    )
+    if not probe_json.is_file():
+        pytest.skip(f"gitignored probe JSON missing in CI: {probe_json.name}")
     sw_jpy = load_fp_simple_cost_spec("USDJPY", commission_usd_per_lot_rt=10.0)
     st_jpy = load_fp_simple_cost_spec("USDJPY", commission_usd_per_lot_rt=5.0)
     assert sw_jpy.commission_bps_rt == pytest.approx(1.0, abs=1e-6)

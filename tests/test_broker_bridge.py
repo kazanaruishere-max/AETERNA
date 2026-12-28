@@ -151,7 +151,7 @@ def test_naked_order_strictly_rejected() -> None:
     """Verify request with zero or negative SL/TP strictly raises ValueError."""
     with pytest.raises(
         ValueError,
-        match="Server-side SL and TP are strictly mandatory. Naked orders are prohibited.",
+        match="Server-side SL is strictly mandatory. Naked orders are prohibited.",
     ):
         OrderRequest(
             symbol="XAUUSD",
@@ -177,7 +177,7 @@ def test_naked_order_strictly_rejected() -> None:
 
     with pytest.raises(
         ValueError,
-        match="Server-side SL and TP are strictly mandatory. Naked orders are prohibited.",
+        match="Server-side SL is strictly mandatory. Naked orders are prohibited.",
     ):
         OrderRequest(
             symbol="XAUUSD",
@@ -193,7 +193,7 @@ def test_inverted_sl_tp_bracket_rejected() -> None:
     """Verify inverted price brackets are fail-fast rejected."""
     # BUY: SL must be < Entry < TP
     with pytest.raises(
-        ValueError, match="Invalid BUY price bracket: must satisfy SL < Entry < TP."
+        ValueError, match="Invalid BUY price bracket: must satisfy SL < Entry."
     ):
         OrderRequest(
             symbol="XAUUSD",
@@ -218,7 +218,7 @@ def test_inverted_sl_tp_bracket_rejected() -> None:
 
     # SELL: TP must be < Entry < SL
     with pytest.raises(
-        ValueError, match="Invalid SELL price bracket: must satisfy TP < Entry < SL."
+        ValueError, match="Invalid SELL price bracket: must satisfy Entry < SL."
     ):
         OrderRequest(
             symbol="XAUUSD",

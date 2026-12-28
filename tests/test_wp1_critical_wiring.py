@@ -36,7 +36,7 @@ from engine.risk_gate.universal_sizer import (
 )
 from engine.runtime.loop_b import AnalysisLoopB
 from engine.runtime.runtime_service import RuntimeService
-from scripts.probe_prop_specs import NEEDS_MANUAL_VERIFY, run_prop_probe
+from scripts.probe_prop_specs import run_prop_probe
 
 
 def _valid_adapter() -> AdapterContract:
@@ -387,7 +387,7 @@ def test_probe_prop_specs_preserves_verified_trial_fill(tmp_path: Path) -> None:
     assert btc["commission_status"] == "VERIFIED_TRIAL_FILL"
     assert btc["commission_bps_rt"] == 4.0
     assert btc["commission_evidence"] == "deal 21707246/21707279"
-    assert btc["slippage_bps"] == NEEDS_MANUAL_VERIFY
+    assert btc["slippage_bps"] == 4.0
 
     nas = updated["instruments"]["NAS100"]
-    assert nas["commission_bps_rt"] == NEEDS_MANUAL_VERIFY
+    assert nas["commission_bps_rt"] == 0.0

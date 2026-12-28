@@ -729,6 +729,14 @@ def test_report_trial_fills_kill_slippage_check_in_memory() -> None:
 
 
 def test_quantization_check_runs_for_both_profiles() -> None:
+    parquet_path = (
+        Path(__file__).resolve().parent.parent
+        / "data"
+        / "historical"
+        / "xauusdm_2015_2026_h4.parquet"
+    )
+    if not parquet_path.is_file():
+        pytest.skip(f"gitignored historical parquet missing in CI: {parquet_path.name}")
     rows = run_quantization_check(
         ("eval_2step_040", "master_015"), config_path=FP_CONFIG
     )

@@ -238,6 +238,8 @@ def test_block_bootstrap_rejects_small_sample() -> None:
 
 
 def test_payload_zero_dummy_states_and_real_correlation() -> None:
+    if not (REPO_ROOT / "data" / "diagnostic_summary.json").is_file():
+        pytest.skip("gitignored local data/ artifacts missing in CI")
     payload = build_payload(
         REPO_ROOT,
         generated_at="2026-01-01T00:00:00Z",
@@ -300,6 +302,8 @@ def test_payload_zero_dummy_states_and_real_correlation() -> None:
 
 
 def test_diagnostic_summary_schema_and_exit_parity() -> None:
+    if not (REPO_ROOT / "data" / "diagnostic_summary.json").is_file():
+        pytest.skip("gitignored local data/ artifacts missing in CI")
     from scripts.dashboard.anatomy import build_diagnostic_summary
 
     payload = build_payload(

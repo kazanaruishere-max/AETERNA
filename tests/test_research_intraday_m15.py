@@ -90,6 +90,15 @@ def _make_ds(
 
 
 def test_ssot_loader_uses_standard_5usd_rt() -> None:
+    from pathlib import Path
+
+    probe_json = (
+        Path(__file__).resolve().parent.parent
+        / "data"
+        / "fundingpips_fx_candidates_probe.json"
+    )
+    if not probe_json.is_file():
+        pytest.skip(f"gitignored probe JSON missing in CI: {probe_json.name}")
     xau = load_fundingpips_standard_spec("XAUUSD")
     eur = load_fundingpips_standard_spec("EURUSD")
     gbp = load_fundingpips_standard_spec("GBPUSD")

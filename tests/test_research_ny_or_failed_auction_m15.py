@@ -92,6 +92,15 @@ def _make_ds_from_ny(
 
 
 def test_ndx100_ssot_spec_uses_zero_comm_and_index_pts() -> None:
+    from pathlib import Path
+
+    probe_json = (
+        Path(__file__).resolve().parent.parent
+        / "data"
+        / "fundingpips_fx_candidates_probe.json"
+    )
+    if not probe_json.is_file():
+        pytest.skip(f"gitignored probe JSON missing in CI: {probe_json.name}")
     spec = load_ndx100_fundingpips_spec()
     assert spec.symbol == "NDX100"
     assert spec.contract_size == 20.0
