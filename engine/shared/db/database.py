@@ -11,12 +11,14 @@ Implements the official DDL schema with:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from engine.models import (
     BarCursorRecord,
@@ -37,6 +39,20 @@ from engine.models import (
 CANONICAL_SCHEMA_PATH = Path(__file__).resolve().parents[3] / "db" / "schema.sql"
 
 
+def format_trade_id(
+    ticket: int,
+    *,
+    broker_server: str | None = None,
+    account_login: int | None = None,
+) -> str:
+    """Build collision-free trade_id across brokers/accounts, preserving legacy MT5-<ticket>."""
+    if broker_server and broker_server.strip() and account_login is not None:
+        slug = re.sub(r"[^a-z0-9]+", "-", broker_server.strip().lower()).strip("-")
+        if slug:
+            return f"{slug}-{int(account_login)}-{int(ticket)}"
+    return f"MT5-{int(ticket)}"
+
+
 @dataclass(frozen=True)
 class InstrumentStateRecord:
     """Per-instrument spread/session state; global risk stays in system_state."""
@@ -48,6 +64,7 @@ class InstrumentStateRecord:
     spread_baseline: float
     spread_z_score: float
     last_updated_utc: str
+
 
 BASELINE_MODEL_SEED = ModelRegistryRecord(
     model_version="v1.0.0-rulebased",
@@ -92,9 +109,8 @@ class DatabaseManager:
         )
         conn.row_factory = sqlite3.Row
         try:
-            # PRAGMAs must be executed per-connection
-            conn.execute("PRAGMA journal_mode = WAL;")
-            conn.execute("PRAGMA synchronous = NORMAL;")
+            # Durable power-loss-safe PRAGMAs per-connection; WAL mode is set once in init_db().
+            conn.execute("PRAGMA synchronous = FULL;")
             conn.execute("PRAGMA busy_timeout = 5000;")
             conn.execute("PRAGMA foreign_keys = ON;")
             yield conn
@@ -124,9 +140,7 @@ class DatabaseManager:
                     "ALTER TABLE signal_observations ADD COLUMN replay_id TEXT;"
                 )
             if "regime" not in cols:
-                conn.execute(
-                    "ALTER TABLE signal_observations ADD COLUMN regime TEXT;"
-                )
+                conn.execute("ALTER TABLE signal_observations ADD COLUMN regime TEXT;")
 
         # 2. blocked_signals: origin DEFAULT 'LIVE', replay_id, idx_blocked_signals_dedup
         table_blocked = conn.execute(
@@ -144,9 +158,7 @@ class DatabaseManager:
                     "ALTER TABLE blocked_signals ADD COLUMN origin TEXT NOT NULL DEFAULT 'LIVE' CHECK (origin IN ('LIVE', 'REPLAY'));"
                 )
             if "replay_id" not in cols:
-                conn.execute(
-                    "ALTER TABLE blocked_signals ADD COLUMN replay_id TEXT;"
-                )
+                conn.execute("ALTER TABLE blocked_signals ADD COLUMN replay_id TEXT;")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_blocked_signals_dedup "
                 "ON blocked_signals(pair, timestamp_utc, strategy_selected, reason_blocked, origin);"
@@ -159,19 +171,185 @@ class DatabaseManager:
         if table_cursors is not None:
             cols = {
                 row["name"]
-                for row in conn.execute(
-                    "PRAGMA table_info(bar_cursors);"
-                ).fetchall()
+                for row in conn.execute("PRAGMA table_info(bar_cursors);").fetchall()
             }
             if "config_hash" not in cols:
+                conn.execute("ALTER TABLE bar_cursors ADD COLUMN config_hash TEXT;")
+
+        # 4. trades: broker/account isolation columns
+        table_trades = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trades';"
+        ).fetchone()
+        if table_trades is not None:
+            t_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(trades);").fetchall()
+            }
+            for col_name, col_def in (
+                ("account_login", "INTEGER"),
+                ("broker_server", "TEXT"),
+                ("trade_mode", "INTEGER"),
+                ("initial_sl", "REAL"),
+                ("partial_closed", "INTEGER NOT NULL DEFAULT 0"),
+                ("magic_number", "INTEGER"),
+            ):
+                if col_name not in t_cols:
+                    conn.execute(f"ALTER TABLE trades ADD COLUMN {col_name} {col_def};")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trades_account "
+                "ON trades(broker_server, account_login);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trades_magic ON trades(magic_number);"
+            )
+
+        # 5. system_state: account isolation + persistent equity & wall-clock heartbeat
+        table_state = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_state';"
+        ).fetchone()
+        if table_state is not None:
+            s_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(system_state);").fetchall()
+            }
+            for col_name, col_def in (
+                ("account_login", "INTEGER"),
+                ("broker_server", "TEXT"),
+                ("trade_mode", "INTEGER"),
+                ("initial_balance_usd", "REAL"),
+                ("peak_equity_usd", "REAL"),
+                ("day_open_balance_usd", "REAL"),
+                ("day_open_equity_usd", "REAL"),
+                ("day_open_utc", "TEXT"),
+                ("last_heartbeat_utc", "TEXT"),
+            ):
+                if col_name not in s_cols:
+                    conn.execute(
+                        f"ALTER TABLE system_state ADD COLUMN {col_name} {col_def};"
+                    )
+
+        # 6. market_candles: widen source CHECK to allow 'fundingpips_mt5'
+        candles_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='market_candles';"
+        ).fetchone()
+        if candles_row is not None and "fundingpips_mt5" not in str(
+            candles_row["sql"] or ""
+        ):
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
                 conn.execute(
-                    "ALTER TABLE bar_cursors ADD COLUMN config_hash TEXT;"
+                    """
+                    CREATE TABLE market_candles_new (
+                        pair TEXT NOT NULL DEFAULT 'XAUUSD',
+                        timeframe TEXT NOT NULL CHECK (timeframe IN ('M1', 'M15', 'H1', 'H4')),
+                        timestamp_utc TEXT NOT NULL,
+                        source TEXT NOT NULL CHECK (source IN ('exness_mt5', 'oanda_v20', 'fundingpips_mt5')),
+                        open REAL NOT NULL,
+                        high REAL NOT NULL,
+                        low REAL NOT NULL,
+                        close REAL NOT NULL,
+                        tick_volume INTEGER NOT NULL,
+                        PRIMARY KEY (pair, timeframe, timestamp_utc, source)
+                    );
+                    """
                 )
+                conn.execute(
+                    """
+                    INSERT INTO market_candles_new (
+                        pair, timeframe, timestamp_utc, source, open, high, low, close, tick_volume
+                    )
+                    SELECT pair, timeframe, timestamp_utc, source, open, high, low, close, tick_volume
+                    FROM market_candles;
+                    """
+                )
+                conn.execute("DROP TABLE market_candles;")
+                conn.execute("ALTER TABLE market_candles_new RENAME TO market_candles;")
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_candles_lookup "
+                    "ON market_candles(pair, timeframe, source, timestamp_utc DESC);"
+                )
+                conn.execute("COMMIT;")
+            except Exception:
+                conn.execute("ROLLBACK;")
+                raise
+
+        # 7. system_state: widen active_positions_count CHECK from IN (0, 1) to >= 0
+        # for 4-sleeve portfolio concurrency (idempotent table rebuild).
+        state_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='system_state';"
+        ).fetchone()
+        if state_sql_row is not None and re.search(
+            r"active_positions_count[^,]*in\s*\(\s*0\s*,\s*1\s*\)",
+            str(state_sql_row["sql"] or ""),
+            flags=re.IGNORECASE,
+        ):
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                conn.execute(
+                    """
+                    CREATE TABLE system_state_new (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        state TEXT NOT NULL CHECK (state IN ('NORMAL', 'PRE_NEWS_WATCH', 'PAUSED', 'RECOVERY_CHECK', 'MANUAL_OVERRIDE')),
+                        current_spread REAL NOT NULL,
+                        spread_baseline REAL NOT NULL,
+                        spread_z_score REAL NOT NULL,
+                        active_positions_count INTEGER NOT NULL CHECK (active_positions_count >= 0),
+                        equity_usd REAL NOT NULL,
+                        daily_pnl_usd REAL NOT NULL,
+                        trades_today_count INTEGER NOT NULL CHECK (trades_today_count >= 0 AND trades_today_count <= 5),
+                        last_news_event TEXT,
+                        last_updated_utc TEXT NOT NULL,
+                        account_login INTEGER,
+                        broker_server TEXT,
+                        trade_mode INTEGER,
+                        initial_balance_usd REAL,
+                        peak_equity_usd REAL,
+                        day_open_balance_usd REAL,
+                        day_open_equity_usd REAL,
+                        day_open_utc TEXT,
+                        last_heartbeat_utc TEXT
+                    );
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO system_state_new (
+                        id, state, current_spread, spread_baseline, spread_z_score,
+                        active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
+                        last_news_event, last_updated_utc, account_login, broker_server,
+                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_balance_usd,
+                        day_open_equity_usd, day_open_utc, last_heartbeat_utc
+                    )
+                    SELECT
+                        id, state, current_spread, spread_baseline, spread_z_score,
+                        active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
+                        last_news_event, last_updated_utc, account_login, broker_server,
+                        trade_mode, initial_balance_usd, peak_equity_usd, day_open_balance_usd,
+                        day_open_equity_usd, day_open_utc, last_heartbeat_utc
+                    FROM system_state;
+                    """
+                )
+                conn.execute("DROP TABLE system_state;")
+                conn.execute("ALTER TABLE system_state_new RENAME TO system_state;")
+                fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
+                if fk_errors:
+                    raise RuntimeError(
+                        f"Foreign key check failed after system_state rebuild: {fk_errors}"
+                    )
+                conn.execute("COMMIT;")
+            except Exception:
+                conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON;")
 
     def init_db(self) -> None:
         """Initialize database schema from canonical db/schema.sql and seed baseline model."""
         ddl_script = load_canonical_ddl(self.schema_path)
         with self.get_connection() as conn:
+            # Set WAL mode once at initialization to reduce per-connection lock contention.
+            conn.execute("PRAGMA journal_mode = WAL;")
             # Pre-DDL migration ensures legacy tables have required columns before index creation
             self._migrate_schema(conn)
             conn.executescript(ddl_script)
@@ -278,11 +456,15 @@ class DatabaseManager:
         INSERT INTO trades (
             trade_id, timestamp_entry_utc, timestamp_exit_utc, pair, direction,
             data_tag, state_machine_state, regime_detected, strategy_selected,
-            confidence_score, hypothesis, entry_price, exit_price, sl, tp,
-            lot_size, exit_reason, pnl_usd, pnl_pips, spread_at_entry,
-            slippage_realized, model_version_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            confidence_score, hypothesis, entry_price, exit_price, sl, initial_sl,
+            tp, lot_size, partial_closed, exit_reason, pnl_usd, pnl_pips,
+            spread_at_entry, slippage_realized, model_version_id, account_login,
+            broker_server, trade_mode, magic_number
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
+        eff_initial_sl = (
+            float(trade.initial_sl) if trade.initial_sl is not None else float(trade.sl)
+        )
         with self.get_connection() as conn:
             conn.execute(
                 query,
@@ -301,16 +483,172 @@ class DatabaseManager:
                     trade.entry_price,
                     trade.exit_price,
                     trade.sl,
+                    eff_initial_sl,
                     trade.tp,
                     trade.lot_size,
+                    int(bool(trade.partial_closed)),
                     trade.exit_reason,
                     trade.pnl_usd,
                     trade.pnl_pips,
                     trade.spread_at_entry,
                     trade.slippage_realized,
                     trade.model_version_id,
+                    trade.account_login,
+                    trade.broker_server,
+                    trade.trade_mode,
+                    trade.magic_number,
                 ),
             )
+
+    def update_trade_partial_closed(
+        self, trade_id: str, partial_closed: bool = True
+    ) -> bool:
+        """Persist partial_closed flag for a trade; returns True if a row updated."""
+        with self.get_connection() as conn:
+            cur = conn.execute(
+                "UPDATE trades SET partial_closed = ? WHERE trade_id = ?",
+                (1 if partial_closed else 0, trade_id),
+            )
+            return cur.rowcount > 0
+
+    def get_trade_by_id(self, trade_id: str) -> dict[str, Any] | None:
+        """Fetch a single trade row by trade_id."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM trades WHERE trade_id = ?", (trade_id,)
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def get_open_trades(
+        self,
+        *,
+        account_login: int | None = None,
+        broker_server: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return currently open trades optionally scoped to (broker_server, account_login)."""
+        clauses = ["(timestamp_exit_utc IS NULL OR timestamp_exit_utc = '')"]
+        params: list[Any] = []
+        if account_login is not None:
+            clauses.append("account_login = ?")
+            params.append(int(account_login))
+        if broker_server is not None and broker_server.strip():
+            clauses.append("broker_server = ?")
+            params.append(broker_server.strip())
+        query = f"SELECT * FROM trades WHERE {' AND '.join(clauses)} ORDER BY timestamp_entry_utc ASC"
+        with self.get_connection() as conn:
+            return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+    def get_trades_summary_for_utc_date(
+        self,
+        date_prefix_utc: str,
+        *,
+        account_login: int | None = None,
+        broker_server: str | None = None,
+    ) -> tuple[int, float]:
+        """Return (entries_today, closed_pnl_usd_today) for YYYY-MM-DD UTC prefix."""
+        scope_clauses: list[str] = []
+        scope_params: list[Any] = []
+        if account_login is not None:
+            scope_clauses.append("account_login = ?")
+            scope_params.append(int(account_login))
+        if broker_server is not None and broker_server.strip():
+            scope_clauses.append("broker_server = ?")
+            scope_params.append(broker_server.strip())
+        scope_sql = f" AND {' AND '.join(scope_clauses)}" if scope_clauses else ""
+        with self.get_connection() as conn:
+            count_row = conn.execute(
+                f"SELECT COUNT(*) AS c FROM trades WHERE substr(timestamp_entry_utc, 1, 10) = ?{scope_sql}",
+                [date_prefix_utc, *scope_params],
+            ).fetchone()
+            pnl_row = conn.execute(
+                f"SELECT COALESCE(SUM(pnl_usd), 0.0) AS p FROM trades "
+                f"WHERE timestamp_exit_utc IS NOT NULL AND substr(timestamp_exit_utc, 1, 10) = ?{scope_sql}",
+                [date_prefix_utc, *scope_params],
+            ).fetchone()
+            return (
+                int(count_row["c"]) if count_row is not None else 0,
+                float(pnl_row["p"]) if pnl_row is not None else 0.0,
+            )
+
+    def get_trades_summary_since_utc(
+        self,
+        start_utc: Any,
+        *,
+        account_login: int | None = None,
+        broker_server: str | None = None,
+    ) -> tuple[int, float]:
+        """Return (entries_since, closed_pnl_usd_since) for trades at or after ``start_utc``.
+
+        Parses ISO-8601 timestamps in Python so FundingPips NY 17:00 boundaries
+        (21:00 UTC EDT / 22:00 UTC EST) are immune to mixed 'Z' / '+00:00' formatting.
+        """
+        from datetime import UTC, datetime, timedelta
+
+        if isinstance(start_utc, str):
+            raw_s = start_utc.strip()
+            if raw_s.endswith("Z"):
+                raw_s = raw_s[:-1] + "+00:00"
+            cutoff = datetime.fromisoformat(raw_s)
+        else:
+            cutoff = start_utc
+        cutoff_utc = (
+            cutoff.replace(tzinfo=UTC)
+            if cutoff.tzinfo is None
+            else cutoff.astimezone(UTC)
+        )
+        date_floor = (cutoff_utc - timedelta(days=1)).strftime("%Y-%m-%d")
+        scope_clauses: list[str] = []
+        scope_params: list[Any] = []
+        if account_login is not None:
+            scope_clauses.append("account_login = ?")
+            scope_params.append(int(account_login))
+        if broker_server is not None and broker_server.strip():
+            scope_clauses.append("broker_server = ?")
+            scope_params.append(broker_server.strip())
+        scope_sql = f" AND {' AND '.join(scope_clauses)}" if scope_clauses else ""
+
+        iso_re = re.compile(
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
+        )
+
+        def _to_utc(val: Any) -> datetime | None:
+            if not isinstance(val, str):
+                return None
+            text = val.strip()
+            if not text or not iso_re.match(text):
+                return None
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            parsed = datetime.fromisoformat(text)
+            return (
+                parsed.replace(tzinfo=UTC)
+                if parsed.tzinfo is None
+                else parsed.astimezone(UTC)
+            )
+
+        with self.get_connection() as conn:
+            entry_rows = conn.execute(
+                f"SELECT timestamp_entry_utc FROM trades WHERE substr(timestamp_entry_utc, 1, 10) >= ?{scope_sql}",
+                [date_floor, *scope_params],
+            ).fetchall()
+            exit_rows = conn.execute(
+                f"SELECT timestamp_exit_utc, COALESCE(pnl_usd, 0.0) AS pnl_usd FROM trades "
+                f"WHERE timestamp_exit_utc IS NOT NULL AND timestamp_exit_utc != '' "
+                f"AND substr(timestamp_exit_utc, 1, 10) >= ?{scope_sql}",
+                [date_floor, *scope_params],
+            ).fetchall()
+        entries_count = sum(
+            1
+            for r in entry_rows
+            if (ts := _to_utc(r["timestamp_entry_utc"])) is not None
+            and ts >= cutoff_utc
+        )
+        closed_pnl = sum(
+            float(r["pnl_usd"])
+            for r in exit_rows
+            if (ts := _to_utc(r["timestamp_exit_utc"])) is not None and ts >= cutoff_utc
+        )
+        return entries_count, closed_pnl
 
     def insert_blocked_signal(self, signal: BlockedSignalRecord) -> None:
         """Insert an audit record for a blocked trading signal."""
@@ -345,8 +683,10 @@ class DatabaseManager:
         INSERT INTO system_state (
             id, state, current_spread, spread_baseline, spread_z_score,
             active_positions_count, equity_usd, daily_pnl_usd, trades_today_count,
-            last_news_event, last_updated_utc
-        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            last_news_event, last_updated_utc, account_login, broker_server,
+            trade_mode, initial_balance_usd, peak_equity_usd, day_open_balance_usd,
+            day_open_equity_usd, day_open_utc, last_heartbeat_utc
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             state = excluded.state,
             current_spread = excluded.current_spread,
@@ -357,7 +697,16 @@ class DatabaseManager:
             daily_pnl_usd = excluded.daily_pnl_usd,
             trades_today_count = excluded.trades_today_count,
             last_news_event = excluded.last_news_event,
-            last_updated_utc = excluded.last_updated_utc
+            last_updated_utc = excluded.last_updated_utc,
+            account_login = excluded.account_login,
+            broker_server = excluded.broker_server,
+            trade_mode = excluded.trade_mode,
+            initial_balance_usd = excluded.initial_balance_usd,
+            peak_equity_usd = excluded.peak_equity_usd,
+            day_open_balance_usd = excluded.day_open_balance_usd,
+            day_open_equity_usd = excluded.day_open_equity_usd,
+            day_open_utc = excluded.day_open_utc,
+            last_heartbeat_utc = excluded.last_heartbeat_utc
         """
         with self.get_connection() as conn:
             conn.execute(
@@ -373,6 +722,15 @@ class DatabaseManager:
                     state.trades_today_count,
                     state.last_news_event,
                     state.last_updated_utc,
+                    state.account_login,
+                    state.broker_server,
+                    state.trade_mode,
+                    state.initial_balance_usd,
+                    state.peak_equity_usd,
+                    state.day_open_balance_usd,
+                    state.day_open_equity_usd,
+                    state.day_open_utc,
+                    state.last_heartbeat_utc,
                 ),
             )
 
@@ -384,6 +742,7 @@ class DatabaseManager:
             row = cursor.fetchone()
             if row is None:
                 return None
+            keys = set(row.keys())
             return SystemStateRecord(
                 state=row["state"],
                 current_spread=row["current_spread"],
@@ -395,6 +754,31 @@ class DatabaseManager:
                 trades_today_count=row["trades_today_count"],
                 last_news_event=row["last_news_event"],
                 last_updated_utc=row["last_updated_utc"],
+                account_login=row["account_login"] if "account_login" in keys else None,
+                broker_server=row["broker_server"] if "broker_server" in keys else None,
+                trade_mode=row["trade_mode"] if "trade_mode" in keys else None,
+                initial_balance_usd=(
+                    row["initial_balance_usd"]
+                    if "initial_balance_usd" in keys
+                    else None
+                ),
+                peak_equity_usd=(
+                    row["peak_equity_usd"] if "peak_equity_usd" in keys else None
+                ),
+                day_open_balance_usd=(
+                    row["day_open_balance_usd"]
+                    if "day_open_balance_usd" in keys
+                    else None
+                ),
+                day_open_equity_usd=(
+                    row["day_open_equity_usd"]
+                    if "day_open_equity_usd" in keys
+                    else None
+                ),
+                day_open_utc=row["day_open_utc"] if "day_open_utc" in keys else None,
+                last_heartbeat_utc=(
+                    row["last_heartbeat_utc"] if "last_heartbeat_utc" in keys else None
+                ),
             )
 
     def set_instrument_state(self, state: InstrumentStateRecord) -> None:
@@ -735,9 +1119,7 @@ class DatabaseManager:
         with self.get_connection() as conn:
             conn.execute(query, params)
 
-    def list_replay_runs_by_status(
-        self, status: ReplayStatus
-    ) -> list[ReplayRunRecord]:
+    def list_replay_runs_by_status(self, status: ReplayStatus) -> list[ReplayRunRecord]:
         """List replay runs matching a given status in chronological order."""
         query = """
         SELECT * FROM replay_runs
@@ -856,11 +1238,7 @@ class DatabaseManager:
         updated_at_ms: int | None = None,
     ) -> None:
         """Advance bar cursor with config_hash fingerprint."""
-        now_ms = (
-            updated_at_ms
-            if updated_at_ms is not None
-            else int(time.time() * 1000)
-        )
+        now_ms = updated_at_ms if updated_at_ms is not None else int(time.time() * 1000)
         cursor = BarCursorRecord(
             symbol=symbol,
             timeframe=timeframe,

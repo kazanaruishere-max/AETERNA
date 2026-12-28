@@ -46,17 +46,22 @@ class Nas100H1NyDonchianStrategy:
         self,
         primary_df: pd.DataFrame,
         h4_df: pd.DataFrame | None = None,
+        *,
+        closed_only: bool = False,
     ) -> CalibratedSignal:
-        """Evaluate zero-lookahead on closed H1 bar (-2) within NY session hours."""
+        """Evaluate zero-lookahead on closed H1 bar (-1 when closed_only, else -2)."""
         del h4_df
         if len(primary_df) < max(self.lookback_dc + 5, 25):
             return make_no_signal(self.strategy_id)
 
-        ts_col = "timestamp_utc" if "timestamp_utc" in primary_df.columns else (
-            "time" if "time" in primary_df.columns else None
+        idx = -1 if closed_only else -2
+        ts_col = (
+            "timestamp_utc"
+            if "timestamp_utc" in primary_df.columns
+            else ("time" if "time" in primary_df.columns else None)
         )
         if ts_col is not None:
-            bar_ts = pd.to_datetime(primary_df[ts_col].iloc[-2], utc=True)
+            bar_ts = pd.to_datetime(primary_df[ts_col].iloc[idx], utc=True)
             hr = int(bar_ts.hour)
             if not (self.ny_start_hour_utc <= hr <= self.ny_end_hour_utc):
                 return make_no_signal(self.strategy_id)
@@ -68,8 +73,6 @@ class Nas100H1NyDonchianStrategy:
         atr_s = calculate_atr(h, l, c, 14)
         _, _, _, adx_s = calculate_adx(h, l, c, 14)
         up_s, _, lo_s = calculate_donchian_channel(h, l, self.lookback_dc)
-
-        idx = -2
         close_v = float(c.iloc[idx])
         atr_v = float(atr_s.iloc[idx])
         adx_v = float(adx_s.iloc[idx])

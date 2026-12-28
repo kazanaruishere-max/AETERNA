@@ -637,14 +637,15 @@ def calibrate_instrument(
 
 
 def run_calibration() -> dict[str, Any]:
-    """Execute Task Packet #6 calibration for XAUUSD and BTCUSD."""
+    """Execute Task Packet #6 calibration for XAUUSD and BTCUSD using SSOT cost models."""
+    from engine.shared.cost_model import load_cost_model
+
     rate_events = _load_rate_regime_series() if RATES_CSV.is_file() else []
     specs = [
         {
             "instrument_id": "XAUUSD",
+            "venue_symbol": "XAUUSDm",
             "path": DATA_DIR / "xauusdm_2015_2026_h4.parquet",
-            "cost_px": 0.34,
-            "is_24_7": False,
             "use_rate_dim": True,
             "axes": {
                 "lookback_dc": (16, 20, 24),
@@ -657,9 +658,8 @@ def run_calibration() -> dict[str, Any]:
         },
         {
             "instrument_id": "BTCUSD",
+            "venue_symbol": "BTCUSDm",
             "path": DATA_DIR / "btcusdt_binance_2017_2026_h4.parquet",
-            "cost_px": 12.0,
-            "is_24_7": True,
             "use_rate_dim": False,
             "axes": {
                 "lookback_dc": (16, 20, 24, 28),
@@ -674,12 +674,15 @@ def run_calibration() -> dict[str, Any]:
 
     results: dict[str, Any] = {}
     for sp in specs:
+        model = load_cost_model(str(sp["venue_symbol"]))
         df = pd.read_parquet(sp["path"])
+        med_px = float(pd.Series(pd.to_numeric(df["close"], errors="coerce")).median())
+        derived_cost_px = med_px * (model.total_roundtrip_bps / 10_000.0)
         results[sp["instrument_id"]] = calibrate_instrument(
             sp["instrument_id"],
             df,
-            cost_px=sp["cost_px"],
-            is_24_7=sp["is_24_7"],
+            cost_px=derived_cost_px,
+            is_24_7=model.is_24_7,
             axes=sp["axes"],
             use_rate_dim=sp["use_rate_dim"],
             rate_events=rate_events,

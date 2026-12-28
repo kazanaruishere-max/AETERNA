@@ -475,18 +475,31 @@ def test_e2e_regime_source_is_explicit(
 
 @pytest.mark.asyncio
 async def test_e2e_calendar_snapshot_injected_and_reasoning_blackout(
-    tmp_path: Any, caplog: pytest.LogCaptureFixture
+    tmp_path: Any,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Calendar snapshot injected via bootstrap loads events and wires blackout reasoning."""
     import json
     from pathlib import Path
+
+    from engine.runtime import news_sources
+
+    fixed_now = datetime.fromtimestamp(BAR_TS, tz=UTC)
+
+    class _FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(news_sources, "datetime", _FixedDateTime)
 
     snapshot_file = Path(tmp_path) / "mql5_calendar.json"
     snapshot_data = {
         "schema_version": 1,
         "source": "MQL5_CALENDAR",
         "source_timezone": "TRADE_SERVER",
-        "exported_at_utc": "2023-11-14T00:00:00Z",
+        "exported_at_utc": _iso_utc(BAR_TS - 600),
         "events": [
             {
                 "event_id": "ev_001",

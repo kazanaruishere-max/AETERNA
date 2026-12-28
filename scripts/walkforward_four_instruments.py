@@ -219,7 +219,7 @@ def run_walkforward(
 ) -> list[InstrumentOosResult]:
     """Run honest OOS Tier B walk-forward across all 4 instruments."""
     configs = [
-        ("xauusdm_m15.parquet", "xauusdm_h4.parquet", XAUUSD_QUANT_SPEC, 0.01, 200.0),
+        ("xauusdm_m15.parquet", "xauusdm_h4.parquet", XAUUSD_QUANT_SPEC, 0.001, 200.0),
         ("eurusdm_m15.parquet", "eurusdm_h4.parquet", EURUSD_QUANT_SPEC, 0.00001, 8.0),
         ("ustecm_m15.parquet", "ustecm_h4.parquet", NAS100_QUANT_SPEC, 0.01, 120.0),
         ("btcusdm_m15_probe.parquet", "btcusdm_h4.parquet", BTCUSD_QUANT_SPEC, 0.01, 640.0),

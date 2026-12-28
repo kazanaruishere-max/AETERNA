@@ -36,6 +36,16 @@ class CalibratedSignal:
     trail_atr_mult: float = 1.5
     max_hold_bars: int = 48
 
+    @property
+    def stop_loss(self) -> float:
+        """Loop B SignalLike compatibility alias for sl_price."""
+        return self.sl_price
+
+    @property
+    def take_profit(self) -> float:
+        """Loop B SignalLike compatibility alias for tp_price."""
+        return self.tp_price
+
 
 def make_no_signal(strategy_id: str) -> CalibratedSignal:
     return CalibratedSignal(
@@ -69,11 +79,19 @@ class XauusdH4CalibratedStrategy:
         self,
         primary_df: pd.DataFrame,
         h4_df: pd.DataFrame | None = None,
+        *,
+        closed_only: bool = False,
     ) -> CalibratedSignal:
-        """Evaluate zero-lookahead on closed bar (-2) of H4 dataframe."""
-        df = h4_df if (h4_df is not None and len(h4_df) >= 30) else primary_df
-        if len(df) < max(self.lookback_dc + 5, 25):
-            return make_no_signal(self.strategy_id)
+        """Evaluate zero-lookahead on closed H4 bar (-1 when closed_only, else -2)."""
+        min_bars = max(self.lookback_dc + 5, 25)
+        if h4_df is not None:
+            if len(h4_df) < min_bars:
+                return make_no_signal(self.strategy_id)
+            df = h4_df
+        else:
+            if len(primary_df) < min_bars:
+                return make_no_signal(self.strategy_id)
+            df = primary_df
 
         h = df["high"].astype(float)
         l = df["low"].astype(float)
@@ -83,14 +101,17 @@ class XauusdH4CalibratedStrategy:
         _, _, _, adx_s = calculate_adx(h, l, c, 14)
         up_s, _, lo_s = calculate_donchian_channel(h, l, self.lookback_dc)
 
-        idx = -2
+        idx = -1 if closed_only else -2
         close_v = float(c.iloc[idx])
         atr_v = float(atr_s.iloc[idx])
         adx_v = float(adx_s.iloc[idx])
         up_v = float(up_s.iloc[idx])
         lo_v = float(lo_s.iloc[idx])
 
-        if not all(math.isfinite(x) for x in (close_v, atr_v, adx_v, up_v, lo_v)) or atr_v <= 0.0:
+        if (
+            not all(math.isfinite(x) for x in (close_v, atr_v, adx_v, up_v, lo_v))
+            or atr_v <= 0.0
+        ):
             return make_no_signal(self.strategy_id)
 
         sig: SignalType | None = None

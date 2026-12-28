@@ -51,6 +51,9 @@ def test_order_send_with_attached_sl_tp_buy() -> None:
 
     sym_info = MagicMock()
     sym_info.filling_mode = 2  # SYMBOL_FILLING_IOC
+    sym_info.volume_min = 0.01
+    sym_info.volume_step = 0.01
+    sym_info.volume_max = 100.0
     mock_mt5.symbol_info.return_value = sym_info
 
     send_res = MagicMock()
@@ -106,6 +109,9 @@ def test_order_send_with_attached_sl_tp_sell() -> None:
 
     sym_info = MagicMock()
     sym_info.filling_mode = 1  # Only FOK supported
+    sym_info.volume_min = 0.01
+    sym_info.volume_step = 0.01
+    sym_info.volume_max = 100.0
     mock_mt5.symbol_info.return_value = sym_info
 
     send_res = MagicMock()
@@ -145,7 +151,7 @@ def test_naked_order_strictly_rejected() -> None:
     """Verify request with zero or negative SL/TP strictly raises ValueError."""
     with pytest.raises(
         ValueError,
-        match="Server-side SL and TP are strictly mandatory. Naked orders are prohibited.",
+        match="Server-side SL is strictly mandatory. Naked orders are prohibited.",
     ):
         OrderRequest(
             symbol="XAUUSD",
@@ -171,7 +177,7 @@ def test_naked_order_strictly_rejected() -> None:
 
     with pytest.raises(
         ValueError,
-        match="Server-side SL and TP are strictly mandatory. Naked orders are prohibited.",
+        match="Server-side SL is strictly mandatory. Naked orders are prohibited.",
     ):
         OrderRequest(
             symbol="XAUUSD",
@@ -186,7 +192,9 @@ def test_naked_order_strictly_rejected() -> None:
 def test_inverted_sl_tp_bracket_rejected() -> None:
     """Verify inverted price brackets are fail-fast rejected."""
     # BUY: SL must be < Entry < TP
-    with pytest.raises(ValueError, match="Invalid BUY price bracket: must satisfy SL < Entry < TP."):
+    with pytest.raises(
+        ValueError, match="Invalid BUY price bracket: must satisfy SL < Entry."
+    ):
         OrderRequest(
             symbol="XAUUSD",
             direction="BUY",
@@ -196,7 +204,9 @@ def test_inverted_sl_tp_bracket_rejected() -> None:
             tp_price=2770.0,
         )
 
-    with pytest.raises(ValueError, match="Invalid BUY price bracket: must satisfy SL < Entry < TP."):
+    with pytest.raises(
+        ValueError, match="Invalid BUY price bracket: must satisfy SL < Entry < TP."
+    ):
         OrderRequest(
             symbol="XAUUSD",
             direction="BUY",
@@ -207,7 +217,9 @@ def test_inverted_sl_tp_bracket_rejected() -> None:
         )
 
     # SELL: TP must be < Entry < SL
-    with pytest.raises(ValueError, match="Invalid SELL price bracket: must satisfy TP < Entry < SL."):
+    with pytest.raises(
+        ValueError, match="Invalid SELL price bracket: must satisfy Entry < SL."
+    ):
         OrderRequest(
             symbol="XAUUSD",
             direction="SELL",
@@ -217,7 +229,9 @@ def test_inverted_sl_tp_bracket_rejected() -> None:
             tp_price=2730.0,
         )
 
-    with pytest.raises(ValueError, match="Invalid SELL price bracket: must satisfy TP < Entry < SL."):
+    with pytest.raises(
+        ValueError, match="Invalid SELL price bracket: must satisfy TP < Entry < SL."
+    ):
         OrderRequest(
             symbol="XAUUSD",
             direction="SELL",
@@ -236,6 +250,13 @@ def test_broker_rejection_handled_gracefully() -> None:
     tick.ask = 2750.50
     tick.bid = 2750.20
     mock_mt5.symbol_info_tick.return_value = tick
+
+    sym_info = MagicMock()
+    sym_info.filling_mode = 2
+    sym_info.volume_min = 0.01
+    sym_info.volume_step = 0.01
+    sym_info.volume_max = 100.0
+    mock_mt5.symbol_info.return_value = sym_info
 
     send_res = MagicMock()
     send_res.retcode = 10013  # TRADE_RETCODE_INVALID_VOLUME
@@ -264,8 +285,17 @@ def test_broker_rejection_handled_gracefully() -> None:
 
 
 def test_lot_size_minimum_rejection() -> None:
-    """Verify lot size below 0.01 is strictly rejected."""
-    with pytest.raises(ValueError, match="Lot size must be at least 0.01."):
+    """Verify dynamic lot validation rejects non-positive lots and below-min_lot bounds."""
+    with pytest.raises(ValueError, match="strictly positive"):
+        OrderRequest(
+            symbol="XAUUSD",
+            direction="BUY",
+            lot_size=0.0,
+            entry_price=2750.0,
+            sl_price=2740.0,
+            tp_price=2770.0,
+        )
+    with pytest.raises(ValueError, match="below volume_min"):
         OrderRequest(
             symbol="XAUUSD",
             direction="BUY",
@@ -273,6 +303,8 @@ def test_lot_size_minimum_rejection() -> None:
             entry_price=2750.0,
             sl_price=2740.0,
             tp_price=2770.0,
+            min_lot=0.01,
+            lot_step=0.01,
         )
 
 
@@ -301,6 +333,12 @@ def test_order_send_returned_none_handled_gracefully() -> None:
     tick.ask = 2750.50
     tick.bid = 2750.20
     mock_mt5.symbol_info_tick.return_value = tick
+    sym_info = MagicMock()
+    sym_info.filling_mode = 2
+    sym_info.volume_min = 0.01
+    sym_info.volume_step = 0.01
+    sym_info.volume_max = 100.0
+    mock_mt5.symbol_info.return_value = sym_info
     mock_mt5.order_send.return_value = None
     mock_mt5.last_error.return_value = (-10004, "Terminal closed")
 

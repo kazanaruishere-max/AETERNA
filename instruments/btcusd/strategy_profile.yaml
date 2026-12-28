@@ -82,3 +82,27 @@ alpha_task7:
     wf_3x_r: -0.1076
     p95_max_consec_losses: 21
     note: "H1 ATR is too tight relative to 10bps/30bps CFD proportional cost; 3x stress goes negative (-0.1076R)."
+
+portfolio_sleeve_wp6:
+  source_task: WP-6-4SLEEVE-PRODUCTION-RUNTIME
+  runtime_ready: true
+  active_strategy_id: btcusd_h4_squeeze_expansion_v1
+  family: BTC_SQUEEZE_EXPANSION_V1
+  timeframe: H4
+  parameters:
+    lookback_dc: 16
+    ema_fast_period: 20
+    ema_slow_period: 50
+    sl_atr_mult: 2.0
+    tp_rr: 3.0
+    exit_mode: FIXED
+    trail_atr_mult: 0.0
+    hurst_min: 0.50
+    squeeze_lookback: 7
+    squeeze_rank_max: 0.35
+    max_hold_bars: 36
+  portfolio_allocation_ssot:
+    config_file: config/cost_models_fundingpips_50k.yaml
+    profile: adjusted_012_cons
+    risk_per_trade_pct: 0.0015
+  note: "Activated strictly as a 4-sleeve portfolio component (PORTFOLIO_SLEEVE_GATE pass on FundingPips 4.0 bps RT comm; standalone historical verdict preserved above)."

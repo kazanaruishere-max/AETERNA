@@ -34,7 +34,9 @@ def test_portfolio_mc_passes_funded_guardrails_on_diversified_streams() -> None:
     rng = np.random.default_rng(42)
     dx = rng.choice([-1.0, 2.5], size=600, p=[0.58, 0.42])
     dn = rng.choice([-1.0, 2.0], size=600, p=[0.58, 0.42])
-    mc = simulate_portfolio_mc(dx, dn, risk_xau_pct=0.25, risk_nas_pct=0.15, n_boot=400, seed=42)
+    mc = simulate_portfolio_mc(
+        dx, dn, risk_xau_pct=0.25, risk_nas_pct=0.15, n_boot=400, seed=42
+    )
     assert mc["p95_max_dd_pct"] < 6.0
     assert mc["p99_daily_loss_pct"] < 2.0
 
@@ -45,7 +47,13 @@ def test_calibrated_strategies_emit_signals_without_lookahead() -> None:
     px_xau = np.linspace(2600.0, 2700.0, n)
     px_xau[-2] = 2750.0  # Closed bar breakout
     df_xau = pd.DataFrame(
-        {"timestamp_utc": ts_xau, "open": px_xau - 2, "high": px_xau + 4, "low": px_xau - 4, "close": px_xau}
+        {
+            "timestamp_utc": ts_xau,
+            "open": px_xau - 2,
+            "high": px_xau + 4,
+            "low": px_xau - 4,
+            "close": px_xau,
+        }
     )
     sig_xau = XauusdH4CalibratedStrategy().evaluate_signal(df_xau)
     assert sig_xau.signal_type.value == "BUY"
@@ -57,7 +65,13 @@ def test_calibrated_strategies_emit_signals_without_lookahead() -> None:
     px_nas = np.linspace(21000.0, 21400.0, n)
     px_nas[-2] = 21600.0
     df_nas = pd.DataFrame(
-        {"timestamp_utc": ts_nas, "open": px_nas - 10, "high": px_nas + 25, "low": px_nas - 20, "close": px_nas}
+        {
+            "timestamp_utc": ts_nas,
+            "open": px_nas - 10,
+            "high": px_nas + 25,
+            "low": px_nas - 20,
+            "close": px_nas,
+        }
     )
     sig_nas = Nas100H1NyDonchianStrategy().evaluate_signal(df_nas)
     assert sig_nas.signal_type.value == "BUY"
@@ -68,7 +82,8 @@ def test_registry_and_probability_scaled_lot_sizing(tmp_path: Path) -> None:
     assert resolve_instrument_binding("XAUUSD").runtime_ready is True
     assert resolve_instrument_binding("NAS100").runtime_ready is True
     assert resolve_instrument_binding("EURUSD").runtime_ready is False
-    assert resolve_instrument_binding("BTCUSD").runtime_ready is False
+    assert resolve_instrument_binding("BTCUSD").runtime_ready is True
+    assert resolve_instrument_binding("USDJPY").runtime_ready is True
 
     with pytest.raises(ValueError, match="NO_ENTRY"):
         load_calibrated_runtime_risk_profile("EURUSD")
@@ -108,6 +123,7 @@ def test_registry_and_probability_scaled_lot_sizing(tmp_path: Path) -> None:
             db_manager=db,
             execution_enabled=True,
             watchdog_validator=lambda _p: {"allowed": True, "reason": "ok"},
+            use_live_symbol_info=False,
         )
         out = pipe.execute_candidate(
             ExecutionCandidate(
@@ -131,5 +147,6 @@ def test_registry_and_probability_scaled_lot_sizing(tmp_path: Path) -> None:
         lots.append(out.lot_size)
 
     # Higher probability strictly produces larger systematic lot (> 0.01 static)
+    # SSOT adjusted_012_cons: XAUUSD risk = 0.18% of $50k = $90 -> $90 / $1500 = 0.06 lot
     assert lots[0] < lots[1] < lots[2]
-    assert lots[2] >= 0.08
+    assert lots[2] == pytest.approx(0.06)

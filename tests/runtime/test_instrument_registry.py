@@ -168,8 +168,8 @@ def test_eurusd_placeholder_stays_fail_closed() -> None:
     assert binding.evaluator_factory().evaluate_signals([], []) == []
 
 
-def test_btcusd_registered_fail_closed(tmp_path: Path) -> None:
-    """BTCUSD is registered as explicit BTCUSDm placeholder but never runtime-ready."""
+def test_btcusd_registered_runtime_ready(tmp_path: Path) -> None:
+    """BTCUSD is registered with active BTC_SQUEEZE_EXPANSION_V1 evaluator (WP-6)."""
     binding = resolve_instrument_binding("BTCUSD")
     ctx = binding.context
     assert ctx.instrument_id == "BTCUSD"
@@ -180,8 +180,9 @@ def test_btcusd_registered_fail_closed(tmp_path: Path) -> None:
     assert ctx.min_lot == 0.01
     assert ctx.lot_step == 0.01
     assert ctx.pip_size == 0.01
-    assert binding.runtime_ready is False
+    assert binding.runtime_ready is True
     evaluator = binding.evaluator_factory()
+    assert isinstance(evaluator, DataFrameStrategyAdapter)
     assert evaluator.evaluate_signals([], []) == []
 
     bundle = build_runtime_bundle(
@@ -189,7 +190,7 @@ def test_btcusd_registered_fail_closed(tmp_path: Path) -> None:
         control_bot=MagicMock(),
         admin_chat_id=123456,
         db_path=str(tmp_path / "btcusd.db"),
-        strategy_evaluator=evaluator,
+        strategy_evaluator=evaluator,  # type: ignore[arg-type]
         kronos_engine=_make_mock_kronos(),  # type: ignore[arg-type]
         instrument=ctx,
     )
@@ -199,12 +200,12 @@ def test_btcusd_registered_fail_closed(tmp_path: Path) -> None:
 
 
 def test_only_calibrated_instruments_runtime_ready() -> None:
-    """Only calibrated XAUUSD and NAS100 may be runtime-ready in current registry."""
+    """Only calibrated 4-sleeve instruments may be runtime-ready in current registry."""
     import engine.runtime.instrument_registry as reg
 
     registry = reg._DEFAULT_REGISTRY  # pyright: ignore[reportPrivateUsage]
     ready = [k for k, v in registry.items() if v.runtime_ready]
-    assert ready == ["XAUUSD", "NAS100"]
+    assert ready == ["XAUUSD", "NAS100", "BTCUSD", "USDJPY"]
 
 
 @pytest.mark.parametrize("bad_id", ["UNKNOWN", "xauusd", "XAU", "BTC", "", "   "])

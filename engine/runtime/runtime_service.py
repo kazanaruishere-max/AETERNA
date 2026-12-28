@@ -15,6 +15,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from engine.analysis_engine.python.types import CandleDict
@@ -26,6 +27,10 @@ from engine.runtime.dashboard import (
     ObservationCard,
     PremiumCopyTradePublisher,
     SignalOnlyDashboard,
+)
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_at_or_after_intraday_flat_open,
 )
 
 logger = logging.getLogger("aeterna.runtime.runtime_service")
@@ -143,6 +148,9 @@ class RuntimeService:
         execution_pipeline: Any | None = None,
         premium_publisher: PremiumCopyTradePublisher | None = None,
         ledger_provider: Callable[[], Any] | None = None,
+        cost_config_path: Path | None = None,
+        spread_provider: Callable[[], float | None] | None = None,
+        confidence_provider: Callable[[str], float | None] | None = None,
     ) -> None:
         if instrument is not None:
             resolved_symbol = instrument.venue_symbol
@@ -164,6 +172,9 @@ class RuntimeService:
         self.execution_pipeline = execution_pipeline
         self.premium_publisher = premium_publisher
         self.ledger_provider = ledger_provider
+        self.cost_config_path = cost_config_path
+        self.spread_provider = spread_provider
+        self.confidence_provider = confidence_provider
         self._published_signal_ids: set[str] = set()
         logger.info(
             "POSITION_MANAGER_WIRING=%s",
@@ -213,19 +224,73 @@ class RuntimeService:
         """Run Virtual Signal Tracker and handle lifecycle logging."""
         await self.virtual_tracker.run_forever(stop_event)
 
+    async def sync_open_positions_now(self) -> tuple[int, int]:
+        """Synchronize open MT5 positions immediately (startup / post-reconnect)."""
+        if not self.execution_enabled or self.position_manager is None:
+            return 0, 0
+        if not hasattr(self.position_manager, "sync_open_positions"):
+            return 0, 0
+
+        bridge = getattr(self.position_manager, "bridge", None)
+        client = getattr(bridge, "client", None)
+        if client is None:
+            client = getattr(self.loop_a, "exness_client", None)
+        if client is None or getattr(client, "mt5", None) is None:
+            return 0, 0
+
+        mt5 = client.mt5
+        if not hasattr(mt5, "positions_get"):
+            return 0, 0
+        lock = getattr(client, "lock", None)
+        try:
+            if lock is not None:
+                with lock:
+                    raw_pos = mt5.positions_get(symbol=self.symbol)
+            else:
+                raw_pos = mt5.positions_get(symbol=self.symbol)
+        except Exception:
+            logger.exception(
+                "Failed to fetch MT5 positions for immediate sync (symbol=%s)",
+                self.symbol,
+            )
+            return 0, 0
+
+        if not isinstance(raw_pos, (list, tuple)):
+            return 0, 0
+        res: Any = self.position_manager.sync_open_positions(
+            list(cast(list[Any] | tuple[Any, ...], raw_pos)),
+            db_manager=self.db_manager,
+        )
+        if isinstance(res, tuple):
+            pair = cast(tuple[Any, Any], res)
+            return int(pair[0]), int(pair[1])
+        return 0, 0
+
     async def _run_position_manager(
         self, m15_event: asyncio.Event, stop_event: asyncio.Event
     ) -> None:
-        """Run PositionManager evaluation on M15 close when execution_enabled is True."""
+        """Run immediate startup sync, then PositionManager evaluation on M15 close."""
         if not self.execution_enabled or self.position_manager is None:
             logger.info("POSITION_MANAGER_WIRING=DISABLED")
             return
 
         logger.info("POSITION_MANAGER_WIRING=ENABLED")
+        rehydrated, untracked = await self.sync_open_positions_now()
+        logger.info(
+            "STARTUP_POSITION_SYNC symbol=%s rehydrated=%d untracked=%d",
+            self.symbol,
+            rehydrated,
+            untracked,
+        )
         while not stop_event.is_set():
             try:
                 await asyncio.wait_for(m15_event.wait(), timeout=1.0)
             except TimeoutError:
+                if not stop_event.is_set():
+                    try:
+                        await self.evaluate_intraday_flat_once()
+                    except Exception:
+                        logger.exception("Error evaluating intraday-flat force-close")
                 continue
             m15_event.clear()
             if stop_event.is_set():
@@ -243,8 +308,11 @@ class RuntimeService:
             return None
         if not hasattr(mt5, "copy_rates_from_pos"):
             return None
-        inst_id = getattr(self.instrument, "instrument_id", "")
-        tf_attr = "TIMEFRAME_H1" if inst_id == "NAS100" else "TIMEFRAME_H4"
+        from engine.runtime.instrument_registry import resolve_atr_trailing_timeframe
+
+        tf_attr = resolve_atr_trailing_timeframe(
+            self.symbol, config_path=self.cost_config_path
+        )
         tf = getattr(mt5, tf_attr, None)
         if not isinstance(tf, int):
             return None
@@ -270,7 +338,51 @@ class RuntimeService:
             return None
         return sum(trs[-14:]) / 14.0
 
-    async def evaluate_positions_once(self, bar_closed: bool = True) -> list[Any]:
+    async def evaluate_intraday_flat_once(
+        self, current_utc: datetime | None = None
+    ) -> list[Any]:
+        """Run immediate IntradayFlatSchedule force-close without waiting for M15 close."""
+        if not self.execution_enabled or self.position_manager is None:
+            return []
+        due_fn = getattr(self.position_manager, "is_intraday_flat_due", None)
+        if not callable(due_fn) or not due_fn(current_utc=current_utc):
+            return []
+
+        bridge = getattr(self.position_manager, "bridge", None)
+        client = getattr(bridge, "client", None)
+        if client is None:
+            client = getattr(self.loop_a, "exness_client", None)
+        if client is not None and getattr(client, "mt5", None) is not None:
+            mt5 = client.mt5
+            lock = getattr(client, "lock", None)
+            try:
+                if hasattr(mt5, "positions_get"):
+                    if lock is not None:
+                        with lock:
+                            raw_pos = mt5.positions_get(symbol=self.symbol)
+                    else:
+                        raw_pos = mt5.positions_get(symbol=self.symbol)
+                    if isinstance(raw_pos, (list, tuple)) and hasattr(
+                        self.position_manager, "sync_open_positions"
+                    ):
+                        self.position_manager.sync_open_positions(
+                            list(cast(list[Any] | tuple[Any, ...], raw_pos)),
+                            db_manager=self.db_manager,
+                        )
+            except Exception:
+                logger.exception(
+                    "Failed to sync MT5 positions before intraday-flat force-close"
+                )
+
+        flat_fn = getattr(self.position_manager, "evaluate_intraday_flat_only", None)
+        if callable(flat_fn):
+            res: Any = flat_fn(current_utc=current_utc)
+            return list(cast(list[Any], res)) if isinstance(res, list) else []
+        return []
+
+    async def evaluate_positions_once(
+        self, bar_closed: bool = True, current_utc: datetime | None = None
+    ) -> list[Any]:
         """Evaluate active positions via PositionManager if execution is enabled."""
         if not self.execution_enabled or self.position_manager is None:
             return []
@@ -342,9 +454,12 @@ class RuntimeService:
                     current_tick=tick,
                     symbol_info=symbol_info,
                     current_atr=current_atr,
+                    current_utc=current_utc,
                 )
             return self.position_manager.evaluate_bar_closed(
-                current_tick=tick, symbol_info=symbol_info
+                current_tick=tick,
+                symbol_info=symbol_info,
+                current_utc=current_utc,
             )
 
         results: list[Any] = []
@@ -362,7 +477,11 @@ class RuntimeService:
         for p in pos_list:
             if hasattr(self.position_manager, "evaluate_trailing_and_scaleout"):
                 res = self.position_manager.evaluate_trailing_and_scaleout(
-                    p, tick, symbol_info, bar_closed=bar_closed
+                    p,
+                    tick,
+                    symbol_info,
+                    bar_closed=bar_closed,
+                    current_utc=current_utc,
                 )
                 results.append(res)
         return results
@@ -406,7 +525,11 @@ class RuntimeService:
     ) -> None:
         """Dispatch optional Premium Copy-Trade and fail-closed ExecutionPipeline."""
         risk = abs(float(record.entry_px) - float(record.sl_px))
-        rr = abs(float(record.tp_px) - float(record.entry_px)) / risk if risk > 0.0 else 0.0
+        rr = (
+            abs(float(record.tp_px) - float(record.entry_px)) / risk
+            if risk > 0.0
+            else 0.0
+        )
         direction: Literal["BUY", "SELL"] = (
             "BUY" if str(record.order_type).upper() == "BUY" else "SELL"
         )
@@ -429,6 +552,56 @@ class RuntimeService:
             and self.execution_enabled
             and self.ledger_provider is not None
         ):
+            now_utc = datetime.now(UTC)
+            pm_sched = getattr(self.position_manager, "intraday_flat_schedule", None)
+            pipe_sched = getattr(
+                self.execution_pipeline, "intraday_flat_schedule", None
+            )
+            flat_sched = (
+                pm_sched
+                if isinstance(pm_sched, IntradayFlatSchedule)
+                else (
+                    pipe_sched if isinstance(pipe_sched, IntradayFlatSchedule) else None
+                )
+            )
+            if flat_sched is not None and is_at_or_after_intraday_flat_open(
+                int(now_utc.timestamp()), flat_sched
+            ):
+                logger.info(
+                    "ENTRY_BLOCKED_INTRADAY_FLAT signal_id=%s symbol=%s utc=%s",
+                    record.signal_id,
+                    record.symbol,
+                    now_utc.isoformat(),
+                )
+                return
+            news_state, spread_state = self._resolve_live_gate_states()
+            sm_state: Any = (
+                news_state
+                if news_state
+                in (
+                    "NORMAL",
+                    "PRE_NEWS_WATCH",
+                    "PAUSED",
+                    "RECOVERY_CHECK",
+                )
+                else "PAUSED"
+            )
+            spread_live = self._resolve_live_spread()
+            if spread_live is None:
+                logger.warning(
+                    "ENTRY_BLOCKED_SPREAD_UNAVAILABLE signal_id=%s symbol=%s",
+                    record.signal_id,
+                    record.symbol,
+                )
+                return
+            confidence_live = self._resolve_live_confidence(record.signal_id, record)
+            if confidence_live is None:
+                logger.warning(
+                    "ENTRY_BLOCKED_CONFIDENCE_UNAVAILABLE signal_id=%s symbol=%s",
+                    record.signal_id,
+                    record.symbol,
+                )
+                return
             cand = ExecutionCandidate(
                 signal_id=record.signal_id,
                 symbol=record.symbol,
@@ -438,11 +611,111 @@ class RuntimeService:
                 tp_price=float(record.tp_px),
                 strategy_id=record.strategy_id,
                 regime_detected=card.regime_bias,
-                confidence_score=70.0,
+                confidence_score=confidence_live,
                 hypothesis=f"{record.strategy_id} ({card.regime_bias})",
-                spread_at_entry=0.0,
+                spread_at_entry=spread_live,
+                state_machine_state=sm_state,
             )
-            self.execution_pipeline.execute_candidate(cand, self.ledger_provider())
+            self.execution_pipeline.execute_candidate(
+                cand,
+                self.ledger_provider(),
+                news_state=news_state,
+                spread_state=spread_state,
+                current_utc=now_utc,
+            )
+
+    def _resolve_live_spread(self) -> float | None:
+        """Resolve live bid-ask spread in price units; None when quote is unavailable/invalid."""
+        if self.spread_provider is not None:
+            raw = self.spread_provider()
+            if (
+                isinstance(raw, (int, float))
+                and not isinstance(raw, bool)
+                and math.isfinite(float(raw))
+                and float(raw) >= 0.0
+            ):
+                return float(raw)
+            return None
+
+        bridge = getattr(self.position_manager, "bridge", None)
+        client = getattr(bridge, "client", None)
+        if client is None:
+            client = getattr(self.loop_a, "exness_client", None)
+        mt5 = getattr(client, "mt5", None) if client is not None else None
+        if mt5 is None or not hasattr(mt5, "symbol_info_tick"):
+            return None
+        lock = getattr(client, "lock", None)
+        if lock is not None:
+            with lock:
+                tick = mt5.symbol_info_tick(self.symbol)
+        else:
+            tick = mt5.symbol_info_tick(self.symbol)
+        if tick is None:
+            return None
+        bid = getattr(tick, "bid", None)
+        ask = getattr(tick, "ask", None)
+        if (
+            not isinstance(bid, (int, float))
+            or not isinstance(ask, (int, float))
+            or isinstance(bid, bool)
+            or isinstance(ask, bool)
+        ):
+            return None
+        bid_f, ask_f = float(bid), float(ask)
+        if (
+            not (math.isfinite(bid_f) and math.isfinite(ask_f))
+            or bid_f <= 0.0
+            or ask_f <= 0.0
+        ):
+            return None
+        if ask_f < bid_f:
+            return None
+        return ask_f - bid_f
+
+    def _resolve_live_confidence(
+        self, signal_id: str, record: SignalObservationRecord
+    ) -> float | None:
+        """Resolve live strategy confidence_score in [0, 1]; None when unavailable/invalid."""
+        raw: Any = None
+        if self.confidence_provider is not None:
+            raw = self.confidence_provider(signal_id)
+        else:
+            getter = getattr(self.loop_b, "get_signal_confidence", None)
+            if callable(getter):
+                raw = getter(signal_id)
+            if raw is None:
+                raw = getattr(record, "confidence_score", None)
+        if (
+            isinstance(raw, (int, float))
+            and not isinstance(raw, bool)
+            and math.isfinite(float(raw))
+            and 0.0 <= float(raw) <= 1.0
+        ):
+            return float(raw)
+        return None
+
+    def _resolve_live_gate_states(self) -> tuple[str, str]:
+        """Resolve live (news_state, spread_state) fail-closed from state machine."""
+        sm = getattr(self.loop_b, "state_machine", None)
+        if sm is None:
+            sm = getattr(self.loop_a, "state_machine", None)
+        if sm is None:
+            return ("UNKNOWN", "UNKNOWN")
+        raw_state = getattr(sm, "state", None)
+        sm_state = str(raw_state).strip() if raw_state is not None else "UNKNOWN"
+        if sm_state != "NORMAL":
+            return (sm_state or "UNKNOWN", sm_state or "UNKNOWN")
+        z_score = getattr(sm, "z_score", None)
+        z_pause = getattr(sm, "z_threshold_pause", 3.0)
+        if (
+            isinstance(z_score, (int, float))
+            and not isinstance(z_score, bool)
+            and math.isfinite(float(z_score))
+            and isinstance(z_pause, (int, float))
+            and float(z_score) >= float(z_pause)
+        ):
+            return ("NORMAL", "SPIKE")
+        return ("NORMAL", "NORMAL")
 
     def _publish_card_with_optional_chart(
         self, card: ObservationCard, bar_ts: int

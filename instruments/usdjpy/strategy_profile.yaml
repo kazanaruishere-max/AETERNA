@@ -1,0 +1,56 @@
+# USDJPY Strategy Profile (WP-6 4-Sleeve Production Portfolio)
+
+metadata:
+  instrument_id: USDJPY
+  profile_version: "usdjpy-v1-arch06-ls-be-trail"
+  status: PORTFOLIO_SLEEVE_PASS
+  runtime_ready: true
+  source_task: WP-6-4SLEEVE-PRODUCTION-RUNTIME
+  source_evidence: data/usdjpy_h4_falsification.json
+  date_utc: "2026-12-23"
+
+selection_policy:
+  mode: single_active_sleeve
+  max_active_strategy: 1
+  active_strategy_id: usdjpy_h4_arch06_ls_be_trail_v1
+  variant_id: ARCH06_LONG_SHORT_BE_TRAIL_1_5
+  candidate_family: ARCH-06_TSMOM_VOL_SCALED
+
+parameters:
+  timeframe: H4
+  mom_lb: 120
+  z_thresh: 0.5
+  vol_pct_floor: 0.25
+  long_only: false
+  atr_period: 14
+  atr_rank_window: 240
+  atr_rank_min_periods: 60
+  sl_atr_mult: 2.5
+  tp_rr: 3.0
+  exit_mode: BE_TRAIL_1_5
+  trail_after_r: 1.0
+  trail_atr_mult: 1.5
+  max_hold_bars: 48
+
+portfolio_allocation_ssot:
+  config_file: config/cost_models_fundingpips_50k.yaml
+  profile: adjusted_012_cons
+  risk_per_trade_pct: 0.0015
+
+validation_summary:
+  full_2016_2026:
+    n_trades: 246
+    after_swap_1x_mean_r: 0.0451
+    after_swap_1x_pf: 1.092
+    after_swap_3x_mean_r: 0.0217
+    ann_pos_frac: 0.636
+  oos_2020_2026:
+    n_trades: 166
+    trades_per_year: 23.8
+    after_swap_1x_mean_r: 0.0579
+    after_swap_1x_pf: 1.118
+    after_swap_3x_mean_r: 0.0343
+    ann_pos_frac: 0.714
+    sleeve_gate_verdict: SLEEVE_CANDIDATE_PASS
+    standalone_gate_verdict: REJECT
+  note: "Activated as a diversifying 4-sleeve portfolio component (PORTFOLIO_SLEEVE_GATE pass, 3/3 eras positive)."
