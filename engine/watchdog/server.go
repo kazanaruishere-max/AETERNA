@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const maxOrderBodyBytes = 1 << 20 // 1 MiB safety cap
+
 // Server wraps the localhost HTTP IPC server instance.
 type Server struct {
 	cfg        *Config
@@ -72,6 +74,7 @@ func (s *Server) handleValidateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxOrderBodyBytes)
 	var req OrderRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -97,14 +100,25 @@ func (s *Server) handleValidateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleStatus reports watchdog health and lock file states.
+// handleStatus reports watchdog health, lock states, close signal, and active quotas.
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	status := map[string]any{
-		"service":           "aeterna-watchdog",
-		"status":            "RUNNING",
-		"timestamp_utc":     time.Now().UTC().Format(time.RFC3339),
-		"daily_lock_active": fileExists(s.cfg.DailyLockPath),
-		"killswitch_active": fileExists(s.cfg.KillswitchLockPath),
+		"service":                       "aeterna-watchdog",
+		"status":                        "RUNNING",
+		"timestamp_utc":                 time.Now().UTC().Format(time.RFC3339),
+		"daily_lock_active":             fileExists(s.cfg.DailyLockPath),
+		"killswitch_active":             fileExists(s.cfg.KillswitchLockPath),
+		"emergency_close_signal_active": fileExists(s.cfg.EmergencyCloseSignalPath),
+		"daily_loss_cap_pct":            s.cfg.MaxDailyLossPct,
+		"static_max_dd_pct":             s.cfg.StaticMaxDDPct,
+		"risk_per_trade_limit_pct":           s.cfg.RiskPerTradeLimitPct,
+		"risk_per_trade_magic_overrides":     s.cfg.RiskPerTradeMagicOverrides,
+		"max_concurrent_positions":           s.cfg.MaxConcurrentPositions,
+		"max_positions_per_symbol":           s.cfg.MaxPositionsPerSymbol,
+		"max_positions_per_magic":            s.cfg.MaxPositionsPerMagic,
+		"max_positions_per_symbol_overrides": s.cfg.MaxPositionsPerSymbolOverrides,
+		"daily_reset_timezone":          s.cfg.DailyResetTimezone,
+		"deadman_timeout_sec":           int(s.cfg.DeadmanTimeout.Seconds()),
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if encErr := json.NewEncoder(w).Encode(status); encErr != nil {

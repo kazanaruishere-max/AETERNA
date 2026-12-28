@@ -62,6 +62,7 @@ Memastikan seluruh kode produksi yang dibangun builder harness mana pun memenuhi
 ## FORBIDDEN CONTEXT
 - Dilarang mempercayai klaim sukses dari builder atau manusia tanpa bukti eksekusi terminal langsung.
 - Dilarang meluluskan pengujian yang hanya memuat *assertion-less tests*.
+- **ZERO-HARDCODE RULE**: Setiap parameter instrumen, broker cost/swap, exit policy, session, dan risk limit WAJIB dibaca dari SSOT config (`config/cost_models.yaml`, `config/validation_gates.yaml`, `instruments/*/adapter.yaml`, `instrument_registry.py`) dengan fail-fast jika kosong. Dilarang menulis magic number/asumsi 1 instrumen di engine atau backtester. Setiap PR/task WAJIB lolos `uv run python scripts/forensic_audit.py` tanpa pelanggaran `HARDCODE` baru.
 
 ## PROCEDURE
 1. **Scope Verification**: Jalankan `git diff --stat` (atau `gh pr diff`) untuk memastikan builder TIDAK menyentuh file di luar seksi `Scope` task packet.
@@ -77,6 +78,7 @@ Memastikan seluruh kode produksi yang dibangun builder harness mana pun memenuhi
    - Pastikan seluruh status checks CI (`Financial Golden Tests`, `Lint & Typecheck`, `Secrets Scan`) berstatus PASS/GREEN.
 7. **RTM Update Verification**: Pastikan seluruh requirement task terkait memiliki test case yang lolos.
 8. **Verdict & Blok Accountability**: Keluarkan status final rekomendasi: `MERGE_READY` atau `CHANGES_REQUESTED`.
+   - Wajib jalankan `uv run python scripts/forensic_audit.py` dan lampirkan temuan `CRITICAL`/`WARN` sebelum mengeluarkan verdict.
    *PERINGATAN KERAS*: Dilarang memanggil `gh pr merge`! Merge hanya dilakukan manual oleh Human Operator.
 
 ## OUTPUT CONTRACT

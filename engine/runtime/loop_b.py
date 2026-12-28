@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -30,13 +31,19 @@ from engine.models import (
     SignalObservationRecord,
     TradeDirection,
 )
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    is_intraday_flat_bar_close,
+)
 from engine.shared.db.database import DatabaseManager
 from engine.state_machine.state_machine import NewsStateMachine
 
 logger = logging.getLogger("aeterna.runtime.loop_b")
 
 M15_SECONDS = 900
+H1_SECONDS = 3_600
 H4_SECONDS = 14_400
+MAX_LAPTOP_GAP_SECONDS = 8 * 3_600
 FETCH_TIMEOUT_SECONDS = 1.5
 
 
@@ -66,9 +73,23 @@ class AnalysisLoopB:
         virtual_lot: float = 0.01,
         instrument: InstrumentContext | None = None,
         last_closed_bar_ts_provider: Callable[[], int | None] | None = None,
+        intraday_flat_schedule: IntradayFlatSchedule | None = None,
+        primary_timeframe: Literal["M15", "H1"] = "M15",
+        bar_lookback_h1: int = 100,
+        dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
+        allow_no_tp: bool = False,
+        bypass_kronos: bool = False,
     ) -> None:
-        if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0:
+        if bar_lookback_m15 <= 0 or bar_lookback_h4 <= 0 or bar_lookback_h1 <= 0:
             raise ValueError("bar lookbacks must be positive")
+        if primary_timeframe not in ("M15", "H1"):
+            raise ValueError(
+                f"primary_timeframe must be 'M15' or 'H1', got {primary_timeframe!r}"
+            )
+        if dedup_timeframe is not None and dedup_timeframe not in ("M15", "H1", "H4"):
+            raise ValueError(
+                f"dedup_timeframe must be 'M15', 'H1', 'H4', or None, got {dedup_timeframe!r}"
+            )
         if min_rr_ratio <= 0.0:
             raise ValueError(f"min_rr_ratio must be positive, got {min_rr_ratio}")
         if virtual_lot <= 0.0:
@@ -89,11 +110,24 @@ class AnalysisLoopB:
         self.instrument: InstrumentContext | None = instrument
         self.symbol: str = resolved_symbol
         self.bar_lookback_m15 = int(bar_lookback_m15)
+        self.bar_lookback_h1 = int(bar_lookback_h1)
         self.bar_lookback_h4 = int(bar_lookback_h4)
+        self.primary_timeframe: Literal["M15", "H1"] = primary_timeframe
+        self.dedup_timeframe: Literal["M15", "H1", "H4"] = (
+            dedup_timeframe if dedup_timeframe is not None else primary_timeframe
+        )
         self.min_rr_ratio = float(min_rr_ratio)
         self.virtual_lot = float(virtual_lot)
         self.strategy_id = type(strategy_evaluator).__name__
         self.last_closed_bar_ts_provider = last_closed_bar_ts_provider
+        self.intraday_flat_schedule = intraday_flat_schedule
+        self.allow_no_tp = bool(allow_no_tp)
+        self.bypass_kronos = bool(bypass_kronos)
+        self._signal_confidence: dict[str, float] = {}
+
+    def get_signal_confidence(self, signal_id: str) -> float | None:
+        """Return live strategy confidence_score in [0, 1] recorded for signal_id, if any."""
+        return self._signal_confidence.get(signal_id)
 
     async def run_once(self, bar_ts: int) -> SignalObservationRecord | None:
         """Evaluate one closed M15 bar exactly once; None when gated or duplicate.
@@ -108,25 +142,65 @@ class AnalysisLoopB:
             )
             return None
 
+        if self.intraday_flat_schedule is not None and is_intraday_flat_bar_close(
+            bar_ts, M15_SECONDS, self.intraday_flat_schedule
+        ):
+            self._record_blocked(
+                bar_ts,
+                "low_liquidity_extreme",
+                "LONG",
+                0.0,
+                "intraday_flat_cutoff_active",
+            )
+            self._advance_cursor(bar_ts)
+            return None
+
+        dedup_cutoff: int | None = None
+        if self.dedup_timeframe == "H1":
+            dedup_cutoff = (
+                (bar_ts + M15_SECONDS) // H1_SECONDS
+            ) * H1_SECONDS - H1_SECONDS
+        elif self.dedup_timeframe == "H4":
+            dedup_cutoff = (
+                (bar_ts + M15_SECONDS) // H4_SECONDS
+            ) * H4_SECONDS - H4_SECONDS
+
+        if dedup_cutoff is not None and self._is_tf_processed(
+            self.dedup_timeframe, dedup_cutoff
+        ):
+            logger.debug(
+                "bar skipped symbol=%s bar_ts=%d dedup_tf=%s cutoff=%d reason=tf_cursor",
+                self.symbol,
+                bar_ts,
+                self.dedup_timeframe,
+                dedup_cutoff,
+            )
+            self._advance_cursor(bar_ts)
+            return None
+
         context = await self._load_context(bar_ts)
         if context is None:
             self._advance_cursor(bar_ts)
             return None
 
-        m15_candles, h4_candles = context
+        primary_candles, h4_candles = context
+        advance_dedup = False
         try:
             regime = self.kronos_engine.infer_regime(h4_candles)
             if not self._regime_gate_passes(bar_ts, regime):
                 return None
+            advance_dedup = True
             state_gate = self._state_gate()
             if state_gate is not None:
                 self._record_blocked(
                     bar_ts, state_gate, "LONG", 0.0, "signal=not_evaluated"
                 )
                 return None
-            observation = self._evaluate(bar_ts, m15_candles, h4_candles)
+            observation = self._evaluate(bar_ts, primary_candles, h4_candles)
         finally:
             self._advance_cursor(bar_ts)
+            if advance_dedup and dedup_cutoff is not None:
+                self._advance_tf_cursor(self.dedup_timeframe, dedup_cutoff)
 
         if observation is None:
             return None
@@ -173,6 +247,22 @@ class AnalysisLoopB:
                     closed_bar_ts,
                 )
                 continue
+            cursor = self.db_manager.get_bar_cursor(self.symbol, "M15")
+            if (
+                cursor is not None
+                and (closed_bar_ts - cursor.last_closed_bar_ts) > MAX_LAPTOP_GAP_SECONDS
+            ):
+                gap_s = closed_bar_ts - cursor.last_closed_bar_ts
+                logger.warning(
+                    "GAP_TOO_LARGE_RUNTIME symbol=%s last_cursor_ts=%d fresh_bar_ts=%d gap_seconds=%d "
+                    "— resetting cursor to fresh bar without triggering stale entry",
+                    self.symbol,
+                    cursor.last_closed_bar_ts,
+                    closed_bar_ts,
+                    gap_s,
+                )
+                self._advance_cursor(closed_bar_ts)
+                continue
             try:
                 await self.run_once(closed_bar_ts)
             except Exception:
@@ -213,49 +303,61 @@ class AnalysisLoopB:
         return None
 
     def _fetch_context(self, bar_ts: int) -> tuple[list[CandleDict], list[CandleDict]]:
-        """Read both timeframes under the MT5 RLock and exclude forming bars.
+        """Read primary (M15 or H1) and H4 timeframes under MT5 RLock, excluding forming bars.
 
         bar_ts is the open-time of the last closed M15 bar.
 
         M15 cutoff  = bar_ts           (include closed bar, exclude forming)
+        H1  cutoff  = last H1 open-time whose bar is fully closed at bar_ts
+                    = ((bar_ts + M15_SECONDS) // H1_SECONDS) * H1_SECONDS
+                      - H1_SECONDS
         H4  cutoff  = last H4 open-time whose bar is fully closed at bar_ts
                     = ((bar_ts + M15_SECONDS) // H4_SECONDS) * H4_SECONDS
                       - H4_SECONDS
         """
         h4_cutoff = ((bar_ts + M15_SECONDS) // H4_SECONDS) * H4_SECONDS - H4_SECONDS
+        if self.primary_timeframe == "H1":
+            primary_cutoff = (
+                (bar_ts + M15_SECONDS) // H1_SECONDS
+            ) * H1_SECONDS - H1_SECONDS
+            primary_lookback = self.bar_lookback_h1
+        else:
+            primary_cutoff = bar_ts
+            primary_lookback = self.bar_lookback_m15
 
         # Request one extra bar: the exchange always returns the forming bar too.
         with self.exness_client.lock:
-            m15_records = self.exness_client.fetch_recent_candles(
-                "M15", self.bar_lookback_m15 + 1
+            primary_records = self.exness_client.fetch_recent_candles(
+                self.primary_timeframe, primary_lookback + 1
             )
             h4_records = self.exness_client.fetch_recent_candles(
                 "H4", self.bar_lookback_h4 + 1
             )
 
-        m15_cutoff_str = _iso_utc(bar_ts)
+        primary_cutoff_str = _iso_utc(primary_cutoff)
         h4_cutoff_str = _iso_utc(h4_cutoff)
 
-        m15_candles = [
+        primary_candles = [
             _to_candle_dict(candle)
-            for candle in m15_records
-            if candle.timestamp_utc <= m15_cutoff_str
-        ][-self.bar_lookback_m15 :]
+            for candle in primary_records
+            if candle.timestamp_utc <= primary_cutoff_str
+        ][-primary_lookback:]
         h4_candles = [
             _to_candle_dict(candle)
             for candle in h4_records
             if candle.timestamp_utc <= h4_cutoff_str
         ][-self.bar_lookback_h4 :]
 
-        if len(m15_candles) < self.bar_lookback_m15:
+        if len(primary_candles) < primary_lookback:
             raise ValueError(
-                f"insufficient M15 candles: {len(m15_candles)} < {self.bar_lookback_m15}"
+                f"insufficient {self.primary_timeframe} candles: "
+                f"{len(primary_candles)} < {primary_lookback}"
             )
-        if len(h4_candles) != self.bar_lookback_h4:
+        if not self.bypass_kronos and len(h4_candles) != self.bar_lookback_h4:
             raise ValueError(
                 f"H4 window must be exactly {self.bar_lookback_h4}, got {len(h4_candles)}"
             )
-        return m15_candles, h4_candles
+        return primary_candles, h4_candles
 
     def _regime_gate_passes(self, bar_ts: int, regime: ModelInferenceResult) -> bool:
         """Kronos must certify its own context window before any evaluation."""
@@ -278,10 +380,12 @@ class AnalysisLoopB:
     def _state_gate(self) -> BlockedReason | None:
         """Map the news state machine to the blocking audit reason, if any."""
         state = self.state_machine.state
-        if state == "PAUSED":
+        if state in ("PAUSED", "RECOVERY_CHECK"):
             return "state_machine_paused"
         if state == "PRE_NEWS_WATCH":
             return "state_machine_pre_news"
+        if state != "NORMAL":
+            return "state_machine_paused"
         return None
 
     def _evaluate(
@@ -296,22 +400,34 @@ class AnalysisLoopB:
             order_type = _extract_order_type(signal.signal_type)
             if order_type is None:
                 continue
-            if signal.stop_loss <= 0.0 or signal.take_profit <= 0.0:
+            if signal.stop_loss <= 0.0:
                 continue
-            risk = abs(signal.entry_price - signal.stop_loss)
-            reward = abs(signal.take_profit - signal.entry_price)
-            rr_ratio = reward / risk if risk > 0.0 else 0.0
-            if rr_ratio < self.min_rr_ratio:
-                self._record_blocked(
-                    bar_ts,
-                    # No dedicated schema reason exists for a sub-floor R:R.
-                    "stale_signal_expired",
-                    _direction(order_type),
-                    signal.entry_price,
-                    f"gate=min_rr rr_ratio={rr_ratio:.2f} min_rr={self.min_rr_ratio:.2f}",
-                )
+            if not self.allow_no_tp and signal.take_profit <= 0.0:
                 continue
-            return self._build_observation(bar_ts, signal, order_type)
+            if not (self.allow_no_tp and signal.take_profit <= 0.0):
+                risk = abs(signal.entry_price - signal.stop_loss)
+                reward = abs(signal.take_profit - signal.entry_price)
+                rr_ratio = reward / risk if risk > 0.0 else 0.0
+                if rr_ratio < self.min_rr_ratio:
+                    self._record_blocked(
+                        bar_ts,
+                        # No dedicated schema reason exists for a sub-floor R:R.
+                        "stale_signal_expired",
+                        _direction(order_type),
+                        signal.entry_price,
+                        f"gate=min_rr rr_ratio={rr_ratio:.2f} min_rr={self.min_rr_ratio:.2f}",
+                    )
+                    continue
+            obs = self._build_observation(bar_ts, signal, order_type)
+            raw_conf = getattr(signal, "confidence_score", None)
+            if (
+                isinstance(raw_conf, (int, float))
+                and not isinstance(raw_conf, bool)
+                and math.isfinite(float(raw_conf))
+                and 0.0 <= float(raw_conf) <= 1.0
+            ):
+                self._signal_confidence[obs.signal_id] = float(raw_conf)
+            return obs
         return None
 
     def _build_observation(
@@ -342,8 +458,19 @@ class AnalysisLoopB:
         entry_px: float,
         details: str,
     ) -> None:
-        """Audit a suppressed bar without touching system state."""
-        state = self.db_manager.get_system_state()
+        """Audit a suppressed bar reading per-instrument spread state (never stale singleton)."""
+        spread_val = 0.0
+        if self.instrument is not None and hasattr(
+            self.db_manager, "get_instrument_state"
+        ):
+            inst_state = self.db_manager.get_instrument_state(
+                self.instrument.instrument_id, self.instrument.venue_id
+            )
+            if inst_state is not None:
+                spread_val = inst_state.current_spread
+        if spread_val == 0.0:
+            state = self.db_manager.get_system_state()
+            spread_val = state.current_spread if state is not None else 0.0
         self.db_manager.insert_blocked_signal(
             BlockedSignalRecord(
                 timestamp_utc=_iso_utc(bar_ts),
@@ -353,7 +480,7 @@ class AnalysisLoopB:
                 reason_blocked=reason,
                 confidence_at_time=0.0,
                 would_be_entry_price=entry_px,
-                current_spread=state.current_spread if state is not None else 0.0,
+                current_spread=spread_val,
                 details=f"bar_ts={bar_ts} {details}",
             )
         )
@@ -363,6 +490,13 @@ class AnalysisLoopB:
         cursor = self.db_manager.get_bar_cursor(self.symbol, "M15")
         return cursor is not None and cursor.last_closed_bar_ts >= bar_ts
 
+    def _is_tf_processed(
+        self, timeframe: Literal["M15", "H1", "H4"], closed_bar_ts: int
+    ) -> bool:
+        """True when this closed timeframe bar (or a newer one) was already evaluated."""
+        cursor = self.db_manager.get_bar_cursor(self.symbol, timeframe)
+        return cursor is not None and cursor.last_closed_bar_ts >= closed_bar_ts
+
     def _advance_cursor(self, bar_ts: int) -> None:
         """Persist the restart-safe cursor after every evaluation attempt."""
         self.db_manager.advance_bar_cursor(
@@ -370,6 +504,19 @@ class AnalysisLoopB:
                 symbol=self.symbol,
                 timeframe="M15",
                 last_closed_bar_ts=bar_ts,
+                updated_at_ms=int(time.time() * 1000),
+            )
+        )
+
+    def _advance_tf_cursor(
+        self, timeframe: Literal["M15", "H1", "H4"], closed_bar_ts: int
+    ) -> None:
+        """Persist the restart-safe higher-timeframe cursor after regime-certified evaluation."""
+        self.db_manager.advance_bar_cursor(
+            BarCursorRecord(
+                symbol=self.symbol,
+                timeframe=timeframe,
+                last_closed_bar_ts=closed_bar_ts,
                 updated_at_ms=int(time.time() * 1000),
             )
         )
@@ -394,7 +541,9 @@ def _to_candle_dict(candle: CandleRecord) -> CandleDict:
 
 def _extract_order_type(raw_signal_type: Any) -> Literal["BUY", "SELL"] | None:
     """Normalize a string or enum-like signal_type to BUY/SELL; None otherwise."""
-    value = raw_signal_type.value if hasattr(raw_signal_type, "value") else raw_signal_type
+    value = (
+        raw_signal_type.value if hasattr(raw_signal_type, "value") else raw_signal_type
+    )
     if not isinstance(value, str):
         return None
     if value == "BUY":

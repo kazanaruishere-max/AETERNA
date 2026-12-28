@@ -37,8 +37,10 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_price REAL NOT NULL,
     exit_price REAL,
     sl REAL NOT NULL,
+    initial_sl REAL,
     tp REAL NOT NULL,
     lot_size REAL NOT NULL CHECK (lot_size >= 0.01),
+    partial_closed INTEGER NOT NULL DEFAULT 0 CHECK (partial_closed IN (0, 1)),
     exit_reason TEXT CHECK (exit_reason IS NULL OR exit_reason IN (
         'sl_hit', 'tp_hit', 'trailing_hit', 'partial_close', 
         'time_invalidation', 'regime_invalidation', 'pre_rollover_force', 'manual_emergency'
@@ -48,11 +50,16 @@ CREATE TABLE IF NOT EXISTS trades (
     spread_at_entry REAL NOT NULL,
     slippage_realized REAL,
     model_version_id TEXT NOT NULL,
+    account_login INTEGER,
+    broker_server TEXT,
+    trade_mode INTEGER,
+    magic_number INTEGER,
     FOREIGN KEY (model_version_id) REFERENCES model_registry(model_version) ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_trades_timestamp ON trades(timestamp_entry_utc);
 CREATE INDEX IF NOT EXISTS idx_trades_tag ON trades(data_tag);
+CREATE INDEX IF NOT EXISTS idx_trades_account ON trades(broker_server, account_login);
 
 -- --------------------------------------------------------------------
 -- 3. Blocked Signals Audit
@@ -90,7 +97,7 @@ CREATE TABLE IF NOT EXISTS market_candles (
     pair TEXT NOT NULL DEFAULT 'XAUUSD',
     timeframe TEXT NOT NULL CHECK (timeframe IN ('M1', 'M15', 'H1', 'H4')),
     timestamp_utc TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('exness_mt5', 'oanda_v20')),
+    source TEXT NOT NULL CHECK (source IN ('exness_mt5', 'oanda_v20', 'fundingpips_mt5')),
     open REAL NOT NULL,
     high REAL NOT NULL,
     low REAL NOT NULL,
@@ -111,12 +118,21 @@ CREATE TABLE IF NOT EXISTS system_state (
     current_spread REAL NOT NULL,
     spread_baseline REAL NOT NULL,
     spread_z_score REAL NOT NULL,
-    active_positions_count INTEGER NOT NULL CHECK (active_positions_count IN (0, 1)),
+    active_positions_count INTEGER NOT NULL CHECK (active_positions_count >= 0),
     equity_usd REAL NOT NULL,
     daily_pnl_usd REAL NOT NULL,
     trades_today_count INTEGER NOT NULL CHECK (trades_today_count >= 0 AND trades_today_count <= 5),
     last_news_event TEXT,
-    last_updated_utc TEXT NOT NULL
+    last_updated_utc TEXT NOT NULL,
+    account_login INTEGER,
+    broker_server TEXT,
+    trade_mode INTEGER,
+    initial_balance_usd REAL,
+    peak_equity_usd REAL,
+    day_open_balance_usd REAL,
+    day_open_equity_usd REAL,
+    day_open_utc TEXT,
+    last_heartbeat_utc TEXT
 );
 
 -- --------------------------------------------------------------------

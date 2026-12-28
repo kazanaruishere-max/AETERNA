@@ -71,3 +71,6 @@ Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan
 
 ## ESCALATION
 Jika drawdown hari berjalan mencapai 2.0% atau drawdown kumulatif mencapai 10.0%, segera terbitkan instruksi `TRIGGER_HARD_KILLSWITCH` untuk mematikan seluruh izin entry baru dan mengirim alert darurat.
+
+## ZERO-HARDCODE RULE
+Setiap parameter instrumen, broker cost/swap, exit policy, session, dan risk limit WAJIB dibaca dari SSOT config (`config/cost_models.yaml`, `config/validation_gates.yaml`, `instruments/*/adapter.yaml`, `instrument_registry.py`) dengan fail-fast jika kosong. Dilarang menulis magic number/asumsi 1 instrumen di engine atau backtester. Setiap PR/task WAJIB lolos `uv run python scripts/forensic_audit.py` tanpa pelanggaran `HARDCODE` baru.

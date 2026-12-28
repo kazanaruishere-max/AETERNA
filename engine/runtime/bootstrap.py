@@ -17,6 +17,7 @@ Tier: Tier A
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 
@@ -46,7 +47,7 @@ from engine.models.kronos.inference import KronosH4RegimeEngine
 from engine.runtime.dashboard import PremiumCopyTradePublisher, SignalOnlyDashboard
 from engine.runtime.loop_a import FastTickLoopA
 from engine.runtime.loop_b import AnalysisLoopB
-from engine.runtime.news_sources import load_calendar_snapshot
+from engine.runtime.news_sources import load_calendar_snapshot_result
 from engine.runtime.restart_replay import (
     ReplaySummary,
     RestartReplayConfig,
@@ -54,6 +55,11 @@ from engine.runtime.restart_replay import (
 )
 from engine.runtime.runtime_service import RuntimeService
 from engine.runtime.virtual_tracker import VirtualSignalTracker
+from engine.shared.cost_model import (
+    IntradayFlatSchedule,
+    load_cost_model,
+    resolve_cost_config_path,
+)
 from engine.shared.db.database import DatabaseManager
 from engine.state_machine.news_filter import NewsCalendarFilter
 from engine.state_machine.spread_filter import SpreadFilter
@@ -116,7 +122,11 @@ class DataFrameStrategyAdapter:
         try:
             m15_df = _candle_dicts_to_df(m15_candles)
             h4_df = _candle_dicts_to_df(h4_candles)
-            signal = self._strategy.evaluate_signal(m15_df, h4_df)
+            sig_params = inspect.signature(self._strategy.evaluate_signal).parameters
+            if "closed_only" in sig_params:
+                signal = self._strategy.evaluate_signal(m15_df, h4_df, closed_only=True)
+            else:
+                signal = self._strategy.evaluate_signal(m15_df, h4_df)
             signal_type = getattr(signal, "signal_type", None)
             signal_value = getattr(signal_type, "value", signal_type)
             if signal_value == "NO_SIGNAL":
@@ -286,10 +296,16 @@ class ReplayGatedLoopB(AnalysisLoopB):
         if self.replay_engine is not None:
             summary = await asyncio.to_thread(self.replay_engine.run_recovery)
             self.replay_summary = summary
-            if summary.status in (
+            if summary.status == "GAP_TOO_LARGE":
+                logger.warning(
+                    "LOOP_B_GAP_TOO_LARGE_RESUMED symbol=%s missed_count=%d error=%s",
+                    self.symbol,
+                    summary.missed_count,
+                    summary.error_text,
+                )
+            elif summary.status in (
                 "BLOCKED",
                 "INTERRUPTED",
-                "GAP_TOO_LARGE",
                 "CONFIG_DRIFT",
                 "MISSING_CANDLES",
                 "NEGATIVE_GAP",
@@ -389,6 +405,43 @@ class _DeterministicH4RegimeMemo:
         return getattr(self._inner, name)
 
 
+class _BypassKronosRegimeEngine:
+    """Explicit Kronos bypass for BASELINE_4 deterministic sleeves.
+
+    Certifies chronological ordering without loading ``kronos_h4.onnx`` and without
+    enforcing the 512-bar H4 context window requirement. Non-BASELINE_4 paths keep
+    ``KronosH4RegimeEngine`` unchanged.
+    """
+
+    model_id = "bypass-baseline4"
+
+    def validate_context_window(self, candles: list[CandleDict]) -> bool:
+        for i in range(len(candles) - 1):
+            t_curr = candles[i].get("timestamp_utc")
+            t_next = candles[i + 1].get("timestamp_utc")
+            if not t_curr or not t_next or t_curr >= t_next:
+                return False
+        return True
+
+    def infer_regime(self, context_candles: list[CandleDict]) -> Any:
+        from engine.analysis_engine.python.types import ModelInferenceResult
+
+        ts = context_candles[-1]["timestamp_utc"] if context_candles else ""
+        return ModelInferenceResult(
+            model_id=self.model_id,
+            timestamp_utc=ts,
+            regime="RANGING",
+            confidence=1.0,
+            probabilities={
+                "BULLISH_TRENDING": 0.0,
+                "BEARISH_TRENDING": 0.0,
+                "RANGING": 1.0,
+            },
+            context_candles_count=len(context_candles),
+            temporal_assertion_passed=self.validate_context_window(context_candles),
+        )
+
+
 def _build_loops_and_tracker(
     exness_client: ExnessClient,
     state_machine: NewsStateMachine,
@@ -401,6 +454,12 @@ def _build_loops_and_tracker(
     replay_engine: RestartReplayEngine | None = None,
     replay_gate: asyncio.Event | None = None,
     regime_memo: _DeterministicH4RegimeMemo | None = None,
+    intraday_flat_schedule: IntradayFlatSchedule | None = None,
+    primary_timeframe: Literal["M15", "H1"] = "M15",
+    bar_lookback_h1: int = 100,
+    dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
+    allow_no_tp: bool = False,
+    bypass_kronos: bool = False,
 ) -> tuple[FastTickLoopA, AnalysisLoopB, VirtualSignalTracker]:
     """Instantiate Loop A, Loop B, and VirtualSignalTracker with Kronos memo."""
     m15_event = asyncio.Event()
@@ -429,6 +488,12 @@ def _build_loops_and_tracker(
         instrument=instrument,
         replay_engine=replay_engine,
         replay_gate=replay_gate,
+        intraday_flat_schedule=intraday_flat_schedule,
+        primary_timeframe=primary_timeframe,
+        bar_lookback_h1=bar_lookback_h1,
+        dedup_timeframe=dedup_timeframe,
+        allow_no_tp=allow_no_tp,
+        bypass_kronos=bypass_kronos,
     )
     loop_b.last_closed_bar_ts_provider = lambda: loop_a.last_closed_bar_ts
     tracker = VirtualSignalTracker(
@@ -470,6 +535,12 @@ def build_runtime_bundle(
     execution_pipeline: Any | None = None,
     premium_publisher: PremiumCopyTradePublisher | None = None,
     ledger_provider: Callable[[], Any] | None = None,
+    cost_config_path: str | Path | None = None,
+    primary_timeframe: Literal["M15", "H1"] = "M15",
+    bar_lookback_h1: int = 100,
+    dedup_timeframe: Literal["M15", "H1", "H4"] | None = None,
+    allow_no_tp: bool = False,
+    bypass_kronos: bool = False,
 ) -> RuntimeBundle:
     """Compose and return the immutable signal-only RuntimeBundle.
 
@@ -490,6 +561,16 @@ def build_runtime_bundle(
         "POSITION_MANAGER_WIRING=%s",
         "ENABLED" if execution_enabled else "DISABLED",
     )
+    effective_cost_path = resolve_cost_config_path(cost_config_path)
+    resolved_intraday_flat: IntradayFlatSchedule | None = None
+    resolved_exit_profile: tuple[str, float, int] | None = None
+    if instrument is not None:
+        resolved_exit_profile = PositionManager.resolve_exit_profile_from_config(
+            symbol, config_path=effective_cost_path
+        )
+        resolved_intraday_flat = load_cost_model(
+            symbol, config_path=effective_cost_path
+        ).execution_profile.intraday_flat
     news_filter = _build_news_filter(
         events=news_events,
         calendar_snapshot_path=calendar_snapshot_path,
@@ -505,7 +586,11 @@ def build_runtime_bundle(
         news_filter=news_filter,
         db_manager=db_manager,
     )
-    effective_kronos = _build_kronos(kronos_engine, model_path)
+    if bypass_kronos:
+        effective_kronos: KronosInferenceEngine = _BypassKronosRegimeEngine()
+        logger.info("KRONOS_GATE=BYPASSED_BASELINE4")
+    else:
+        effective_kronos = _build_kronos(kronos_engine, model_path)
     kronos_memo = _KronosRegimeMemoWrapper(effective_kronos)
     regime_memo = _DeterministicH4RegimeMemo(kronos_memo)
     logger.info("REGIME_SOURCE=DETERMINISTIC_ADX14_EMA50_200")
@@ -553,6 +638,12 @@ def build_runtime_bundle(
         replay_engine=effective_replay_engine,
         replay_gate=replay_gate,
         regime_memo=regime_memo,
+        intraday_flat_schedule=resolved_intraday_flat,
+        primary_timeframe=primary_timeframe,
+        bar_lookback_h1=bar_lookback_h1,
+        dedup_timeframe=dedup_timeframe,
+        allow_no_tp=allow_no_tp,
+        bypass_kronos=bypass_kronos,
     )
 
     dashboard = SignalOnlyDashboard(
@@ -574,10 +665,8 @@ def build_runtime_bundle(
         effective_position_manager = position_manager
     else:
         bridge = ExnessBrokerBridge(client=exness_client)
-        if instrument is not None:
-            exit_mode, trail_atr_mult, max_hold_m15 = (
-                PositionManager.resolve_exit_profile(instrument.strategy_id)
-            )
+        if instrument is not None and resolved_exit_profile is not None:
+            exit_mode, trail_atr_mult, max_hold_m15 = resolved_exit_profile
             effective_position_manager = PositionManager(
                 bridge=bridge,
                 price_digits=_resolve_price_digits(instrument.tick_size),
@@ -587,9 +676,16 @@ def build_runtime_bundle(
                 time_invalidation_bars=max_hold_m15,
                 exit_mode=exit_mode,
                 trail_atr_mult=trail_atr_mult,
+                news_filter=news_filter,
+                intraday_flat_schedule=resolved_intraday_flat,
+                symbol=symbol,
             )
         else:
-            effective_position_manager = PositionManager(bridge=bridge)
+            effective_position_manager = PositionManager(
+                bridge=bridge,
+                news_filter=news_filter,
+                symbol=symbol,
+            )
 
     runtime = RuntimeService(
         loop_a=loop_a,
@@ -606,6 +702,7 @@ def build_runtime_bundle(
         execution_pipeline=execution_pipeline,
         premium_publisher=premium_publisher,
         ledger_provider=ledger_provider,
+        cost_config_path=effective_cost_path,
     )
 
     return RuntimeBundle(
@@ -663,25 +760,43 @@ def _build_news_filter(
     events: Sequence[datetime] | None = None,
     calendar_snapshot_path: str | None = None,
 ) -> NewsCalendarFilter:
-    """Create NewsCalendarFilter; log NEWS_SOURCE and NEWS_EVENT_COUNT."""
+    """Create NewsCalendarFilter; fail closed when snapshot is invalid/stale/expired."""
     all_events: list[datetime] = []
     has_snapshot = False
+    fail_closed = False
+    fail_closed_reason: str | None = None
 
     if calendar_snapshot_path is not None:
-        snapshot_events = load_calendar_snapshot(calendar_snapshot_path)
-        all_events.extend(snapshot_events)
+        snapshot_res = load_calendar_snapshot_result(calendar_snapshot_path)
+        all_events.extend(snapshot_res.events)
         has_snapshot = True
+        if snapshot_res.is_fail_closed:
+            fail_closed = True
+            fail_closed_reason = snapshot_res.reason
 
     if events is not None:
         all_events.extend(events)
+        if all_events and fail_closed_reason == "all_events_expired":
+            fail_closed = False
+            fail_closed_reason = None
 
     if not all_events and not has_snapshot and events is None:
         logger.info("NEWS_SOURCE=NONE NEWS_EVENT_COUNT=0")
         return NewsCalendarFilter(events=None)
 
-    news_filter = NewsCalendarFilter(events=all_events)
+    news_filter = NewsCalendarFilter(
+        events=all_events,
+        fail_closed=fail_closed,
+        fail_closed_reason=fail_closed_reason,
+    )
     count = len(news_filter.scheduled_events)
-    if has_snapshot:
+    if fail_closed:
+        logger.warning(
+            "NEWS_SOURCE=FAIL_CLOSED NEWS_EVENT_COUNT=%d reason=%s",
+            count,
+            fail_closed_reason,
+        )
+    elif has_snapshot:
         if count > 0:
             logger.info("NEWS_SOURCE=MQL5_SNAPSHOT NEWS_EVENT_COUNT=%d", count)
         else:

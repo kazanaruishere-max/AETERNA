@@ -7,7 +7,9 @@ on all orders sent to Exness terminal. Naked orders strictly prohibited.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 from engine.ingestion.python.exness_client import ExnessClient
@@ -21,16 +23,129 @@ class ExnessExecutionError(Exception):
     """Raised when Exness MT5 order execution cannot proceed."""
 
 
-def validate_order_request(req: OrderRequest) -> None:
-    """Validate order request parameters strictly against naked orders and invalid brackets."""
-    if req.lot_size < 0.01:
-        raise ValueError("Lot size must be at least 0.01.")
-    if req.sl_price <= 0.0 or req.tp_price <= 0.0:
-        raise ValueError("Server-side SL and TP are strictly mandatory. Naked orders are prohibited.")
-    if req.direction == "BUY" and not (req.sl_price < req.entry_price < req.tp_price):
-        raise ValueError("Invalid BUY price bracket: must satisfy SL < Entry < TP.")
-    if req.direction == "SELL" and not (req.tp_price < req.entry_price < req.sl_price):
-        raise ValueError("Invalid SELL price bracket: must satisfy TP < Entry < SL.")
+def _parse_positive_decimal(value: Any, field_name: str) -> Decimal:
+    if value is None or isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a positive finite number.")
+    try:
+        if isinstance(value, Decimal):
+            dec = value
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                raise ValueError(f"{field_name} must be a positive finite number.")
+            dec = Decimal(f"{value:.12g}")
+        else:
+            dec = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a positive finite number.") from exc
+    if not dec.is_finite() or dec <= Decimal(0):
+        raise ValueError(f"{field_name} must be strictly positive, got {value}.")
+    return dec
+
+
+def extract_mt5_volume_spec(symbol_info: Any) -> tuple[Decimal, Decimal, Decimal]:
+    """Extract validated (volume_min, volume_step, volume_max) from MT5 symbol_info (fail-closed)."""
+    if symbol_info is None:
+        raise ExnessExecutionError(
+            "MT5 symbol_info is missing; cannot validate lot volume."
+        )
+    try:
+        vol_min = _parse_positive_decimal(
+            getattr(symbol_info, "volume_min", None), "volume_min"
+        )
+        vol_step = _parse_positive_decimal(
+            getattr(symbol_info, "volume_step", None), "volume_step"
+        )
+        vol_max = _parse_positive_decimal(
+            getattr(symbol_info, "volume_max", None), "volume_max"
+        )
+    except ValueError as exc:
+        raise ExnessExecutionError(f"Invalid MT5 volume spec: {exc}") from exc
+    if vol_max < vol_min or vol_step > vol_max:
+        raise ExnessExecutionError(
+            f"Invalid MT5 volume bounds: min={vol_min}, step={vol_step}, max={vol_max}."
+        )
+    return vol_min, vol_step, vol_max
+
+
+def validate_lot_against_spec(
+    lot_size: float | Decimal,
+    *,
+    volume_min: float | Decimal | None = None,
+    volume_step: float | Decimal | None = None,
+    volume_max: float | Decimal | None = None,
+) -> None:
+    """Validate lot volume dynamically against broker symbol volume constraints.
+
+    Always rejects non-finite or non-positive volumes. When contract spec fields
+    are supplied, enforces ``volume_min``, ``volume_step`` alignment, and
+    ``volume_max`` with exact Decimal arithmetic (zero hardcoded 0.01 literal).
+    """
+    lot_dec = _parse_positive_decimal(lot_size, "lot_size")
+    min_dec = (
+        _parse_positive_decimal(volume_min, "volume_min")
+        if volume_min is not None
+        else None
+    )
+    step_dec = (
+        _parse_positive_decimal(volume_step, "volume_step")
+        if volume_step is not None
+        else None
+    )
+    max_dec = (
+        _parse_positive_decimal(volume_max, "volume_max")
+        if volume_max is not None
+        else None
+    )
+
+    if min_dec is not None and lot_dec < min_dec:
+        raise ValueError(f"Lot size {lot_dec} is below volume_min {min_dec}.")
+    if max_dec is not None and lot_dec > max_dec:
+        raise ValueError(f"Lot size {lot_dec} exceeds volume_max {max_dec}.")
+    if step_dec is not None:
+        anchor = min_dec if min_dec is not None else Decimal(0)
+        if ((lot_dec - anchor) % step_dec) != Decimal(0):
+            raise ValueError(
+                f"Lot size {lot_dec} is not aligned to volume_step {step_dec} (min={anchor})."
+            )
+
+
+def validate_order_request(
+    req: OrderRequest,
+    *,
+    volume_min: float | Decimal | None = None,
+    volume_step: float | Decimal | None = None,
+    volume_max: float | Decimal | None = None,
+) -> None:
+    """Validate order request parameters strictly against naked orders, invalid brackets, and dynamic lot bounds."""
+    eff_min = volume_min if volume_min is not None else req.min_lot
+    eff_step = volume_step if volume_step is not None else req.lot_step
+    eff_max = volume_max if volume_max is not None else req.max_lot
+    validate_lot_against_spec(
+        req.lot_size,
+        volume_min=eff_min,
+        volume_step=eff_step,
+        volume_max=eff_max,
+    )
+    if req.sl_price <= 0.0:
+        raise ValueError(
+            "Server-side SL is strictly mandatory. Naked orders are prohibited."
+        )
+    if not req.allow_no_tp and req.tp_price <= 0.0:
+        raise ValueError(
+            "Server-side SL and TP are strictly mandatory. Naked orders are prohibited."
+        )
+    if req.direction == "BUY":
+        if not (req.sl_price < req.entry_price):
+            raise ValueError("Invalid BUY price bracket: must satisfy SL < Entry.")
+        if not req.allow_no_tp and not (req.entry_price < req.tp_price):
+            raise ValueError("Invalid BUY price bracket: must satisfy SL < Entry < TP.")
+    if req.direction == "SELL":
+        if not (req.entry_price < req.sl_price):
+            raise ValueError("Invalid SELL price bracket: must satisfy Entry < SL.")
+        if not req.allow_no_tp and not (req.tp_price < req.entry_price):
+            raise ValueError(
+                "Invalid SELL price bracket: must satisfy TP < Entry < SL."
+            )
 
 
 @dataclass(frozen=True)
@@ -46,6 +161,10 @@ class OrderRequest:
     deviation_points: int = 20
     magic_number: int = 202611
     comment: str = "AETERNA-M15-BREAKOUT"
+    min_lot: float | None = None
+    lot_step: float | None = None
+    max_lot: float | None = None
+    allow_no_tp: bool = False
 
     def __post_init__(self) -> None:
         validate_order_request(self)
@@ -62,7 +181,6 @@ class OrderExecutionResult:
     tp_price: float | None
     error_code: int | None = None
     error_message: str | None = None
-
 
 
 @dataclass(frozen=True)
@@ -89,6 +207,7 @@ class PartialCloseResult:
     executed_price: float | None
     error_code: int | None = None
     error_message: str | None = None
+
 
 class ExnessBrokerBridge:
     """Bridge for executing orders on MetaTrader 5 with server-side attached SL/TP."""
@@ -128,9 +247,20 @@ class ExnessBrokerBridge:
             mt5 = self.client.mt5
             tick = mt5.symbol_info_tick(request.symbol)
             if tick is None:
-                raise ExnessExecutionError(f"Failed to fetch market tick for {request.symbol}")
+                raise ExnessExecutionError(
+                    f"Failed to fetch market tick for {request.symbol}"
+                )
 
-            symbol_info = mt5.symbol_info(request.symbol) if hasattr(mt5, "symbol_info") else None
+            symbol_info = (
+                mt5.symbol_info(request.symbol) if hasattr(mt5, "symbol_info") else None
+            )
+            vol_min, vol_step, vol_max = extract_mt5_volume_spec(symbol_info)
+            validate_lot_against_spec(
+                request.lot_size,
+                volume_min=vol_min,
+                volume_step=vol_step,
+                volume_max=vol_max,
+            )
             filling_mode = self.resolve_filling_mode(mt5, symbol_info)
 
             if request.direction == "BUY":
@@ -160,7 +290,9 @@ class ExnessBrokerBridge:
 
             if res is None:
                 err = mt5.last_error() if hasattr(mt5, "last_error") else None
-                logger.error("MT5 order_send returned None for %s: %s", request.symbol, err)
+                logger.error(
+                    "MT5 order_send returned None for %s: %s", request.symbol, err
+                )
                 return OrderExecutionResult(
                     success=False,
                     order_ticket=None,
@@ -228,7 +360,11 @@ class ExnessBrokerBridge:
             res = mt5.order_send(order_payload)
             if res is None:
                 err = mt5.last_error() if hasattr(mt5, "last_error") else None
-                logger.error("MT5 order_send (modify) returned None for ticket %s: %s", ticket, err)
+                logger.error(
+                    "MT5 order_send (modify) returned None for ticket %s: %s",
+                    ticket,
+                    err,
+                )
                 return ModifyResult(
                     success=False,
                     ticket=ticket,
@@ -282,7 +418,9 @@ class ExnessBrokerBridge:
             if positions:
                 for p in positions:
                     if getattr(p, "identifier", None) == position_identifier:
-                        return int(getattr(p, "ticket", fallback_ticket)), float(getattr(p, "volume", 0.0))
+                        return int(getattr(p, "ticket", fallback_ticket)), float(
+                            getattr(p, "volume", 0.0)
+                        )
         return fallback_ticket, 0.0
 
     def close_partial_position(
@@ -293,10 +431,18 @@ class ExnessBrokerBridge:
         direction: OrderDirection,
         close_lot: float,
         deviation: int = 20,
+        *,
+        volume_min: float | Decimal | None = None,
+        volume_step: float | Decimal | None = None,
+        volume_max: float | Decimal | None = None,
     ) -> PartialCloseResult:
         """Execute partial position close and refresh new active ticket via POSITION_IDENTIFIER."""
-        if close_lot < 0.01:
-            raise ValueError(f"Close lot size must be at least 0.01, got {close_lot}")
+        validate_lot_against_spec(
+            close_lot,
+            volume_min=volume_min,
+            volume_step=volume_step,
+            volume_max=volume_max,
+        )
 
         with self.client.lock:
             if not self.client.connected or self.client.mt5 is None:
@@ -307,7 +453,16 @@ class ExnessBrokerBridge:
             if tick is None:
                 raise ExnessExecutionError(f"Failed to fetch market tick for {symbol}")
 
-            symbol_info = mt5.symbol_info(symbol) if hasattr(mt5, "symbol_info") else None
+            symbol_info = (
+                mt5.symbol_info(symbol) if hasattr(mt5, "symbol_info") else None
+            )
+            live_min, live_step, live_max = extract_mt5_volume_spec(symbol_info)
+            validate_lot_against_spec(
+                close_lot,
+                volume_min=live_min,
+                volume_step=live_step,
+                volume_max=live_max,
+            )
             filling_mode = self.resolve_filling_mode(mt5, symbol_info)
 
             # Closing deal direction is opposite of current position
@@ -333,7 +488,11 @@ class ExnessBrokerBridge:
             res = mt5.order_send(order_payload)
             if res is None:
                 err = mt5.last_error() if hasattr(mt5, "last_error") else None
-                logger.error("MT5 order_send (partial close) returned None for ticket %s: %s", ticket, err)
+                logger.error(
+                    "MT5 order_send (partial close) returned None for ticket %s: %s",
+                    ticket,
+                    err,
+                )
                 return PartialCloseResult(
                     success=False,
                     closed_ticket=ticket,

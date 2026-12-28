@@ -90,9 +90,7 @@ class FakeExnessClient:
         self.current_ts = current_ts
         self.missing_ts = missing_ts or set()
 
-    def fetch_recent_candles(
-        self, timeframe: str, count: int
-    ) -> list[CandleRecord]:
+    def fetch_recent_candles(self, timeframe: str, count: int) -> list[CandleRecord]:
         step = M15_SECONDS if timeframe == "M15" else H4_SECONDS
         aligned_ts = (self.current_ts // step) * step
         all_candles = _generate_candles(
@@ -102,11 +100,7 @@ class FakeExnessClient:
             return [
                 c
                 for c in all_candles
-                if int(
-                    datetime.fromisoformat(
-                        c.timestamp_utc
-                    ).timestamp()
-                )
+                if int(datetime.fromisoformat(c.timestamp_utc).timestamp())
                 not in self.missing_ts
             ][-count:]
         return all_candles[-count:]
@@ -160,7 +154,9 @@ class FakeStrategyEvaluator:
         return self.signals_map.get(last_m15, self.default_signals)
 
 
-def _make_buy_signal(entry: float = 2000.0, sl: float = 1990.0, tp: float = 2025.0) -> TradeSignal:
+def _make_buy_signal(
+    entry: float = 2000.0, sl: float = 1990.0, tp: float = 2025.0
+) -> TradeSignal:
     return TradeSignal(
         signal_type=SignalType.BUY,
         entry_price=entry,
@@ -245,8 +241,8 @@ def test_gap_math_exact_three_bars() -> None:
 
     assert res.status == GapStatus.REPLAY_REQUIRED
     assert res.current_closed_bar_ts == 1795410000  # 05:00:00 UTC
-    assert res.first_missed_bar_ts == 1795408200   # 04:30:00 UTC
-    assert res.last_missed_bar_ts == 1795410000    # 05:00:00 UTC
+    assert res.first_missed_bar_ts == 1795408200  # 04:30:00 UTC
+    assert res.last_missed_bar_ts == 1795410000  # 05:00:00 UTC
     assert res.missed_count == 3
 
     expected_bars = [1795408200, 1795409100, 1795410000]
@@ -297,11 +293,11 @@ def test_no_baseline_does_not_replay_blindly(tmp_path: Path) -> None:
 
 
 def test_gap_too_large_blocks(tmp_path: Path) -> None:
-    """missed_count > 32 blocks with GAP_TOO_LARGE and prevents cursor advance."""
+    """missed_count > 32 logs warning, resets cursor to fresh bar, and skips stale replay."""
     db = _init_db(tmp_path)
     now_utc = 1795411608
     current_closed = compute_current_closed_bar(now_utc)
-    # 33 bars ago
+    # 33 bars ago (> 8 hours laptop sleep / weekend gap)
     last_cursor_ts = current_closed - (33 * M15_SECONDS)
     config_hash = compute_config_hash()
 
@@ -325,11 +321,12 @@ def test_gap_too_large_blocks(tmp_path: Path) -> None:
     assert summary.status == "GAP_TOO_LARGE"
     assert summary.missed_count == 33
     assert summary.replayed_count == 0
+    assert summary.observations_created == 0
 
-    # Cursor must not advance
+    # WP-7: cursor resets to fresh current_closed bar without replaying stale entries
     cursor = db.get_bar_cursor(SYMBOL, "M15")
     assert cursor is not None
-    assert cursor.last_closed_bar_ts == last_cursor_ts
+    assert cursor.last_closed_bar_ts == current_closed
 
 
 # ---------------------------------------------------------------------------
@@ -742,8 +739,8 @@ def test_zero_lookahead_h4_cutoff(tmp_path: Path) -> None:
 
     h4_candles_passed = kronos.calls[0]
     expected_cutoff_ts = (
-        ((current_closed + M15_SECONDS) // H4_SECONDS) * H4_SECONDS - H4_SECONDS
-    )
+        (current_closed + M15_SECONDS) // H4_SECONDS
+    ) * H4_SECONDS - H4_SECONDS
     expected_cutoff_str = _ts(expected_cutoff_ts)
 
     for c in h4_candles_passed:
@@ -813,7 +810,9 @@ def test_blocked_signals_deduped(tmp_path: Path) -> None:
         config_hash=config_hash,
     )
 
-    sub_rr_signal = _make_buy_signal(entry=2000.0, sl=1990.0, tp=2005.0)  # R:R = 0.5 < 2.0
+    sub_rr_signal = _make_buy_signal(
+        entry=2000.0, sl=1990.0, tp=2005.0
+    )  # R:R = 0.5 < 2.0
     evaluator = FakeStrategyEvaluator(default_signals=[sub_rr_signal])
 
     engine = RestartReplayEngine(

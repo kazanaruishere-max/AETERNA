@@ -59,7 +59,7 @@ def test_drawdown_proxy_from_day_open_equity() -> None:
         [],
         day_open_equity_usd=Decimal(50000),
     )
-    assert snap.drawdown_pct == Decimal(6)
+    assert snap.drawdown_pct == Decimal("0.06")
 
 
 def test_realized_loss_from_negative_daily_pnl() -> None:

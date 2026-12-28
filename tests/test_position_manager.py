@@ -345,6 +345,9 @@ def test_broker_bridge_close_partial_position_and_reanchor() -> None:
     """Verify close_partial_position executes deal and refreshes ticket via POSITION_IDENTIFIER."""
     client, mock_mt5 = _create_mock_client()
     mock_mt5.symbol_info_tick.return_value = MagicMock(bid=2760.5, ask=2760.8)
+    mock_mt5.symbol_info.return_value = MagicMock(
+        filling_mode=2, volume_min=0.01, volume_step=0.01, volume_max=100.0
+    )
     mock_mt5.order_send.return_value = MagicMock(retcode=10009, price=2760.5)
 
     pos_info = MagicMock()
@@ -808,6 +811,7 @@ def test_sync_open_positions_rehydrates_and_cleans_up(tmp_path: Path) -> None:
         ticket=77701,
         identifier=77701,
         symbol="XAUUSDm",
+        magic=202611,
         type=0,
         price_open=2750.0,
         volume=0.05,

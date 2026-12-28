@@ -726,3 +726,14 @@ if __name__ == "__main__":
             f"| Sens={h1['stage2_sensitivity']['positive_1x_frac']:.0%} | WF 1x={h1['wf_1x_r']:+.4f}R 3x={h1['wf_3x_r']:+.4f}R "
             f"n={h1['n_oos']} ({h1['trades_per_year']}/yr) | Risk={h1['recommended_risk_pct']:.2f}% (p95 DD={h1['p95_max_dd_pct']:.2f}%, streak={h1['p95_max_consec_losses']})"
         )
+    from scripts.lab_history import record_and_rebuild_lab
+
+    record_and_rebuild_lab(
+        root=Path(__file__).resolve().parents[1],
+        script_name="scripts/research_btcusd_alpha.py",
+        strategy_id="BTCUSD_ALPHA_MATURATION",
+        broker_venue="exness",
+        report=res,
+        source_artifact="data/btcusd_alpha_report.json",
+        cost_config="config/cost_models.yaml",
+    )

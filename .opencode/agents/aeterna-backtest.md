@@ -74,3 +74,6 @@ Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan
 
 ## ESCALATION
 Jika hasil pengujian menunjukkan Profit Factor < 1.0 atau Max Drawdown > 15%, aktifkan Project Kill Criteria dan eskalasikan ke Lead Architect untuk evaluasi ulang strategi dasar.
+
+## ZERO-HARDCODE RULE
+Setiap parameter instrumen, broker cost/swap, exit policy, session, dan risk limit WAJIB dibaca dari SSOT config (`config/cost_models.yaml`, `config/validation_gates.yaml`, `instruments/*/adapter.yaml`, `instrument_registry.py`) dengan fail-fast jika kosong. Dilarang menulis magic number/asumsi 1 instrumen di engine atau backtester. Setiap PR/task WAJIB lolos `uv run python scripts/forensic_audit.py` tanpa pelanggaran `HARDCODE` baru.

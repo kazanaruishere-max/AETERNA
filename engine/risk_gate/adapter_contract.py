@@ -74,8 +74,6 @@ def _dec(value: Any, *, percent: bool = False) -> Decimal | None:
     if out is not None:
         if percent and out > Decimal(1):
             return out / Decimal(100)
-        if percent and out > Decimal("0.05"):
-            return out / Decimal(100)
         return out
     return None
 
@@ -92,12 +90,25 @@ def _percent_cap(
     keys: tuple[str, ...],
     default: Decimal,
 ) -> Decimal:
-    raw = _first(mapping, keys)
-    if raw is None:
+    matched_key: str | None = None
+    raw: Any = None
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            matched_key = key
+            raw = mapping[key]
+            break
+    if matched_key is None:
         return default
-    value = _dec(raw, percent=True)
+    value = _dec(raw, percent=False)
     if value is None or value < 0:
         raise AdapterContractError("invalid_risk_field:" + "/".join(keys))
+    # Explicit unit handling by field name (no magic 0.05 heuristic jump):
+    # `risk_cap_pct` in adapter.yaml is stored as a fraction (0.005 = 0.5%);
+    # all other `*_pct*` keys (e.g. risk_per_trade_pct_max: 0.5, max_daily_loss_pct: 2.0) are percent points.
+    if matched_key == "risk_cap_pct":
+        return value / Decimal(100) if value > Decimal(1) else value
+    if value > Decimal(1) or matched_key.endswith(("_pct", "_pct_max")):
+        return value / Decimal(100)
     return value
 
 
@@ -112,22 +123,23 @@ def _int_field(
     if isinstance(raw, bool):
         raise AdapterContractError("invalid_risk_field:" + "/".join(keys))
     try:
-        return int(raw)
+        parsed = int(raw)
     except (TypeError, ValueError):
         raise AdapterContractError("invalid_risk_field:" + "/".join(keys)) from None
+    if parsed <= 0:
+        raise AdapterContractError("invalid_risk_field:" + "/".join(keys))
+    return parsed
 
 
 def _session_verified(session: Mapping[str, Any]) -> bool:
-    if session.get("fail_closed_when_session_unverified") is False:
-        return True
     for key in ("session_pin_status", "dst_source_pin_status", "status"):
         raw = session.get(key)
         if isinstance(raw, str):
-            upper = raw.upper()
+            upper = raw.strip().upper()
+            if upper in _SESSION_PIN_VERIFIED:
+                return True
             if any(token in upper for token in _SESSION_PIN_PARTIAL):
                 return False
-            if any(token in upper for token in _SESSION_PIN_VERIFIED):
-                return True
     return False
 
 
@@ -188,3 +200,177 @@ def normalize_adapter_contract(
         return exc
     except (TypeError, ValueError, ArithmeticError):
         return AdapterContractError("adapter_contract_invalid")
+
+
+def _required_mt5_dec(symbol_info: Any, field_name: str) -> Decimal:
+    raw = getattr(symbol_info, field_name, None)
+    value = _dec(raw)
+    if value is None or value <= 0:
+        raise AdapterContractError(f"invalid_mt5_field:{field_name}")
+    return value
+
+
+def _required_mt5_digits(symbol_info: Any) -> int:
+    raw = getattr(symbol_info, "digits", None)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise AdapterContractError("invalid_mt5_field:digits")
+    return raw
+
+
+def build_adapter_contract_from_mt5_symbol_info(
+    symbol_info: Any,
+    *,
+    instrument_id: str,
+    venue_symbol: str,
+    risk_cap_pct: Decimal,
+    max_daily_loss_pct: Decimal = Decimal("0.02"),
+    max_drawdown_pct: Decimal = Decimal("0.10"),
+    max_concurrent_positions: int = 1,
+    max_trades_per_day: int = 5,
+    min_rr: Decimal = Decimal("2.0"),
+    session_verified: bool = True,
+    cost_model_complete: bool = True,
+    allow_no_tp: bool = False,
+    max_risk_ceiling_pct: Decimal = Decimal("0.005"),
+) -> AdapterContractError | AdapterContract:
+    """Build AdapterContract strictly from live ``mt5.symbol_info`` (fail-closed).
+
+    Validates ``trade_contract_size``, ``trade_tick_size``, ``trade_tick_value``,
+    ``volume_min``, ``volume_step``, ``volume_max``, ``digits``, and ``point``.
+    Returns ``AdapterContractError`` if any critical field is ``None`` or ``<= 0``
+    with zero static literal fallbacks.
+    """
+    try:
+        if symbol_info is None:
+            raise AdapterContractError("mt5_symbol_info_missing")
+        inst_clean = instrument_id.strip()
+        sym_clean = venue_symbol.strip()
+        if not inst_clean or not sym_clean:
+            raise AdapterContractError("adapter_missing_or_symbol_mismatch")
+
+        if hasattr(symbol_info, "name"):
+            info_name = getattr(symbol_info, "name", None)
+            if not isinstance(info_name, str) or info_name.strip() != sym_clean:
+                raise AdapterContractError("mt5_symbol_mismatch")
+
+        contract_size = _required_mt5_dec(symbol_info, "trade_contract_size")
+        tick_size = _required_mt5_dec(symbol_info, "trade_tick_size")
+        raw_tick_value = _dec(getattr(symbol_info, "trade_tick_value", None))
+        raw_tick_value_loss = _dec(getattr(symbol_info, "trade_tick_value_loss", None))
+        # Non-USD quote pairs (e.g. USDJPY) can carry higher loss tick value than profit tick value.
+        if raw_tick_value_loss is not None and raw_tick_value_loss > 0:
+            tick_value = (
+                max(raw_tick_value_loss, raw_tick_value)
+                if raw_tick_value is not None and raw_tick_value > 0
+                else raw_tick_value_loss
+            )
+        elif raw_tick_value is not None and raw_tick_value > 0:
+            tick_value = raw_tick_value
+        else:
+            raise AdapterContractError("invalid_mt5_field:trade_tick_value")
+        min_lot = _required_mt5_dec(symbol_info, "volume_min")
+        lot_step = _required_mt5_dec(symbol_info, "volume_step")
+        max_lot = _required_mt5_dec(symbol_info, "volume_max")
+        _required_mt5_dec(symbol_info, "point")
+        _required_mt5_digits(symbol_info)
+
+        if max_lot < min_lot or lot_step > max_lot:
+            raise AdapterContractError("invalid_mt5_volume_bounds")
+        if max_risk_ceiling_pct <= Decimal(0) or max_risk_ceiling_pct > Decimal("0.01"):
+            raise AdapterContractError("invalid_risk_field:max_risk_ceiling_pct")
+        if risk_cap_pct <= Decimal(0) or risk_cap_pct > max_risk_ceiling_pct:
+            raise AdapterContractError("invalid_risk_field:risk_cap_pct")
+        if max_daily_loss_pct <= Decimal(0) or max_daily_loss_pct > Decimal("0.02"):
+            raise AdapterContractError("invalid_risk_field:max_daily_loss_pct")
+        if max_drawdown_pct <= Decimal(0) or max_drawdown_pct > Decimal("0.10"):
+            raise AdapterContractError("invalid_risk_field:max_drawdown_pct")
+        if max_concurrent_positions <= 0 or max_trades_per_day <= 0:
+            raise AdapterContractError("invalid_risk_field:position_limits")
+        if min_rr <= Decimal(0):
+            raise AdapterContractError("invalid_risk_field:min_rr")
+
+        return AdapterContract(
+            instrument_id=inst_clean,
+            venue_symbol=sym_clean,
+            contract_size=contract_size,
+            tick_size=tick_size,
+            tick_value=tick_value,
+            min_lot=min_lot,
+            lot_step=lot_step,
+            max_lot=max_lot,
+            risk_cap_pct=risk_cap_pct,
+            max_daily_loss_pct=max_daily_loss_pct,
+            max_drawdown_pct=max_drawdown_pct,
+            max_concurrent_positions=max_concurrent_positions,
+            max_trades_per_day=max_trades_per_day,
+            min_rr=min_rr,
+            session_verified=session_verified,
+            cost_model_complete=cost_model_complete,
+            allow_no_tp=allow_no_tp,
+            max_risk_ceiling_pct=max_risk_ceiling_pct,
+        )
+    except AdapterContractError as exc:
+        return exc
+    except (TypeError, ValueError, ArithmeticError):
+        return AdapterContractError("adapter_contract_invalid")
+
+
+def estimate_loss_per_lot_mt5(
+    mt5_module: Any,
+    *,
+    venue_symbol: str,
+    direction: str,
+    entry_price: Decimal,
+    sl_price: Decimal,
+    lot: Decimal = Decimal("1.0"),
+) -> Decimal | AdapterContractError:
+    """Read-only MT5 ``order_calc_profit`` wrapper returning positive USD loss per ``lot``.
+
+    Strictly fail-closed: returns ``AdapterContractError`` if MT5 is missing,
+    ``order_calc_profit`` returns ``None`` / non-finite / ``>= 0`` (not a loss for SL),
+    or inputs are invalid. Keeps ``universal_sizer.py`` pure and MT5-free.
+    """
+    try:
+        sym = venue_symbol.strip()
+        if not sym:
+            return AdapterContractError("mt5_symbol_missing")
+        if mt5_module is None or not hasattr(mt5_module, "order_calc_profit"):
+            return AdapterContractError("mt5_order_calc_profit_unavailable")
+        if (
+            not entry_price.is_finite()
+            or not sl_price.is_finite()
+            or not lot.is_finite()
+            or entry_price <= Decimal(0)
+            or sl_price <= Decimal(0)
+            or lot <= Decimal(0)
+        ):
+            return AdapterContractError("invalid_risk_geometry")
+
+        norm_dir = direction.strip().upper()
+        if norm_dir in ("BUY", "LONG"):
+            if sl_price >= entry_price:
+                return AdapterContractError("invalid_risk_geometry")
+            action = int(getattr(mt5_module, "ORDER_TYPE_BUY", 0))
+        elif norm_dir in ("SELL", "SHORT"):
+            if sl_price <= entry_price:
+                return AdapterContractError("invalid_risk_geometry")
+            action = int(getattr(mt5_module, "ORDER_TYPE_SELL", 1))
+        else:
+            return AdapterContractError("invalid_direction")
+
+        raw = mt5_module.order_calc_profit(
+            action, sym, float(lot), float(entry_price), float(sl_price)
+        )
+        if raw is None or isinstance(raw, bool):
+            return AdapterContractError("mt5_order_calc_profit_none")
+        val = _dec(raw)
+        if val is None or val >= Decimal(0):
+            return AdapterContractError("mt5_order_calc_profit_non_negative")
+        loss_usd = -val
+        if loss_usd <= Decimal(0):
+            return AdapterContractError("mt5_order_calc_profit_non_positive")
+        return loss_usd
+    except AdapterContractError as exc:
+        return exc
+    except (TypeError, ValueError, ArithmeticError, RuntimeError, OSError):
+        return AdapterContractError("mt5_order_calc_profit_failed")

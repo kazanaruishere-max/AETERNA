@@ -48,11 +48,13 @@ class EmergencyHandler(ExecutionEmergencyHandler):
         db_manager: DatabaseManager | Any | None = None,
         lockfile_path: str | Path = "data/EMERGENCY_KILLSWITCH.lock",
         db_path: str = "data/trading.db",
-        symbol: str = "XAUUSDm",
+        symbol: str = "",
         peak_equity: float = 0.0,
     ) -> None:
         self.bridge = bridge
-        self.client = client if client is not None else (bridge.client if bridge else None)
+        self.client = (
+            client if client is not None else (bridge.client if bridge else None)
+        )
         if self.bridge is None and self.client is not None:
             self.bridge = ExnessBrokerBridge(self.client)
 
@@ -98,7 +100,9 @@ class EmergencyHandler(ExecutionEmergencyHandler):
 
         if query_error or positions_raw is None:
             err = mt5.last_error() if hasattr(mt5, "last_error") else "unknown"
-            logger.error("execute_force_close_all: positions_get returned None: %s", err)
+            logger.error(
+                "execute_force_close_all: positions_get returned None: %s", err
+            )
             return None
 
         return list(positions_raw)
@@ -136,7 +140,9 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 return EmergencyCloseResult(
                     ticket=ticket,
                     success=True,
-                    closed_lot=close_res.closed_lot if close_res.closed_lot > 0 else volume,
+                    closed_lot=close_res.closed_lot
+                    if close_res.closed_lot > 0
+                    else volume,
                     executed_price=close_res.executed_price,
                     slippage_points=0.0,
                     error_message=None,
@@ -154,7 +160,8 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 closed_lot=0.0,
                 executed_price=None,
                 slippage_points=0.0,
-                error_message=close_res.error_message or f"Error {close_res.error_code}",
+                error_message=close_res.error_message
+                or f"Error {close_res.error_code}",
             )
         except (RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
             logger.exception("Exception during force close of position %d", ticket)
@@ -167,7 +174,9 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 error_message=str(exc),
             )
 
-    def execute_force_close_all(self, max_deviation_pts: int = 50) -> list[EmergencyCloseResult]:
+    def execute_force_close_all(
+        self, max_deviation_pts: int = 50
+    ) -> list[EmergencyCloseResult]:
         """Liquidate all open positions immediately with specified maximum slippage tolerance.
 
         Args:
@@ -187,7 +196,9 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 return []
 
             if len(positions) == 0:
-                logger.info("NO_OPEN_POSITIONS: No active open positions found to close.")
+                logger.info(
+                    "NO_OPEN_POSITIONS: No active open positions found to close."
+                )
                 return []
 
             bridge = self.bridge or ExnessBrokerBridge(client)
@@ -210,10 +221,14 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 f.flush()
                 os.fsync(f.fileno())
             temp_path.replace(lock_path)
-            logger.critical("EMERGENCY KILLSWITCH lockfile successfully written to %s", lock_path)
+            logger.critical(
+                "EMERGENCY KILLSWITCH lockfile successfully written to %s", lock_path
+            )
             return True
         except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
-            logger.exception("Failed to write EMERGENCY KILLSWITCH lockfile to %s", lock_path)
+            logger.exception(
+                "Failed to write EMERGENCY KILLSWITCH lockfile to %s", lock_path
+            )
             return False
 
     def execute_emergency_killswitch(self) -> bool:
@@ -240,7 +255,14 @@ class EmergencyHandler(ExecutionEmergencyHandler):
         current_equity, equity_source = 0.0, "UNAVAILABLE"
         try:
             current_equity, equity_source = self._resolve_current_equity()
-        except (sqlite3.Error, RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
+        except (
+            sqlite3.Error,
+            RuntimeError,
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:
             logger.error("Unexpected error resolving equity for killswitch: %s", exc)
 
         with self._state_lock:
@@ -252,14 +274,18 @@ class EmergencyHandler(ExecutionEmergencyHandler):
         if equity_source != "UNAVAILABLE" and peak > 0.0 and current_equity < peak:
             drawdown_pct = round(((peak - current_equity) / peak) * 100.0, 4)
         elif equity_source == "UNAVAILABLE":
-            logger.warning("Equity source UNAVAILABLE; skipping drawdown calculation (drawdown_pct=0.0)")
+            logger.warning(
+                "Equity source UNAVAILABLE; skipping drawdown calculation (drawdown_pct=0.0)"
+            )
 
-        payload.update({
-            "peak_equity": round(peak, 2),
-            "current_equity": round(current_equity, 2),
-            "drawdown_pct": round(drawdown_pct, 4),
-            "equity_source": equity_source,
-        })
+        payload.update(
+            {
+                "peak_equity": round(peak, 2),
+                "current_equity": round(current_equity, 2),
+                "drawdown_pct": round(drawdown_pct, 4),
+                "equity_source": equity_source,
+            }
+        )
         self._write_lockfile(payload)
 
         if not self.set_system_state_paused():
@@ -268,75 +294,99 @@ class EmergencyHandler(ExecutionEmergencyHandler):
             )
         return True
 
-    def set_system_state_paused(self) -> bool:
-        """Request immediate transition of system state to PAUSED."""
+    def _transition_system_state(self, new_state: str) -> bool:
+        """Persist system state transition while preserving all WP-2 account/risk columns."""
         db = self._get_db_manager()
         if db is None:
-            logger.error("set_system_state_paused: database repository unavailable; PAUSED state not persisted")
+            logger.error(
+                "transition_system_state(%s): database repository unavailable; state not persisted",
+                new_state,
+            )
             return False
 
         try:
-            existing = db.get_system_state() if hasattr(db, "get_system_state") else None
+            existing = (
+                db.get_system_state() if hasattr(db, "get_system_state") else None
+            )
             now_utc = datetime.now(UTC).isoformat()
             record = SystemStateRecord(
                 id=1,
-                state="PAUSED",
+                state=new_state,  # type: ignore[arg-type]
                 current_spread=existing.current_spread if existing else 0.0,
                 spread_baseline=existing.spread_baseline if existing else 0.0,
                 spread_z_score=existing.spread_z_score if existing else 0.0,
-                active_positions_count=existing.active_positions_count if existing else 0,
+                active_positions_count=existing.active_positions_count
+                if existing
+                else 0,
                 equity_usd=existing.equity_usd if existing else 0.0,
                 daily_pnl_usd=existing.daily_pnl_usd if existing else 0.0,
                 trades_today_count=existing.trades_today_count if existing else 0,
                 last_news_event=existing.last_news_event if existing else None,
                 last_updated_utc=now_utc,
+                account_login=getattr(existing, "account_login", None)
+                if existing
+                else None,
+                broker_server=getattr(existing, "broker_server", None)
+                if existing
+                else None,
+                trade_mode=getattr(existing, "trade_mode", None) if existing else None,
+                initial_balance_usd=(
+                    getattr(existing, "initial_balance_usd", None) if existing else None
+                ),
+                peak_equity_usd=getattr(existing, "peak_equity_usd", None)
+                if existing
+                else None,
+                day_open_balance_usd=(
+                    getattr(existing, "day_open_balance_usd", None)
+                    if existing
+                    else None
+                ),
+                day_open_equity_usd=(
+                    getattr(existing, "day_open_equity_usd", None) if existing else None
+                ),
+                day_open_utc=getattr(existing, "day_open_utc", None)
+                if existing
+                else None,
+                last_heartbeat_utc=(
+                    getattr(existing, "last_heartbeat_utc", None) if existing else None
+                ),
             )
             db.set_system_state(record)
             with self._state_lock:
-                self._is_paused = True
-            logger.warning("System state successfully transitioned to PAUSED in repository.")
+                self._is_paused = new_state == "PAUSED"
+            if new_state == "PAUSED":
+                logger.warning(
+                    "System state successfully transitioned to PAUSED in repository."
+                )
+            else:
+                logger.info(
+                    "System state successfully transitioned to %s in repository.",
+                    new_state,
+                )
             return True
-        except (sqlite3.Error, RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
+        except (
+            sqlite3.Error,
+            RuntimeError,
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:
             logger.error(
-                "Failed to transition system state to PAUSED in repository: %s; PAUSED state not persisted",
+                "Failed to transition system state to %s in repository: %s; %s state not persisted",
+                new_state,
                 exc,
+                new_state,
             )
             return False
+
+    def set_system_state_paused(self) -> bool:
+        """Request immediate transition of system state to PAUSED."""
+        return self._transition_system_state("PAUSED")
 
     def set_system_state_normal(self) -> bool:
         """Request resumption of system state to NORMAL."""
-        db = self._get_db_manager()
-        if db is None:
-            logger.error("set_system_state_normal: database repository unavailable; NORMAL state not persisted")
-            return False
-
-        try:
-            existing = db.get_system_state() if hasattr(db, "get_system_state") else None
-            now_utc = datetime.now(UTC).isoformat()
-            record = SystemStateRecord(
-                id=1,
-                state="NORMAL",
-                current_spread=existing.current_spread if existing else 0.0,
-                spread_baseline=existing.spread_baseline if existing else 0.0,
-                spread_z_score=existing.spread_z_score if existing else 0.0,
-                active_positions_count=existing.active_positions_count if existing else 0,
-                equity_usd=existing.equity_usd if existing else 0.0,
-                daily_pnl_usd=existing.daily_pnl_usd if existing else 0.0,
-                trades_today_count=existing.trades_today_count if existing else 0,
-                last_news_event=existing.last_news_event if existing else None,
-                last_updated_utc=now_utc,
-            )
-            db.set_system_state(record)
-            with self._state_lock:
-                self._is_paused = False
-            logger.info("System state successfully transitioned to NORMAL in repository.")
-            return True
-        except (sqlite3.Error, RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
-            logger.error(
-                "Failed to transition system state to NORMAL in repository: %s; NORMAL state not persisted",
-                exc,
-            )
-            return False
+        return self._transition_system_state("NORMAL")
 
     def _resolve_current_equity(self) -> tuple[float, str]:
         """Read current account equity from database state or MT5 connection.
@@ -349,12 +399,21 @@ class EmergencyHandler(ExecutionEmergencyHandler):
         try:
             db = self._get_db_manager()
             if db is not None:
-                state = db.get_system_state() if hasattr(db, "get_system_state") else None
+                state = (
+                    db.get_system_state() if hasattr(db, "get_system_state") else None
+                )
                 if state is not None and getattr(state, "equity_usd", None) is not None:
                     eq = float(state.equity_usd)
                     if eq > 0.0:
                         return eq, "DB_SYSTEM_STATE"
-        except (sqlite3.Error, RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
+        except (
+            sqlite3.Error,
+            RuntimeError,
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:
             logger.warning("Could not read equity from db_manager: %s", exc)
 
         # Try MT5 account info
@@ -379,7 +438,9 @@ class EmergencyHandler(ExecutionEmergencyHandler):
         except (RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
             logger.debug("Could not read MT5 account equity: %s", exc)
 
-        logger.warning("Account equity unavailable from DB and MT5; setting 0.0 UNAVAILABLE")
+        logger.warning(
+            "Account equity unavailable from DB and MT5; setting 0.0 UNAVAILABLE"
+        )
         return 0.0, "UNAVAILABLE"
 
     def _get_db_manager(self) -> Any:
@@ -391,7 +452,14 @@ class EmergencyHandler(ExecutionEmergencyHandler):
                 mgr = DatabaseManager(db_path=str(self.db_path))
                 mgr.init_db()
                 self._db_manager = mgr
-            except (sqlite3.Error, RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
+            except (
+                sqlite3.Error,
+                RuntimeError,
+                OSError,
+                ValueError,
+                TypeError,
+                AttributeError,
+            ) as exc:
                 logger.error("Failed to initialize DatabaseManager: %s", exc)
                 self._db_manager = "DB_INIT_FAILED"
 

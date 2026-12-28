@@ -39,6 +39,8 @@ class AdapterContract:
     min_rr: Decimal = Decimal("2.0")
     session_verified: bool = False
     cost_model_complete: bool = False
+    allow_no_tp: bool = False
+    max_risk_ceiling_pct: Decimal = Decimal("0.005")
 
 
 @dataclass(frozen=True)
@@ -128,12 +130,20 @@ def _validate_adapter(a: AdapterContract) -> str | None:
     if a.max_lot < a.min_lot:
         return "adapter_contract_invalid"
     if (
-        a.risk_cap_pct > Decimal("0.005")
+        a.risk_cap_pct <= Decimal(0)
+        or a.max_daily_loss_pct <= Decimal(0)
+        or a.max_drawdown_pct <= Decimal(0)
+        or a.max_concurrent_positions <= 0
+        or a.max_trades_per_day <= 0
+        or a.min_rr <= Decimal(0)
+    ):
+        return "adapter_contract_invalid"
+    if a.max_risk_ceiling_pct <= Decimal(0) or a.max_risk_ceiling_pct > Decimal("0.01"):
+        return "adapter_contract_invalid"
+    if (
+        a.risk_cap_pct > a.max_risk_ceiling_pct
         or a.max_daily_loss_pct > Decimal("0.02")
         or a.max_drawdown_pct > Decimal("0.10")
-        or a.max_concurrent_positions > 1
-        or a.max_trades_per_day > 5
-        or a.min_rr < Decimal("2.0")
     ):
         return "adapter_cap_exceeds_invariant"
     return None
@@ -162,9 +172,18 @@ def _validate_ledger(
     return None, equity, remaining
 
 
-def _floor_to_step(raw: Decimal, step: Decimal) -> Decimal:
+def _floor_to_step(
+    raw: Decimal, step: Decimal, anchor: Decimal = Decimal(0)
+) -> Decimal:
     if step <= 0:
         return Decimal(0)
+    if anchor > Decimal(0) and (anchor % step) != Decimal(0):
+        if raw < anchor:
+            return Decimal(0)
+        return (
+            anchor
+            + ((raw - anchor) / step).to_integral_value(rounding=ROUND_FLOOR) * step
+        )
     return (raw / step).to_integral_value(rounding=ROUND_FLOOR) * step
 
 
@@ -175,7 +194,8 @@ def calculate_lot(req: SizingRequest) -> SizingDecision:
         return _reject("score_missing_or_invalid_multiplier")
     if mult == 0:
         return _reject("probability_bucket_no_trade")
-    liq = _dec(req.liquidity_scale) or Decimal(-1)
+    liq_raw = _dec(req.liquidity_scale)
+    liq = Decimal(-1) if liq_raw is None else liq_raw
     if liq not in _ALLOWED_LIQUIDITY:
         return _reject("liquidity_scale_invalid", multiplier=mult)
     if liq == 0:
@@ -198,13 +218,18 @@ def calculate_lot(req: SizingRequest) -> SizingDecision:
     entry = _dec(req.entry_price)
     sl = _dec(req.sl_price)
     tp = _dec(req.tp_price)
-    if entry is None or sl is None or tp is None or entry == sl:
+    if entry is None or sl is None or entry == sl or sl <= 0:
         return _reject("invalid_risk_geometry", multiplier=mult)
     sl_dist = abs(entry - sl)
-    tp_dist = abs(tp - entry)
-    risk_distance = sl_dist
-    if risk_distance <= 0 or tp_dist / risk_distance < a.min_rr:
-        return _reject("invalid_risk_geometry", multiplier=mult)
+    if a.allow_no_tp and (tp is None or tp == 0):
+        if sl_dist <= 0:
+            return _reject("invalid_risk_geometry", multiplier=mult)
+    else:
+        if tp is None or tp <= 0:
+            return _reject("invalid_risk_geometry", multiplier=mult)
+        tp_dist = abs(tp - entry)
+        if sl_dist <= 0 or tp_dist / sl_dist < a.min_rr:
+            return _reject("invalid_risk_geometry", multiplier=mult)
 
     loss_per_lot = (sl_dist / a.tick_size) * a.tick_value
     if not _positive(loss_per_lot):
@@ -214,7 +239,7 @@ def calculate_lot(req: SizingRequest) -> SizingDecision:
     daily_capped = remaining_daily / loss_per_lot
     scaled = min(scaled, daily_capped)
     budget = min(equity * a.risk_cap_pct * mult * liq, remaining_daily)
-    floored = _floor_to_step(scaled, a.lot_step)
+    floored = _floor_to_step(scaled, a.lot_step, anchor=a.min_lot)
     floored = min(floored, a.max_lot)
     if floored < a.min_lot:
         return SizingDecision(

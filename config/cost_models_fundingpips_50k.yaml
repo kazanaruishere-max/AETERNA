@@ -1,0 +1,423 @@
+# FundingPips 2-Step Standard $50K Audit Schema (Master Swing conservative baseline).
+# MT5 live specs probed from FundingPips-Trial (2026-12-23T05:29:16Z).
+# Commissions use conservative Master Swing tier ($10/lot RT FX & Metals, $0/lot NDX100,
+# 0.04% = 4.0 bps RT BTCUSD with 8.0 bps per-side sensitivity). Evaluation tier ($5/lot RT
+# FX & Metals) is documented inline for reference.
+# Slippage uses ASSUMPTION_EXNESS_BASELINE until live FundingPips fills are recorded.
+
+version: 1.0.0
+broker_id: fundingpips
+venue_id: fundingpips_50k_mt5
+account_type: "2-Step Standard $50k (Master Swing baseline)"
+probe_status: VERIFIED_MT5_AND_RULES_SLIPPAGE_ASSUMPTION
+probed_utc: "2026-12-23T05:29:16Z"
+mt5_server_verified: FundingPips-Trial
+mt5_company_verified: FundingPips Corp
+
+challenge_rules_50k:
+  initial_balance_usd: 50000.0
+  phase1_profit_target_usd: 4000.0    # 8%
+  phase2_profit_target_usd: 2500.0    # 5%
+  max_daily_loss_usd: 2500.0          # 5%
+  max_total_loss_usd: 5000.0          # 10% (Static)
+  min_trading_days: 3
+  time_limit_days: null               # Unlimited
+  # Internal AETERNA guardrails remain STRICTER than external prop rules:
+  internal_daily_loss_cap_pct: 2.0
+  internal_p95_dd_target_pct: 6.0
+  ea_allowed_rule: "Custom EA full-auto allowed with proof of ownership (source code/git/dev files/live call); 3rd-party EA trade/risk manager only; VPS and VPN strictly prohibited"
+  news_trading_rule: "Evaluation: hold through news allowed, intentional news trading prohibited; Master: profit on trades opened/closed within +/-5 min of high-impact news may be deducted unless opened >=5 hours prior"
+  weekend_holding_rule: "Evaluation: overnight & weekend allowed; Master: auto-closed unless Swing add-on (+10% fee at checkout) is purchased (auto-close is not a breach)"
+  rollover_daily_break_utc: "Daily loss reset 22:00 UTC winter / 21:00 UTC summer; Master auto-close 21:45-22:00 UTC winter / 20:45-21:00 UTC summer; AETERNA internal hard flat shifted -15m to 21:30 UTC winter / 20:30 UTC summer; per-symbol MT5 Sessions break still NEEDS_MANUAL_VERIFY"
+
+instruments:
+  XAUUSD:
+    instrument_id: XAUUSD
+    asset_class: commodity
+    broker_symbol: XAUUSD
+    tick_size: 0.01
+    contract_size: 100.0
+    tick_value_parity_warning: "CRITICAL_PROBE_2026-12-23: FundingPips-Trial reports trade_tick_value=0.01 (100x too low) while mt5.order_calc_profit(1.0 lot, $6 SL)=$600.00 (-99.0% deviation). MUST verify/size via OrderCalcProfit() before live/demo execution."
+    is_24_7: false
+    spread_bps: 0.9204
+    commission_bps_rt: 0.2789          # Master Swing $10/lot RT / ($358,521 notional); Eval $5/lot = 0.1395 bps
+    commission_usd_per_lot_rt_eval: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    slippage_bps: 0.38
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: -1.8963
+    swap_short_bps_per_night: 0.698
+    swap_triple_day: 3
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=3585.21, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: BE_TRAIL_1_5
+      trail_atr_mult: 1.5
+      min_rr: 2.0
+      max_hold_bars: 48
+      time_invalidation_bars: 192
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0018
+      sizing_loss_basis: "mt5_order_calc_profit"
+
+  NAS100:
+    instrument_id: NAS100
+    asset_class: index
+    broker_symbol: NDX100
+    tick_size: 0.01
+    contract_size: 20.0
+    is_24_7: false
+    spread_bps: 0.3651
+    commission_bps_rt: 0.0             # $0/lot both Eval & Master Swing
+    commission_usd_per_lot_rt_eval: 0.0
+    commission_usd_per_lot_rt_master_swing: 0.0
+    slippage_bps: 0.18
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: -2.0361
+    swap_short_bps_per_night: -0.3694
+    swap_triple_day: 5
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=27387.38, swap_mode=5, method=MT5_INTEREST_MODE_5_360D)
+    execution_profile:
+      exit_policy: BE_TRAIL_1_5
+      trail_atr_mult: 1.5
+      min_rr: 2.0
+      max_hold_bars: 36
+      time_invalidation_bars: 144
+      atr_trailing_timeframe: TIMEFRAME_H1
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0012
+      sizing_loss_basis: "mt5_order_calc_profit"
+      intraday_flat:
+        timezone: "America/New_York"
+        weekday_cutoff_edt_utc: "20:30"
+        weekday_cutoff_est_utc: "21:30"
+        friday_early_close_minutes: 60
+
+  BTCUSD:
+    instrument_id: BTCUSD
+    asset_class: crypto
+    broker_symbol: BTCUSD
+    tick_size: 0.01
+    contract_size: 1.0
+    is_24_7: true
+    spread_bps: 4.2549
+    commission_bps_rt: 4.0             # 0.04% RT verified via FundingPips-Trial fill (-$0.19 entry / $0.00 exit on 0.01 lot @ 47120.75)
+    commission_bps_rt_sensitivity: 8.0 # 0.04% per-side worst-case sensitivity
+    commission_status: VERIFIED_TRIAL_FILL
+    commission_evidence: "FundingPips-Trial deals 21707246 (in) / 21707279 (out), 0.01 lot @ 47120.75, notional=$471.21, comm=-$0.19 entry / $0.00 exit (0.0403% = 4.0 bps RT)"
+    slippage_bps: 4.0
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: -11.1389
+    swap_short_bps_per_night: 2.8056
+    swap_triple_day: 5
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=47004.35, swap_mode=5, method=MT5_INTEREST_MODE_5_360D)
+    execution_profile:
+      exit_policy: FIXED
+      trail_atr_mult: 0.0
+      min_rr: 2.0
+      max_hold_bars: 36
+      time_invalidation_bars: 144
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+      sizing_loss_basis: "mt5_order_calc_profit"
+
+  USDJPY:
+    instrument_id: USDJPY
+    asset_class: fx_major
+    broker_symbol: USDJPY
+    tick_size: 0.001
+    contract_size: 100000.0
+    is_24_7: false
+    spread_bps: 0.0619
+    commission_bps_rt: 1.0             # Master Swing $10/lot RT / $100,000 notional; Eval $5/lot = 0.5000 bps
+    commission_usd_per_lot_rt_eval: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    slippage_bps: 0.2
+    slippage_source: ASSUMPTION_EXNESS_BASELINE
+    swap_long_bps_per_night: 0.2809
+    swap_short_bps_per_night: -1.167
+    swap_triple_day: 3
+    swap_source: FundingPips 50K MT5 probe 2026-12-23 (server=FundingPips-Trial, ref_bid=161.681, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)
+    execution_profile:
+      exit_policy: BE_TRAIL_1_5
+      trail_atr_mult: 1.5
+      min_rr: 2.0
+      max_hold_bars: 48
+      time_invalidation_bars: 192
+      atr_trailing_timeframe: TIMEFRAME_H4
+      max_positions_per_instrument: 1
+      risk_per_trade_pct: 0.0015
+      sizing_loss_basis: "mt5_order_calc_profit"
+
+mt5_server_guard:
+  allowed_servers:
+    - FundingPips-Trial
+  fail_closed: true
+  sizing_loss_basis: mt5_order_calc_profit
+  server_time_mode: ny_plus_offset
+  server_time_broker_tz: "America/New_York"
+  server_time_base_offset_hours: 7
+
+concurrency:
+  max_concurrent_positions: 4
+  max_positions_per_symbol: 1
+  max_positions_per_magic: 1
+  max_positions_per_symbol_overrides:
+    USDJPY: 2
+  # 8-sleeve expansion note (non-breaking comment; keep strict keys for engine/watchdog loaders):
+  # Maintain N_concurrent * avg_risk_pct <= internal_daily_loss_cap_pct (2.0%).
+  # E.g. at avg_risk_pct=0.0040 cap N_concurrent<=5; at 8 concurrent sleeves cap equal risk<=0.0025.
+
+sizing_config:
+  sizing_basis: static
+  static_equity_usd: 50000.0
+  daily_loss_reset_timezone: "America/New_York"
+  daily_loss_reset_hour: 17
+  daily_loss_reset_minute: 0
+  daily_loss_base: max_day_open_balance_equity
+
+is_inverse_vol_meta:
+  source_commit: edb481a
+  scheme: capped_inv_vol_125
+  is_window: "2020-01-01..2023-12-31"
+  multipliers:
+    XAUUSD_H4: 1.25
+    USDJPY_H4_VOL_COMP_EXP: 1.25
+    USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD: 0.761262
+    NDX100_H1_VOL_COMP_EXP_NO_TP_MH8: 0.738738
+
+active_risk_profile: eval_2step_040
+baseline4_risk_profiles:
+  eval_2step_040:
+    avg_risk_pct: 0.0040
+    max_single_sleeve_risk_pct: 0.0050
+    risk_per_trade_magic_overrides:
+      202611: 0.0050
+      202621: 0.0050
+      202622: 0.003045
+      202623: 0.002955
+    dd_throttle_enabled: false
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+  eval_2step_035:
+    avg_risk_pct: 0.0035
+    max_single_sleeve_risk_pct: 0.004375
+    risk_per_trade_magic_overrides:
+      202611: 0.004375
+      202621: 0.004375
+      202622: 0.002664
+      202623: 0.002586
+    dd_throttle_enabled: false
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+  master_015:
+    avg_risk_pct: 0.0015
+    max_single_sleeve_risk_pct: 0.0050
+    dd_throttle_enabled: false
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+  master_018_throttle:
+    avg_risk_pct: 0.0018
+    max_single_sleeve_risk_pct: 0.0050
+    dd_throttle_enabled: true
+    dd_throttle_trigger_pct: 0.03
+    dd_throttle_recover_pct: 0.015
+    dd_throttle_multiplier: 0.5
+
+# Active BASELINE_4 sleeves for FundingPips-Trial forward-test (unique constant magic_number).
+baseline4_sleeves:
+  XAUUSD_H4:
+    instrument_id: XAUUSD
+    broker_symbol: XAUUSD
+    magic_number: 202611
+    strategy_id: xauusd_h4_donchian16_be_trail_v1
+    timeframe: H4
+    primary_timeframe: M15
+    dedup_timeframe: H4
+    exit_policy: BE_TRAIL_1_5
+    allow_no_tp: false
+    overnight_allowed: true
+    weekend_hold_allowed: true
+    max_hold_bars: 48
+    max_trades_per_day: 5
+    atr_period: 14
+    lookback_dc: 16
+    sl_atr_mult: 2.25
+    tp_rr: 3.0
+    trail_atr_mult: 1.5
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+  USDJPY_H4_VOL_COMP_EXP:
+    instrument_id: USDJPY
+    broker_symbol: USDJPY
+    magic_number: 202621
+    strategy_id: usdjpy_h4_vol_comp_exp_v1
+    timeframe: H4
+    primary_timeframe: M15
+    dedup_timeframe: H4
+    exit_policy: FIXED_TP3_MH4
+    allow_no_tp: false
+    overnight_allowed: true
+    weekend_hold_allowed: true
+    max_hold_bars: 4
+    max_trades_per_day: 5
+    atr_period: 14
+    med_win: 100
+    pct_win: 252
+    pct_q: 0.25
+    breakout_lb: 10
+    sl_atr_mult: 1.5
+    tp_atr_mult: 3.0
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+  USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD:
+    instrument_id: USDJPY
+    broker_symbol: USDJPY
+    magic_number: 202622
+    strategy_id: usdjpy_h1_session_momentum_notp_eod_v1
+    timeframe: H1
+    primary_timeframe: H1
+    dedup_timeframe: H1
+    exit_policy: NO_TP_EOD_FLAT
+    allow_no_tp: true
+    overnight_allowed: false
+    weekend_hold_allowed: false
+    max_hold_bars: 24
+    max_trades_per_day: 1
+    atr_period: 14
+    session_timezone: "Europe/London"
+    session_open_hour: 7
+    session_close_hour: 8
+    mom_threshold: 0.75
+    sl_atr_mult: 1.5
+    tp_atr_mult: null
+    intraday_flat:
+      timezone: "America/New_York"
+      weekday_cutoff_edt_utc: "20:30"
+      weekday_cutoff_est_utc: "21:30"
+      friday_early_close_minutes: 60
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+  NDX100_H1_VOL_COMP_EXP_NO_TP_MH8:
+    instrument_id: NAS100
+    broker_symbol: NDX100
+    magic_number: 202623
+    strategy_id: ndx100_h1_vol_comp_exp_notp_mh8_v1
+    timeframe: H1
+    primary_timeframe: H1
+    dedup_timeframe: H1
+    exit_policy: NO_TP_MH8
+    allow_no_tp: true
+    overnight_allowed: true
+    weekend_hold_allowed: true
+    max_hold_bars: 8
+    max_trades_per_day: 5
+    atr_period: 14
+    med_win: 100
+    pct_win: 252
+    pct_q: 0.25
+    breakout_lb: 10
+    sl_atr_mult: 1.5
+    tp_atr_mult: null
+    slippage_assumption_source: ASSUMPTION_EXNESS_BASELINE
+
+# Archived legacy sleeves (disabled from active portfolio_allocations; NOT deleted).
+archived_sleeves:
+  NAS100_DONCHIAN20:
+    active: false
+    module: instruments/nas100/strategies/ny_donchian_h1.py
+    strategy_id: nas100_h1_donchian20_ny_be_trail_v1
+    reason: "Replaced by NDX100_H1_VOL_COMP_EXP_NO_TP_MH8 in BASELINE_4 migration (aeafd4b/edb481a)"
+  BTCUSD_SQUEEZE:
+    active: false
+    module: instruments/btcusd/strategies/squeeze_expansion_h4.py
+    strategy_id: btcusd_h4_squeeze_expansion_v1
+    reason: "Disabled from active FundingPips-Trial BASELINE_4 migration (IS->OOS decay & high BTC comm)"
+  USDJPY_ARCH06:
+    active: false
+    module: instruments/usdjpy/strategies/tsmom_h4.py
+    strategy_id: usdjpy_h4_arch06_ls_be_trail_v1
+    reason: "Replaced by USDJPY_H4_VOL_COMP_EXP + USDJPY_H1_SESSION_MOMENTUM_NO_TP_EOD"
+
+portfolio_allocations:
+  active_profile: eval_2step_040
+  # Archived reference only (legacy 4-sleeve; 3 old sleeves inactive in BASELINE_4):
+  adjusted_012_cons:
+    XAUUSD: 0.0018
+    NAS100: 0.0012
+    BTCUSD: 0.0015
+    USDJPY: 0.0015
+
+# Candidate research FX pairs (NOT in production instrument_registry.py or portfolio_allocations).
+# Probed read-only on FundingPips-Trial at 2026-12-23T16:09:03Z (data/fundingpips_fx_candidates_probe.json).
+candidate_research_instruments:
+  EURUSD:
+    instrument_id: EURUSD
+    status: CANDIDATE_RESEARCH
+    broker_symbol: EURUSD
+    digits: 5
+    point: 0.00001
+    tick_size: 0.00001
+    tick_value: 1.0
+    trade_tick_value_loss: 1.0
+    contract_size: 100000.0
+    volume_min: 0.01
+    volume_step: 0.01
+    volume_max: 20.0
+    ref_bid: 1.06691
+    ref_ask: 1.06692
+    spread_pts: 1.0
+    spread_bps: 0.0937
+    commission_usd_per_lot_rt_standard: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    commission_bps_rt_standard: 0.4686
+    commission_bps_rt_master_swing: 0.9373
+    commission_note: "Standard non-Swing $5/lot RT vs Master Swing $10/lot RT; NOT live-fill verified"
+    slippage_bps: NEEDS_MANUAL_VERIFY
+    slippage_source: "ASSUMPTION_EXNESS_BASELINE / NEEDS_TRIAL_FILL_CHECK"
+    swap_mode: 1
+    swap_long: -8.191
+    swap_short: 3.857
+    swap_long_bps_per_night: -0.7677
+    swap_short_bps_per_night: 0.3615
+    swap_triple_day: 3
+    sessions_daily: NEEDS_MANUAL_VERIFY
+    sessions_friday: NEEDS_MANUAL_VERIFY
+    order_calc_profit_deviation_pct: 0.0
+    swap_source: "FundingPips 50K MT5 probe 2026-12-23T16:09:03Z (server=FundingPips-Trial, ref_bid=1.06691, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)"
+
+  GBPUSD:
+    instrument_id: GBPUSD
+    status: CANDIDATE_RESEARCH
+    broker_symbol: GBPUSD
+    digits: 5
+    point: 0.00001
+    tick_size: 0.00001
+    tick_value: 1.0
+    trade_tick_value_loss: 1.0
+    contract_size: 100000.0
+    volume_min: 0.01
+    volume_step: 0.01
+    volume_max: 20.0
+    ref_bid: 1.27412
+    ref_ask: 1.27413
+    spread_pts: 2.0
+    spread_bps: 0.157
+    commission_usd_per_lot_rt_standard: 5.0
+    commission_usd_per_lot_rt_master_swing: 10.0
+    commission_bps_rt_standard: 0.3924
+    commission_bps_rt_master_swing: 0.7849
+    commission_note: "Standard non-Swing $5/lot RT vs Master Swing $10/lot RT; NOT live-fill verified"
+    slippage_bps: NEEDS_MANUAL_VERIFY
+    slippage_source: "ASSUMPTION_EXNESS_BASELINE / NEEDS_TRIAL_FILL_CHECK"
+    swap_mode: 1
+    swap_long: -2.872
+    swap_short: -1.38
+    swap_long_bps_per_night: -0.2254
+    swap_short_bps_per_night: -0.1083
+    swap_triple_day: 3
+    sessions_daily: NEEDS_MANUAL_VERIFY
+    sessions_friday: NEEDS_MANUAL_VERIFY
+    order_calc_profit_deviation_pct: 0.0
+    swap_source: "FundingPips 50K MT5 probe 2026-12-23T16:09:03Z (server=FundingPips-Trial, ref_bid=1.27412, swap_mode=1, method=MT5_POINTS_PROPORTIONAL_BPS)"

@@ -69,3 +69,6 @@ Wajib menggunakan amplop baku sesuai `docs/aeterna/agent-contract.md §7` dengan
 
 ## ESCALATION
 Jika terminal MT5 terputus (*disconnected from trade server*) saat terdapat posisi aktif terbuka, kirim alert prioritas tertinggi (*CRITICAL ALERT*) ke Telegram dan instruksikan operator untuk memantau via ponsel.
+
+## ZERO-HARDCODE RULE
+Setiap parameter instrumen, broker cost/swap, exit policy, session, dan risk limit WAJIB dibaca dari SSOT config (`config/cost_models.yaml`, `config/validation_gates.yaml`, `instruments/*/adapter.yaml`, `instrument_registry.py`) dengan fail-fast jika kosong. Dilarang menulis magic number/asumsi 1 instrumen di engine atau backtester. Setiap PR/task WAJIB lolos `uv run python scripts/forensic_audit.py` tanpa pelanggaran `HARDCODE` baru.
